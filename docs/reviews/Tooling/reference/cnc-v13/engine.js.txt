@@ -1,0 +1,1085 @@
+
+(function(global) {
+  'use strict';
+
+  // ── Sabitler ────────────────────────────────────────────────────
+  const UNITS = Object.freeze({ MM: 'MM', INCH: 'INCH' });
+  const MOVE_KIND = Object.freeze({
+    RAPID:        'RapidMove',
+    LINEAR_FEED:  'LinearFeedMove',
+    ARC_FEED:     'ArcFeedMove',
+    TOOL_CHANGE:  'ToolChange',
+    SET_SPINDLE:  'SetSpindle',
+    SET_COOLANT:  'SetCoolant',
+    DWELL:        'Dwell',
+  });
+  const SEVERITY = Object.freeze({ ERROR:'ERROR', WARNING:'WARNING', INFO:'INFO' });
+  const DIAG = Object.freeze({
+    UNIT_UNSUPPORTED:         'UNIT_UNSUPPORTED',
+    UNIT_MISSING:             'UNIT_MISSING',
+    START_POSITION_UNDEFINED: 'START_POSITION_UNDEFINED',
+    TOOL_MISSING:             'TOOL_MISSING',
+    TOOL_DIAMETER_INVALID:    'TOOL_DIAMETER_INVALID',
+    FEED_NOT_POSITIVE:        'FEED_NOT_POSITIVE',
+    FEED_INVALID_NUMBER:      'FEED_INVALID_NUMBER',
+    SPINDLE_LIMIT_EXCEEDED:   'SPINDLE_LIMIT_EXCEEDED',
+    MACHINE_TRAVEL_EXCEEDED:  'MACHINE_TRAVEL_EXCEEDED',
+    MACHINE_TRAVEL_WCS:       'MACHINE_TRAVEL_WCS',
+    KINEMATIC_FEED_EXCEEDED:  'KINEMATIC_FEED_EXCEEDED',
+    ARC_GEOMETRY_INVALID:     'ARC_GEOMETRY_INVALID',
+    POST_FEATURE_UNSUPPORTED: 'POST_FEATURE_UNSUPPORTED',
+    MOVE_KIND_UNSUPPORTED:    'MOVE_KIND_UNSUPPORTED',
+    NC_ROUNDING_INTEGRITY:    'NC_ROUNDING_INTEGRITY',
+    OPERATION_ID_MISSING:     'OPERATION_ID_MISSING',
+    MOVE_ZERO_LENGTH:         'MOVE_ZERO_LENGTH',
+    WCS_MISSING:              'WCS_MISSING',
+    WCS_UNSUPPORTED:          'WCS_UNSUPPORTED',
+    COLLISION_STOCK_VIOLATION:'COLLISION_STOCK_VIOLATION',
+    COLLISION_RETRACT_FAULT:  'COLLISION_RETRACT_FAULT',
+    // MPC CNC 01 — PackageCheck diagnositcs
+    CONTRACT_VERSION_MISSING: 'CONTRACT_VERSION_MISSING',
+    CONTRACT_VERSION_UNSUPPORTED: 'CONTRACT_VERSION_UNSUPPORTED',
+    PACKAGE_ID_MISSING:       'PACKAGE_ID_MISSING',
+    SOURCE_SHA256_MISSING:    'SOURCE_SHA256_MISSING',
+    ACCEPTANCE_REF_MISSING:   'ACCEPTANCE_REF_MISSING',
+    EXPERIMENTAL_SOURCE:      'EXPERIMENTAL_SOURCE',
+  });
+  const CHECK_STATUS = Object.freeze({
+    PASSED:'Passed', FAILED:'Failed', NOT_CHECKED:'NotChecked', NOT_SUPPORTED:'NotSupported',
+  });
+  const ENGINE_VERSION = '1.1.0';
+
+  // ── Yardımcılar ──────────────────────────────────────────────────
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+  function isPosFinite(v) { return isFiniteNum(v) && v > 0; }
+
+  function vec3Len(a, b) {
+    const dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
+    return Math.sqrt(dx*dx + dy*dy + dz*dz);
+  }
+
+  // ── Ortak yay düzlem yardımcısı ─────────────────────────────────────────────
+  // Verilen hareketten dairesel hareket eksenlerini (u/v) ve helis eksenini (w) çıkarır.
+  // Döner: { fu, fv, tu, tv, dw }
+  //   fu,fv: from'un merkeze göre dairesel bileşenleri
+  //   tu,tv: to'nun merkeze göre dairesel bileşenleri
+  //   dw:    helis bileşeni (düzleme dik eksen farkı; düzlem içi yay → 0)
+  // Desteklenen düzlemler: XY (varsayılan), XZ, YZ
+  function arcPlaneAxes(c, f, t, plane) {
+    if (plane === 'XZ') {
+      return { fu: f.x-c.x, fv: f.z-c.z, tu: t.x-c.x, tv: t.z-c.z, dw: t.y-f.y };
+    } else if (plane === 'YZ') {
+      return { fu: f.y-c.y, fv: f.z-c.z, tu: t.y-c.y, tv: t.z-c.z, dw: t.x-f.x };
+    } else { // XY (varsayılan)
+      return { fu: f.x-c.x, fv: f.y-c.y, tu: t.x-c.x, tv: t.y-c.y, dw: t.z-f.z };
+    }
+  }
+
+  // Yay açısı (sweep): arcPlaneAxes'ten gelen bileşenlerden sweep açısını hesaplar.
+  // Tam daire (from=to): sweep = ±2π
+  function arcSweep(fu, fv, tu, tv, direction) {
+    let sweep = Math.atan2(tv, tu) - Math.atan2(fv, fu);
+    if (direction === 'CW') {
+      if (sweep > 0) sweep -= 2 * Math.PI;
+      else if (sweep === 0) sweep = -2 * Math.PI;
+    } else {
+      if (sweep < 0) sweep += 2 * Math.PI;
+      else if (sweep === 0) sweep = 2 * Math.PI;
+    }
+    return sweep;
+  }
+
+  // Yay uzunluğu — ortak arcPlaneAxes + arcSweep kullanır.
+  // Geçersiz geometri (sıfır yarıçap, eksik alanlar) validateMoves tarafından
+  // daha önce reddedilir; bu fonksiyon yalnızca geçerli yay hareketleri için çağrılır.
+  function arcLen(m) {
+    if (!m.centerMm || !m.fromMm || !m.toMm) return 0;
+    const { fu, fv, tu, tv, dw } = arcPlaneAxes(m.centerMm, m.fromMm, m.toMm, m.plane);
+    const r = Math.sqrt(fu*fu + fv*fv);
+    if (r < 1e-9) return 0; // dejenere: doğrusal geri dönüş yok, süre sıfır
+    const sweep = arcSweep(fu, fv, tu, tv, m.direction);
+    // Helikal bileşen: düzleme dik eksen farkı (XZ→Y, YZ→X, XY→Z)
+    return Math.sqrt((Math.abs(sweep) * r) ** 2 + dw * dw);
+  }
+
+  function fmtMm(v, dp)   { return v.toFixed(dp); }
+  function fmtFeed(v, dp) { return v.toFixed(dp); }
+
+  function mkDiag(code, severity, message, extras={}) {
+    return { code, severity, message, ...extras };
+  }
+  function mkErr(code, msg, ex)  { return mkDiag(code, SEVERITY.ERROR,   msg, ex); }
+  function mkWarn(code, msg, ex) { return mkDiag(code, SEVERITY.WARNING, msg, ex); }
+
+  // ── 0. MPC Paket doğrulama (PackageCheck) — MPC CNC 01 §2 ─────────
+  // Desteklenen sözleşme sürümleri — ileride genişletilebilir
+  const SUPPORTED_CONTRACT_VERSIONS = new Set(['1.0']);
+
+  function validatePackage(req) {
+    const d = [];
+
+    // contractVersion — eksik veya desteklenmiyor → red
+    if (!req.contractVersion) {
+      d.push(mkErr(DIAG.CONTRACT_VERSION_MISSING,
+        'contractVersion zorunludur (MPC CNC 01 §2)'));
+    } else if (!SUPPORTED_CONTRACT_VERSIONS.has(String(req.contractVersion))) {
+      d.push(mkErr(DIAG.CONTRACT_VERSION_UNSUPPORTED,
+        `contractVersion desteklenmiyor: "${req.contractVersion}" (desteklenen: ${[...SUPPORTED_CONTRACT_VERSIONS].join(', ')})`));
+    }
+
+    // packageId — her paket eşsiz ID taşır
+    if (!req.packageId || typeof req.packageId !== 'string' || req.packageId.trim() === '') {
+      d.push(mkErr(DIAG.PACKAGE_ID_MISSING,
+        'packageId zorunludur ve boş olamaz (MPC CNC 01 §2)'));
+    }
+
+    // sourceSha256 — 64 hex karakter SHA-256 hash zorunlu
+    // Kısa veya hex-dışı değer geçersiz; "x" gibi tek karakterli değerler reddedilir.
+    const SHA256_RE = /^[0-9a-fA-F]{64}$/;
+    if (!req.sourceSha256 || typeof req.sourceSha256 !== 'string') {
+      d.push(mkErr(DIAG.SOURCE_SHA256_MISSING,
+        'sourceSha256 zorunludur; 64 hex karakterli SHA-256 hash bekleniyor (MPC CNC 01 §2)'));
+    } else if (!SHA256_RE.test(req.sourceSha256.trim())) {
+      d.push(mkErr(DIAG.SOURCE_SHA256_MISSING,
+        `sourceSha256 geçersiz: "${req.sourceSha256.slice(0,16)}…" — 64 hex karakter ([0-9a-fA-F]{64}) olmalı (MPC CNC 01 §2)`));
+    }
+
+    // acceptanceRef — MPC kabul dayanağı: nesne olmalı, {acceptedBy, timestamp} içermeli
+    // Boş string, 0, {}, boolean — hiçbiri kabul edilmez.
+    // Not: motor "paket yapısı kontrol edildi" düzeyini doğrular;
+    // yetki zinciri ve MPC imza doğrulaması bu dilimde kapsam dışıdır.
+    if (req.acceptanceRef === undefined || req.acceptanceRef === null) {
+      d.push(mkErr(DIAG.ACCEPTANCE_REF_MISSING,
+        'acceptanceRef zorunludur; MPC kabul dayanağı olmadan NC üretilmez (MPC CNC 01 §2)'));
+    } else if (typeof req.acceptanceRef !== 'object' || Array.isArray(req.acceptanceRef)) {
+      // boolean, number, string, array → hepsi reddedilir
+      d.push(mkErr(DIAG.ACCEPTANCE_REF_MISSING,
+        `acceptanceRef nesne olmalı; alınan: ${typeof req.acceptanceRef} — {acceptedBy, timestamp} içeren obje bekleniyor (MPC CNC 01 §2)`));
+    } else {
+      // Nesne — zorunlu alt alanları kontrol et
+      const ar = req.acceptanceRef;
+      const hasAcceptedBy = ar.acceptedBy && typeof ar.acceptedBy === 'string' && ar.acceptedBy.trim() !== '';
+      const hasTimestamp  = ar.timestamp  && typeof ar.timestamp  === 'string' && ar.timestamp.trim()  !== '';
+      if (!hasAcceptedBy || !hasTimestamp) {
+        d.push(mkErr(DIAG.ACCEPTANCE_REF_MISSING,
+          'acceptanceRef.acceptedBy ve acceptanceRef.timestamp zorunludur; eksik veya boş (MPC CNC 01 §2)'));
+      }
+    }
+
+    // experimentalSource — üretim yoluna girmeye çalışıyorsa red
+    if (req.experimentalSource === true) {
+      d.push(mkErr(DIAG.EXPERIMENTAL_SOURCE,
+        'experimentalSource=true; deneysel veri üretim yoluna giremez (MPC CNC 01 §6)'));
+    }
+
+    return d;
+  }
+
+  // ── 1. Girdi doğrulama ───────────────────────────────────────────
+  function validateRequest(req) {
+    const d = [];
+    if (req.units === undefined || req.units === null || req.units === '') {
+      d.push(mkErr(DIAG.UNIT_MISSING, 'units alanı zorunludur'));
+    } else if (req.units !== UNITS.MM) {
+      d.push(mkErr(DIAG.UNIT_UNSUPPORTED, `Birim desteklenmiyor: ${req.units}`));
+    }
+    const sp = req.startPositionMm;
+    if (!sp || !isFiniteNum(sp.x) || !isFiniteNum(sp.y) || !isFiniteNum(sp.z)) {
+      d.push(mkErr(DIAG.START_POSITION_UNDEFINED, 'startPositionMm eksik veya geçersiz'));
+    }
+    if (!Array.isArray(req.tools) || req.tools.length === 0) {
+      d.push(mkErr(DIAG.TOOL_MISSING, 'tools dizisi boş veya eksik'));
+    } else {
+      req.tools.forEach((t, i) => {
+        // tools[i] geçerli nesne olmalı
+        if (t === null || typeof t !== 'object') {
+          d.push(mkErr(DIAG.TOOL_MISSING,
+            `tools[${i}]: geçerli nesne değil (${t === null ? 'null' : typeof t})`));
+          return;
+        }
+        if (!isPosFinite(t.diameterMm))
+          d.push(mkErr(DIAG.TOOL_DIAMETER_INVALID,
+            `Takım ${t.id}: diameterMm geçerli pozitif sayı olmalı (${t.diameterMm})`));
+      });
+    }
+    // retractZMm: açık, zorunlu girdi — motor otomatik değer atamaz
+    if (!isFiniteNum(req.retractZMm)) {
+      d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+        'retractZMm zorunludur ve geçerli bir sayı olmalı'));
+    }
+
+    // controllerProfile yapısal doğrulama
+    // Ondalık hassasiyetler için güvenli aralık: 0–20 (toFixed() limiti)
+    const DP_MAX = 20;
+    const prof = req.controllerProfile;
+    if (!prof || typeof prof !== 'object') {
+      d.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED, 'controllerProfile eksik veya geçersiz'));
+    } else {
+      if (!Number.isInteger(prof.mmDecimalPlaces) || prof.mmDecimalPlaces < 0 || prof.mmDecimalPlaces > DP_MAX)
+        d.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED,
+          `controllerProfile.mmDecimalPlaces geçersiz: ${prof.mmDecimalPlaces} (0–${DP_MAX} aralığında olmalı)`));
+      if (!Number.isInteger(prof.feedDecimalPlaces) || prof.feedDecimalPlaces < 0 || prof.feedDecimalPlaces > DP_MAX)
+        d.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED,
+          `controllerProfile.feedDecimalPlaces geçersiz: ${prof.feedDecimalPlaces} (0–${DP_MAX} aralığında olmalı)`));
+      if (!Array.isArray(prof.supportedMoveKinds) || prof.supportedMoveKinds.length === 0)
+        d.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED,
+          'controllerProfile.supportedMoveKinds boş veya eksik'));
+    }
+
+    // machineLimits yapısal doğrulama — tüm eksen sınırları zorunlu
+    const lim = req.machineLimits;
+    if (!lim || typeof lim !== 'object') {
+      d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED, 'machineLimits eksik veya geçersiz'));
+    } else {
+      const axes = ['xMinMm','xMaxMm','yMinMm','yMaxMm','zMinMm','zMaxMm'];
+      for (const ax of axes) {
+        if (!isFiniteNum(lim[ax]))
+          d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED,
+            `machineLimits.${ax} zorunludur ve geçerli bir sayı olmalı (alınan: ${lim[ax]})`));
+      }
+      // Min < Max tutarlılık kontrolü
+      if (isFiniteNum(lim.xMinMm) && isFiniteNum(lim.xMaxMm) && lim.xMinMm >= lim.xMaxMm)
+        d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED, 'machineLimits: xMinMm >= xMaxMm'));
+      if (isFiniteNum(lim.yMinMm) && isFiniteNum(lim.yMaxMm) && lim.yMinMm >= lim.yMaxMm)
+        d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED, 'machineLimits: yMinMm >= yMaxMm'));
+      if (isFiniteNum(lim.zMinMm) && isFiniteNum(lim.zMaxMm) && lim.zMinMm >= lim.zMaxMm)
+        d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED, 'machineLimits: zMinMm >= zMaxMm'));
+    }
+
+    // wcsId: zorunlu alan — G54–G59 arasında olmalı
+    const VALID_WCS = ['G54','G55','G56','G57','G58','G59'];
+    if (req.wcsId === undefined || req.wcsId === null || req.wcsId === '') {
+      d.push(mkErr(DIAG.WCS_MISSING, 'wcsId zorunludur (G54–G59)'));
+    } else if (!VALID_WCS.includes(req.wcsId)) {
+      d.push(mkErr(DIAG.WCS_UNSUPPORTED, `wcsId desteklenmiyor: ${req.wcsId} (G54–G59 olmalı)`));
+    }
+
+    // moves dizisi yapısal doğrulama — dizi değilse veya her eleman nesne değilse ERROR
+    // (içerik doğrulaması validateMovesEarly'de yapılır)
+    if (req.moves !== undefined) {
+      if (!Array.isArray(req.moves)) {
+        d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+          `moves bir dizi olmalı (alınan: ${typeof req.moves})`));
+      } else {
+        req.moves.forEach((m, i) => {
+          if (m === null || typeof m !== 'object') {
+            d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+              `moves[${i}]: geçerli nesne değil (${m === null ? 'null' : typeof m})`));
+          }
+        });
+      }
+    }
+
+    return d;
+  }
+
+  // ── 1b. Hareket ön doğrulama (validateRequest sonrası, tools geçerliyse) ──
+  function validateMovesEarly(moves, tools, startPos) {
+    const d = [];
+    const toolIds = new Set((tools||[]).map(t => t.id));
+    let startCheckDone = false;   // ilk konumlu hareketi bir kez kontrol et
+    let prevToMm = null;          // ardışık kopukluk takibi
+    // R7-A: aktif takım durumu — ToolChange ile güncellenir
+    // İlk hareketin toolId'si başlangıç aktif takımını belirler; ToolChange bunu değiştirir.
+    let activeTool = null;        // null = henüz belirlenmedi
+
+    for (const m of moves) {
+      // FIX 1: fromMm/toMm eksik veya NaN → kontrollü hata
+      for (const [lbl, pt] of [['fromMm', m.fromMm], ['toMm', m.toMm]]) {
+        // SetSpindle/SetCoolant/Dwell gibi koordinatsız hareketlerde alan beklenmez
+        const needsCoords = m.kind === MOVE_KIND.LINEAR_FEED ||
+                            m.kind === MOVE_KIND.RAPID ||
+                            m.kind === MOVE_KIND.ARC_FEED;
+        if (!needsCoords) continue;
+        if (!pt || typeof pt !== 'object') {
+          d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+            `Hareket ${m.id} ${lbl}: koordinat nesnesi eksik`,
+            { moveId: m.id }));
+          continue;
+        }
+        if (!isFiniteNum(pt.x) || !isFiniteNum(pt.y) || !isFiniteNum(pt.z)) {
+          d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+            `Hareket ${m.id} ${lbl}: geçersiz koordinat (NaN veya Infinity)`,
+            { moveId: m.id }));
+        }
+      }
+
+      // FIX 2a: startPositionMm → ilk konumlu hareketin fromMm ile eşleşmeli
+      // (SetSpindle/SetCoolant/Dwell gibi koordinatsız hareketleri atla; ilk konumlu hareketi bul)
+      const hasCoords = m.kind === MOVE_KIND.LINEAR_FEED ||
+                        m.kind === MOVE_KIND.RAPID ||
+                        m.kind === MOVE_KIND.ARC_FEED;
+      if (hasCoords && startPos && !startCheckDone) {
+        startCheckDone = true;
+        if (m.fromMm && isFiniteNum(m.fromMm.x) && isFiniteNum(startPos.x)) {
+          const dx = Math.abs(m.fromMm.x - startPos.x);
+          const dy = Math.abs(m.fromMm.y - startPos.y);
+          const dz = Math.abs(m.fromMm.z - startPos.z);
+          if (dx > 0.0005 || dy > 0.0005 || dz > 0.0005) {
+            d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+              `İlk konumlu hareket ${m.id} fromMm (${m.fromMm.x},${m.fromMm.y},${m.fromMm.z}) ` +
+              `startPositionMm ile eşleşmiyor (${startPos.x},${startPos.y},${startPos.z})`,
+              { moveId: m.id }));
+          }
+        }
+      }
+
+      // FIX 2b: Ardışık kopukluk — önceki toMm bu hareketin fromMm'iyle eşleşmeli
+      // (motor üretimi retract kendi doğru fromMm'ini taşır; kontrol atlanır)
+      if (hasCoords && !m._isRetract && m.fromMm && isFiniteNum(m.fromMm.x)) {
+        if (prevToMm && isFiniteNum(prevToMm.x)) {
+          const ex = Math.abs(m.fromMm.x - prevToMm.x);
+          const ey = Math.abs(m.fromMm.y - prevToMm.y);
+          const ez = Math.abs(m.fromMm.z - prevToMm.z);
+          if (ex > 0.0005 || ey > 0.0005 || ez > 0.0005) {
+            d.push(mkErr(DIAG.START_POSITION_UNDEFINED,
+              `Hareket ${m.id} fromMm, önceki hareketin toMm'iyle eşleşmiyor ` +
+              `(beklenen ${prevToMm.x},${prevToMm.y},${prevToMm.z} → alınan ${m.fromMm.x},${m.fromMm.y},${m.fromMm.z})`,
+              { moveId: m.id }));
+          }
+        }
+        if (m.toMm && isFiniteNum(m.toMm.x)) prevToMm = m.toMm;
+      }
+
+      // FIX 3+4: toolId eksik veya bilinmeyen → reddet
+      // (SetSpindle ve motor tarafından üretilen hareketler muaf)
+      // ToolChange de dahil — hedef takım tools listesinde olmalı
+      const needsToolCheck = (hasCoords || m.kind === MOVE_KIND.TOOL_CHANGE) && !m._isRetract;
+      if (needsToolCheck) {
+        if (m.toolId === undefined || m.toolId === null || String(m.toolId).trim() === '') {
+          d.push(mkErr(DIAG.TOOL_MISSING,
+            `Hareket ${m.id}: toolId zorunludur`,
+            { moveId: m.id }));
+        } else if (!toolIds.has(m.toolId)) {
+          d.push(mkErr(DIAG.TOOL_MISSING,
+            `Hareket ${m.id}: toolId "${m.toolId}" tanımlı takımlar arasında yok (tools listesi: ${[...toolIds].join(', ')})`,
+            { moveId: m.id }));
+        } else {
+          // R7-A: Aktif takım takibi
+          if (m.kind === MOVE_KIND.TOOL_CHANGE) {
+            // ToolChange → aktif takımı güncelle
+            activeTool = m.toolId;
+          } else if (hasCoords) {
+            // Kesme/rapid hareketi → toolId aktif takımla eşleşmeli
+            if (activeTool === null) {
+              // İlk konumlu hareket aktif takımı belirler
+              activeTool = m.toolId;
+            } else if (m.toolId !== activeTool) {
+              d.push(mkErr(DIAG.TOOL_MISSING,
+                `Hareket ${m.id}: toolId "${m.toolId}" aktif takımla uyuşmuyor (aktif: "${activeTool}"). ` +
+                `Takım değiştirmek için ToolChange hareketi kullanın.`,
+                { moveId: m.id }));
+            }
+          }
+        }
+      }
+
+      // FIX 4: operationId eksik reddedilmeli (motor tarafından üretilen hareketler muaf)
+      if (!m._isRetract && (!m.operationId || String(m.operationId).trim() === '')) {
+        d.push(mkErr(DIAG.OPERATION_ID_MISSING,
+          `Hareket ${m.id}: operationId eksik veya boş`,
+          { moveId: m.id }));
+      }
+    }
+    return d;
+  }
+
+  // ── 2. Hareket doğrulama ─────────────────────────────────────────
+  // FIX 9: ArcFeedMove profilde tanımlı olsa bile motor implement etmemişse reddedilmeli
+  const IMPLEMENTED_KINDS = new Set([
+    MOVE_KIND.RAPID, MOVE_KIND.LINEAR_FEED, MOVE_KIND.SET_SPINDLE,
+    MOVE_KIND.SET_COOLANT, MOVE_KIND.DWELL, MOVE_KIND.ARC_FEED,
+    MOVE_KIND.TOOL_CHANGE,
+  ]);
+
+  function validateMoves(moves, profile, limits) {
+    const d = [];
+    const supported = new Set(profile.supportedMoveKinds);
+    for (const m of moves) {
+      // Profil desteklemiyor mu?
+      if (!supported.has(m.kind)) {
+        d.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED,
+          `Hareket ${m.id}: "${m.kind}" bu profil tarafından desteklenmiyor. Sessiz dönüşüm yapılmaz.`,
+          { moveId: m.id, operationId: m.operationId }));
+        continue;
+      }
+      // FIX 9: Profil destekliyor ama motor implement etmemiş
+      if (!IMPLEMENTED_KINDS.has(m.kind)) {
+        d.push(mkErr(DIAG.POST_FEATURE_UNSUPPORTED,
+          `Hareket ${m.id}: "${m.kind}" motor tarafından henüz implement edilmedi`,
+          { moveId: m.id }));
+        continue;
+      }
+
+      // FIX 5: SetSpindle — rpm tam doğrulaması
+      if (m.kind === MOVE_KIND.SET_SPINDLE) {
+        if (!isFiniteNum(m.rpm)) {
+          d.push(mkErr(DIAG.SPINDLE_LIMIT_EXCEEDED,
+            `Hareket ${m.id}: rpm geçerli bir sayı değil (${m.rpm})`,
+            { moveId: m.id }));
+        } else if (m.rpm < 0) {
+          d.push(mkErr(DIAG.SPINDLE_LIMIT_EXCEEDED,
+            `Hareket ${m.id}: rpm negatif olamaz (${m.rpm})`,
+            { moveId: m.id }));
+        } else if (isFiniteNum(limits.maxSpindleRpm) && m.rpm > limits.maxSpindleRpm) {
+          d.push(mkErr(DIAG.SPINDLE_LIMIT_EXCEEDED,
+            `Hareket ${m.id}: mil devri ${m.rpm} rpm, tezgâh sınırı ${limits.maxSpindleRpm} rpm`,
+            { moveId: m.id }));
+        }
+        continue;
+      }
+
+      // SetCoolant — mode kontrolü: 'flood'|'mist'|'off' kabul edilir
+      if (m.kind === MOVE_KIND.SET_COOLANT) {
+        const VALID_MODES = new Set(['flood', 'mist', 'off']);
+        if (!VALID_MODES.has(m.mode)) {
+          d.push(mkErr(DIAG.POST_FEATURE_UNSUPPORTED,
+            `Hareket ${m.id}: SetCoolant mode geçersiz ("${m.mode}"); 'flood'|'mist'|'off' olmalı`,
+            { moveId: m.id }));
+        }
+        continue;
+      }
+
+      // Dwell — seconds kontrolü: pozitif sayı zorunlu
+      if (m.kind === MOVE_KIND.DWELL) {
+        if (!isFiniteNum(m.seconds) || m.seconds <= 0) {
+          d.push(mkErr(DIAG.FEED_NOT_POSITIVE,
+            `Hareket ${m.id}: Dwell seconds geçerli pozitif sayı olmalı (${m.seconds})`,
+            { moveId: m.id }));
+        }
+        continue;
+      }
+
+      // ArcFeedMove — centerMm, plane, direction doğrulaması
+      if (m.kind === MOVE_KIND.ARC_FEED) {
+        const VALID_PLANES = new Set(['XY', 'XZ', 'YZ']);
+        const VALID_DIRS   = new Set(['CW', 'CCW']);
+        if (!m.centerMm || !isFiniteNum(m.centerMm.x) || !isFiniteNum(m.centerMm.y) || !isFiniteNum(m.centerMm.z)) {
+          d.push(mkErr(DIAG.POST_FEATURE_UNSUPPORTED,
+            `Hareket ${m.id}: ArcFeedMove için centerMm gerekli ve geçerli olmalı`,
+            { moveId: m.id }));
+        }
+        if (!VALID_PLANES.has(m.plane)) {
+          d.push(mkErr(DIAG.POST_FEATURE_UNSUPPORTED,
+            `Hareket ${m.id}: ArcFeedMove plane geçersiz ("${m.plane}"); 'XY'|'XZ'|'YZ' olmalı`,
+            { moveId: m.id }));
+        }
+        if (!VALID_DIRS.has(m.direction)) {
+          d.push(mkErr(DIAG.POST_FEATURE_UNSUPPORTED,
+            `Hareket ${m.id}: ArcFeedMove direction geçersiz ("${m.direction}"); 'CW'|'CCW' olmalı`,
+            { moveId: m.id }));
+        }
+        // R7-B + R7-final: Yarıçap sıfır ve tutarsızlık doğrulaması
+        // centerMm ve from/to geçerliyse kontrol et
+        if (m.centerMm && m.fromMm && m.toMm &&
+            isFiniteNum(m.centerMm.x) && isFiniteNum(m.fromMm.x) && isFiniteNum(m.toMm.x)) {
+          const { fu, fv, tu, tv } = arcPlaneAxes(m.centerMm, m.fromMm, m.toMm, m.plane || 'XY');
+          const rFrom = Math.sqrt(fu*fu + fv*fv);
+          const rTo   = Math.sqrt(tu*tu + tv*tv);
+          // Sıfır yarıçap: başlangıç veya bitiş merkeze çakışıyor → geçersiz yay
+          if (rFrom < 1e-9 || rTo < 1e-9) {
+            d.push(mkErr(DIAG.ARC_GEOMETRY_INVALID,
+              `Hareket ${m.id}: yay yarıçapı sıfır — ` +
+              `from-center ${rFrom.toFixed(4)} mm, to-center ${rTo.toFixed(4)} mm; ` +
+              `başlangıç veya bitiş noktası merkeze çakışıyor`,
+              { moveId: m.id }));
+          } else if (Math.abs(rFrom - rTo) > 0.001) {
+            // Yarıçap tutarsızlığı: from ve to farklı mesafelerde
+            d.push(mkErr(DIAG.ARC_GEOMETRY_INVALID,
+              `Hareket ${m.id}: yay yarıçapı tutarsız — from-center ${rFrom.toFixed(4)} mm, to-center ${rTo.toFixed(4)} mm; ` +
+              `centerMm veya uç koordinatları hatalı`,
+              { moveId: m.id }));
+          }
+        }
+      }
+
+      if (m.kind === MOVE_KIND.LINEAR_FEED || m.kind === MOVE_KIND.ARC_FEED) {
+        if (!isFiniteNum(m.feedMmPerMin)) {
+          d.push(mkErr(DIAG.FEED_INVALID_NUMBER,
+            `Hareket ${m.id}: feedMmPerMin geçersiz sayı (${m.feedMmPerMin})`, { moveId: m.id }));
+        } else if (m.feedMmPerMin <= 0) {
+          d.push(mkErr(DIAG.FEED_NOT_POSITIVE,
+            `Hareket ${m.id}: feedMmPerMin sıfır veya negatif (${m.feedMmPerMin})`, { moveId: m.id }));
+        } else {
+          // FIX 6: Çok küçük ilerleme yuvarlama sonrası F0.0 olabilir → reddet
+          const fdp = profile.feedDecimalPlaces ?? 1;
+          const roundedFeed = parseFloat(m.feedMmPerMin.toFixed(fdp));
+          if (roundedFeed <= 0) {
+            d.push(mkErr(DIAG.FEED_NOT_POSITIVE,
+              `Hareket ${m.id}: feedMmPerMin ${m.feedMmPerMin} NC hassasiyetine yuvarlandığında sıfır olur (F${roundedFeed})`,
+              { moveId: m.id }));
+          }
+          // KinematicLimitsCheck: controllerProfile.maxFeedMmPerMin varsa karşılaştır
+          if (isFiniteNum(profile.maxFeedMmPerMin) && m.feedMmPerMin > profile.maxFeedMmPerMin) {
+            d.push(mkErr(DIAG.KINEMATIC_FEED_EXCEEDED,
+              `Hareket ${m.id}: feedMmPerMin ${m.feedMmPerMin} tezgâh sınırı ${profile.maxFeedMmPerMin} mm/dak aşıyor (MPC CNC 01 §4)`,
+              { moveId: m.id }));
+          }
+        }
+      }
+
+      // Tezgâh sınırı — koordinatlar geçerliyse kontrol et
+      for (const [lbl, pt] of [['from', m.fromMm], ['to', m.toMm]]) {
+        if (!pt) continue;
+        if (!isFiniteNum(pt.x) || !isFiniteNum(pt.y) || !isFiniteNum(pt.z)) continue;
+        if (pt.x < limits.xMinMm || pt.x > limits.xMaxMm ||
+            pt.y < limits.yMinMm || pt.y > limits.yMaxMm ||
+            pt.z < limits.zMinMm || pt.z > limits.zMaxMm) {
+          d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED,
+            `Hareket ${m.id} (${lbl}): tezgâh sınırı aşıldı (X${pt.x} Y${pt.y} Z${pt.z})`,
+            { moveId: m.id }));
+          break;
+        }
+      }
+    }
+    return d;
+  }
+
+  // ── 3. Yuvarlama bütünlüğü ───────────────────────────────────────
+  // FIX 7: Sıfır olmayan hareket yuvarlama sonrası kayboluyorsa ERROR (uyarı değil)
+  // ── Çarpışma Kontrolü ───────────────────────────────────────────────────────
+  // Strateji: stok bounding box + retractZ tabanlı güvenli bölge analizi.
+  //
+  // Kural seti:
+  //  C1 — RapidMove stok içinde Z > 0 (güvenli bölge üstünde) olmalı.
+  //       Stok içi rapid Z ≤ 0 → malzemeye çarpar.
+  //  C2 — LinearFeedMove stok DIŞINDA yasak.
+  //       İşleme hareketleri yalnızca stok bounding box içinde olmalı.
+  //  C3 — Geri çekilme (_isRetract) hareketi retractZ'ye eşit veya üstünde
+  //       bitmeli; altında bitiyorsa güvenli değil.
+  //
+  // request.stockBoundingBox verilmezse: machineLimits'ten %80 stok tahmini.
+  // Her kural için WARNING üretir (üretimi durdurmaz; kullanıcı kararı).
+  function checkCollision(moves, retractZ, stockBB, limits) {
+    const d = [];
+
+    // Stok bounding box: verilmişse kullan, yoksa limits'ten tahmin et
+    let stock = stockBB;
+    if (!stock && limits) {
+      // Makine sınırlarının %80'ini stok olarak varsay
+      stock = {
+        xMin: limits.xMinMm * 0.8, xMax: limits.xMaxMm * 0.8,
+        yMin: limits.yMinMm * 0.8, yMax: limits.yMaxMm * 0.8,
+        zMin: limits.zMinMm,       zMax: 0,  // stok üst yüzeyi iş koordinat sıfırı
+      };
+    }
+    if (!stock) return d;  // yeterli veri yok
+
+    function insideStockXY(pt) {
+      return pt.x >= stock.xMin && pt.x <= stock.xMax &&
+             pt.y >= stock.yMin && pt.y <= stock.yMax;
+    }
+
+    for (const m of moves) {
+      if (!m.fromMm || !m.toMm) continue;
+      const from = m.fromMm, to = m.toMm;
+      const kind = m.kind;
+
+      // C1: Stok içinde rapid iken Z ≤ 0 → çarpışma riski
+      if (kind === 'RapidMove' && !m._isRetract) {
+        // Hem from hem to stok XY içinde ve Z ≤ 0 ise uyar
+        const fromInXY = insideStockXY(from);
+        const toInXY   = insideStockXY(to);
+        if ((fromInXY && from.z <= stock.zMax && from.z > stock.zMin) ||
+            (toInXY   && to.z   <= stock.zMax && to.z   > stock.zMin)) {
+          d.push({ severity: SEVERITY.WARNING, code: DIAG.COLLISION_STOCK_VIOLATION,
+            message: `Hareket ${m.id}: RapidMove stok içinde Z=${
+              (toInXY && to.z <= stock.zMax ? to.z : from.z).toFixed(3)
+            } → malzeme içinde rapid (C1)`,
+            moveId: m.id });
+        }
+      }
+
+      // C2: LinearFeedMove stok DIŞINDA → yanlış koordinat şüphesi
+      if (kind === 'LinearFeedMove') {
+        const toOutside = !insideStockXY(to) && (to.z <= 0);
+        if (toOutside) {
+          d.push({ severity: SEVERITY.WARNING, code: DIAG.COLLISION_STOCK_VIOLATION,
+            message: `Hareket ${m.id}: LinearFeedMove stok XY dışında ` +
+              `(X${to.x.toFixed(3)} Y${to.y.toFixed(3)}) (C2)`,
+            moveId: m.id });
+        }
+      }
+
+      // C3: _isRetract hareketi retractZ altında bitiyor
+      if (m._isRetract && isFiniteNum(retractZ)) {
+        if (to.z < retractZ - 1e-6) {
+          d.push({ severity: SEVERITY.WARNING, code: DIAG.COLLISION_RETRACT_FAULT,
+            message: `Geri çekilme hareketi ${m.id} Z=${to.z.toFixed(3)}, ` +
+              `retractZ=${retractZ} altında bitiyor (C3)`,
+            moveId: m.id });
+        }
+      }
+    }
+
+    return d;
+  }
+
+  // ── MachineTravelCheck: WCS offset → makine koordinatı dönüşümü ─────────────
+  // wcsOffsets[wcsId] = {x, y, z} ofset ile iş koordinatları makine koordinatına
+  // dönüştürülür. Offset bileşenleri sonlu değilse kontrol atlanır (NOT_CHECKED).
+  // Yay hareketleri için uçlara ek olarak 4 adet ara nokta (45° adımla) kontrol edilir.
+  // Kapsam: "öteleme sonrası takım uç noktası" — takım boyu bu dilimde hesaplanmaz.
+  function checkMachineTravelWCS(moves, wcsId, wcsOffsets, limits) {
+    const d = [];
+    if (!wcsOffsets || typeof wcsOffsets !== 'object') return d;
+    if (!wcsId || !limits) return d;
+
+    const off = wcsOffsets[wcsId];
+    if (!off || typeof off !== 'object') return d;
+
+    // Offset bileşenleri sonlu ve tam olmalı; eksik/NaN/string → kontrol atlanır
+    if (!isFiniteNum(off.x) || !isFiniteNum(off.y) || !isFiniteNum(off.z)) return d;
+    const ox = off.x, oy = off.y, oz = off.z;
+
+    const limStr = `[X${limits.xMinMm}…${limits.xMaxMm} Y${limits.yMinMm}…${limits.yMaxMm} Z${limits.zMinMm}…${limits.zMaxMm}]`;
+
+    function outOfBounds(mx, my, mz) {
+      return mx < limits.xMinMm || mx > limits.xMaxMm ||
+             my < limits.yMinMm || my > limits.yMaxMm ||
+             mz < limits.zMinMm || mz > limits.zMaxMm;
+    }
+
+    function addErr(mx, my, mz, moveId, label) {
+      d.push(mkErr(DIAG.MACHINE_TRAVEL_WCS,
+        `Hareket ${moveId} ${label}: makine koordinatı (${mx.toFixed(3)}, ${my.toFixed(3)}, ${mz.toFixed(3)}) sınır dışı ${limStr}`,
+        { moveId }));
+    }
+
+    function checkPt(pt, moveId, label) {
+      if (!pt || !isFiniteNum(pt.x) || !isFiniteNum(pt.y) || !isFiniteNum(pt.z)) return;
+      const mx = pt.x + ox, my = pt.y + oy, mz = pt.z + oz;
+      if (outOfBounds(mx, my, mz)) addErr(mx, my, mz, moveId, label);
+    }
+
+    for (const m of moves) {
+      if (!m || typeof m !== 'object') continue;
+
+      checkPt(m.fromMm, m.id, 'başlangıç');
+      checkPt(m.toMm,   m.id, 'uç');
+
+      // Yay hareketi: ortak arcPlaneAxes + arcSweep ile gerçek yarıçap ve eksen ekstremuları
+      if (m.kind === MOVE_KIND.ARC_FEED && m.centerMm && m.fromMm) {
+        const c = m.centerMm, f = m.fromMm, t = m.toMm || f;
+        const plane = m.plane || 'XY';
+        const { fu, fv, tu, tv } = arcPlaneAxes(c, f, t, plane);
+
+        // Gerçek yarıçap: fromMm'den hesapla (radiusMm isteğe bağlı)
+        const r = Math.sqrt(fu*fu + fv*fv);
+        if (r < 1e-9) continue; // dejenere yay, uçlar zaten kontrol edildi
+
+        // Ortak sweep hesabı (tam daire dahil)
+        const sweep = arcSweep(fu, fv, tu, tv, m.direction);
+        const sweepAbs = Math.abs(sweep);
+        const a0 = Math.atan2(fv, fu);
+        const ccw = m.direction === 'CCW';
+
+        // Plane'den makine koordinatına dönüştürücü (cu,cv: merkez u/v ekseni)
+        let cu, cv, ptFromW, ptFromUVW;
+        if (plane === 'XZ') {
+          cu=c.x; cv=c.z; ptFromW=f.y;
+          ptFromUVW = (u,v) => ({x:cu+u+ox, y:ptFromW+oy, z:cv+v+oz});
+        } else if (plane === 'YZ') {
+          cu=c.y; cv=c.z; ptFromW=f.x;
+          ptFromUVW = (u,v) => ({x:ptFromW+ox, y:cu+u+oy, z:cv+v+oz});
+        } else {
+          cu=c.x; cv=c.y; ptFromW=f.z;
+          ptFromUVW = (u,v) => ({x:cu+u+ox, y:cv+v+oy, z:ptFromW+oz});
+        }
+
+        // Ara örnekleme (her 45°) + eksen ekstremuları (0°,90°,180°,270°)
+        const checkAngles = [];
+        const steps = Math.ceil(sweepAbs / (Math.PI / 4));
+        for (let i = 1; i < steps; i++) checkAngles.push(a0 + (sweep * i / steps));
+        for (let k = 0; k < 4; k++) {
+          const ae = k * Math.PI / 2;
+          let rel = ae - a0;
+          if (ccw) {
+            rel = ((rel % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
+            if (rel > 0 && rel < sweepAbs) checkAngles.push(ae);
+          } else {
+            rel = ((-rel % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
+            if (rel > 0 && rel < sweepAbs) checkAngles.push(ae);
+          }
+        }
+
+        let arcErrorFound = false;
+        for (const a of checkAngles) {
+          if (arcErrorFound) break;
+          const pt = ptFromUVW(r * Math.cos(a), r * Math.sin(a));
+          if (outOfBounds(pt.x, pt.y, pt.z)) {
+            addErr(pt.x, pt.y, pt.z, m.id, `yay ara noktası (açı ${(a*180/Math.PI).toFixed(1)}°)`);
+            arcErrorFound = true;
+          }
+        }
+      }
+    }
+    return d;
+  }
+
+  function checkRounding(moves, profile, limits) {
+    const d = [];
+    const dp = profile.mmDecimalPlaces;
+    const tol = 0.5 * Math.pow(10, -dp);
+    for (const m of moves) {
+      if (!m.fromMm || !m.toMm) continue;
+      if (!isFiniteNum(m.fromMm.x) || !isFiniteNum(m.toMm.x)) continue;
+      const lenBefore = vec3Len(m.fromMm, m.toMm);
+      if (lenBefore === 0) {
+        // Sıfır uzunluklu hareket: uzunluk kontrolü atlanır ama
+        // yuvarlanmış koordinatın tezgâh sınırı içinde olup olmadığı kontrol edilir.
+        if (limits) {
+          const rto2 = {
+            x: parseFloat(fmtMm(m.toMm.x, dp)),
+            y: parseFloat(fmtMm(m.toMm.y, dp)),
+            z: parseFloat(fmtMm(m.toMm.z, dp)),
+          };
+          if (rto2.x < limits.xMinMm || rto2.x > limits.xMaxMm ||
+              rto2.y < limits.yMinMm || rto2.y > limits.yMaxMm ||
+              rto2.z < limits.zMinMm || rto2.z > limits.zMaxMm) {
+            d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED,
+              `Hareket ${m.id} to (yuvarlanmış, sıfır uzunluklu): tezgâh sınırı aşıldı ` +
+              `(X${rto2.x} Y${rto2.y} Z${rto2.z})`, { moveId: m.id }));
+          }
+        }
+        continue;
+      }
+
+      // FIX 5a: Her iki ucu da yuvarlayarak gerçek NC çıktısını simüle et
+      const rfrom = {
+        x: parseFloat(fmtMm(m.fromMm.x, dp)),
+        y: parseFloat(fmtMm(m.fromMm.y, dp)),
+        z: parseFloat(fmtMm(m.fromMm.z, dp)),
+      };
+      const rto = {
+        x: parseFloat(fmtMm(m.toMm.x, dp)),
+        y: parseFloat(fmtMm(m.toMm.y, dp)),
+        z: parseFloat(fmtMm(m.toMm.z, dp)),
+      };
+      const lenAfter = vec3Len(rfrom, rto);
+      if (lenAfter === 0 && lenBefore > 0) {
+        // Sıfır olmayan hareket kayboldu → üretimi durdur
+        d.push(mkErr(DIAG.NC_ROUNDING_INTEGRITY,
+          `Hareket ${m.id}: her iki uç yuvarlandığında hareket sıfıra düştü ` +
+          `(orijinal: ${lenBefore.toFixed(6)} mm, dp=${dp})`, { moveId: m.id }));
+        continue;
+      }
+      if (Math.abs(lenAfter - lenBefore) > tol) {
+        d.push(mkWarn(DIAG.NC_ROUNDING_INTEGRITY,
+          `Hareket ${m.id}: yuvarlama sapması ${Math.abs(lenAfter-lenBefore).toFixed(6)} mm`,
+          { moveId: m.id }));
+      }
+
+      // FIX 5b: Yuvarlanmış koordinat tezgâh sınırını aşıyor mu? → ERROR (üretime engel)
+      if (limits) {
+        for (const [lbl, pt] of [['from (yuvarlanmış)', rfrom], ['to (yuvarlanmış)', rto]]) {
+          if (pt.x < limits.xMinMm || pt.x > limits.xMaxMm ||
+              pt.y < limits.yMinMm || pt.y > limits.yMaxMm ||
+              pt.z < limits.zMinMm || pt.z > limits.zMaxMm) {
+            d.push(mkErr(DIAG.MACHINE_TRAVEL_EXCEEDED,
+              `Hareket ${m.id} ${lbl}: yuvarlama sonrası tezgâh sınırı aşıldı (X${pt.x} Y${pt.y} Z${pt.z})`,
+              { moveId: m.id }));
+            break;
+          }
+        }
+      }
+    }
+    return d;
+  }
+
+  // ── 4. Süre tahmini ──────────────────────────────────────────────
+  function estimateDuration(moves, lim) {
+    let cut = 0, rapid = 0, rapidKnown = true;
+    for (const m of moves) {
+      if (m.kind===MOVE_KIND.LINEAR_FEED && isPosFinite(m.feedMmPerMin))
+        cut += 60 * vec3Len(m.fromMm, m.toMm) / m.feedMmPerMin;
+      else if (m.kind===MOVE_KIND.ARC_FEED && isPosFinite(m.feedMmPerMin))
+        cut += 60 * arcLen(m) / m.feedMmPerMin;
+      else if (m.kind === MOVE_KIND.RAPID) {
+        if (isPosFinite(lim?.rapidMmPerMin))
+          rapid += 60 * vec3Len(m.fromMm, m.toMm) / lim.rapidMmPerMin;
+        else rapidKnown = false;
+      } else if (m.kind === MOVE_KIND.DWELL && isPosFinite(m.seconds)) {
+        cut += m.seconds; // Bekleme süresi kesme süresine eklenir
+      }
+    }
+    return {
+      idealCuttingSeconds: cut,
+      rapidSeconds: rapidKnown ? rapid : null,
+      note: 'İdeal hareket süresi; ivmelenme, köşe yavaşlaması ve takım değişimi dahil değil',
+    };
+  }
+
+  // ── 5a. Geri çekilme hareketi üretici ───────────────────────────
+  // retractZMm: generate() çağrısından gelen açık girdi.
+  // Son konumlu hareketi (fromMm/toMm olan) geriye doğru tarayarak bulur.
+  // startPositionMm: hiç konumlu hareket yoksa başlangıç noktası.
+  // Son konumun Z değeri retractZMm ile tam eşitse null döner (retract atlanır).
+  function makeRetractMove(moves, retractZMm, startPositionMm) {
+    let lastPos = startPositionMm ?? { x: 0, y: 0, z: 0 };
+    for (let i = moves.length - 1; i >= 0; i--) {
+      const m = moves[i];
+      if (m.toMm && isFiniteNum(m.toMm.x) && isFiniteNum(m.toMm.y) && isFiniteNum(m.toMm.z)) {
+        lastPos = m.toMm;
+        break;
+      }
+    }
+    // Koşullu retract: son Z zaten retractZMm ile aynıysa hareket ekleme
+    if (lastPos.z === retractZMm) return null;
+    return {
+      id: '__RETRACT__',
+      operationId: '__RETRACT__',
+      kind: MOVE_KIND.RAPID,
+      fromMm: { x: lastPos.x, y: lastPos.y, z: lastPos.z },
+      toMm:   { x: lastPos.x, y: lastPos.y, z: retractZMm },
+      _isRetract: true,
+    };
+  }
+
+  // ── 5b. NC üretici ───────────────────────────────────────────────
+  function buildNc(moves, profile) {
+    const lines = [];
+    const dp  = profile.mmDecimalPlaces;
+    const fdp = profile.feedDecimalPlaces;
+    let curFeed = null;
+
+    lines.push('%');
+    lines.push('O0001');
+    lines.push('G17 G21 G90 G94');
+
+    for (const m of moves) {
+      if (m.kind === MOVE_KIND.SET_SPINDLE) {
+        lines.push(`S${m.rpm} M3`); continue;
+      }
+      if (m.kind === MOVE_KIND.RAPID) {
+        lines.push(`G0 X${fmtMm(m.toMm.x,dp)} Y${fmtMm(m.toMm.y,dp)} Z${fmtMm(m.toMm.z,dp)}`);
+        continue;
+      }
+      if (m.kind === MOVE_KIND.LINEAR_FEED) {
+        let ln = `G1 X${fmtMm(m.toMm.x,dp)} Y${fmtMm(m.toMm.y,dp)} Z${fmtMm(m.toMm.z,dp)}`;
+        if (m.feedMmPerMin !== curFeed) {
+          ln += ` F${fmtFeed(m.feedMmPerMin,fdp)}`;
+          curFeed = m.feedMmPerMin;
+        }
+        lines.push(ln); continue;
+      }
+    }
+
+    // Geri çekilme hareketi moves[] içinde son sırada; __RETRACT__ NC satırı zaten orada
+    lines.push('M5'); lines.push('M30'); lines.push('%');
+    return lines.join('\n');
+  }
+
+  // ── 6. Check listesi — MPC CNC 01 §5 ────────────────────────────
+  // ran: hangi kontrollerin gerçekten çalıştırıldığını taşır.
+  // Çalıştırılmayan bir kontrol hata üretemez; Passed yerine NotChecked olmalı.
+  function buildChecks(allDiags, wcsOffsetsProvided, feedLimitActive, ran) {
+    const R = ran || {};
+    // PackageCheck: sözleşme, kaynak ve kabul dayanağı (§2)
+    const pkgFailed = allDiags.some(d => [
+      DIAG.CONTRACT_VERSION_MISSING, DIAG.CONTRACT_VERSION_UNSUPPORTED,
+      DIAG.PACKAGE_ID_MISSING, DIAG.SOURCE_SHA256_MISSING,
+      DIAG.ACCEPTANCE_REF_MISSING, DIAG.EXPERIMENTAL_SOURCE,
+    ].includes(d.code));
+
+    // MotionCheck: hareket sürekliliği, desteklenmeyen hareket türü (§4)
+    const motionFailed = allDiags.some(d => [
+      DIAG.MOVE_KIND_UNSUPPORTED, DIAG.START_POSITION_UNDEFINED,
+      DIAG.FEED_NOT_POSITIVE, DIAG.FEED_INVALID_NUMBER,
+      DIAG.ARC_GEOMETRY_INVALID,
+    ].includes(d.code));
+
+    // PostCheck: NC üretim bütünlüğü, yuvarlama, satır eşlemesi (§4)
+    const postFailed = allDiags.some(d => [
+      DIAG.NC_ROUNDING_INTEGRITY, DIAG.POST_FEATURE_UNSUPPORTED,
+    ].includes(d.code));
+
+    // WorkCoordTravelCheck ve MachineTravelCheck'in çalışıp çalışmadığı
+    // R.motion=true → validateMoves tamamlandı (WorkCoordTravel + KinematicLimits çalıştı)
+    // R.machineTravel=true → checkMachineTravelWCS çalıştı
+    // R.post=true → checkRounding çalıştı
+    const motionRan      = !!R.motion;
+    const machineTravRan = !!R.machineTravel;
+    const postRan        = !!R.post;
+
+    return [
+      {
+        name: 'PackageCheck',
+        status: pkgFailed ? CHECK_STATUS.FAILED : CHECK_STATUS.PASSED,
+      },
+      {
+        name: 'MotionCheck',
+        status: motionFailed ? CHECK_STATUS.FAILED : CHECK_STATUS.PASSED,
+      },
+      {
+        name: 'WorkCoordTravelCheck',
+        status: !motionRan
+          ? CHECK_STATUS.NOT_CHECKED
+          : allDiags.some(d=>d.code===DIAG.MACHINE_TRAVEL_EXCEEDED)
+            ? CHECK_STATUS.FAILED : CHECK_STATUS.PASSED,
+        reason: !motionRan ? 'Hareket doğrulama tamamlanamadığından koordinat sınır kontrolü atlandı' : undefined,
+      },
+      {
+        name: 'MachineTravelCheck',
+        status: !machineTravRan
+          ? CHECK_STATUS.NOT_CHECKED
+          : allDiags.some(d => d.code === DIAG.MACHINE_TRAVEL_WCS)
+            ? CHECK_STATUS.FAILED
+            : wcsOffsetsProvided
+              ? CHECK_STATUS.PASSED
+              : CHECK_STATUS.NOT_CHECKED,
+        reason: !machineTravRan
+          ? 'Önceki adım hatası nedeniyle WCS→makine koordinat kontrolü çalıştırılmadı'
+          : wcsOffsetsProvided
+            ? undefined
+            : 'wcsOffsets verilirse WCS→makine koordinat kontrolü aktif olur (MPC CNC 01 §5)',
+      },
+      {
+        name: 'KinematicLimitsCheck',
+        // Kapsam: yalnızca ilerleme üst sınırı (FeedLimitCheck).
+        // maxFeedMmPerMin profilde tanımlıysa kontrol çalışır; yoksa NotChecked.
+        // Eksen hızları, ivmeler ve hızlı hareket modeli bu dilimde kapsam dışı.
+        status: !motionRan
+          ? CHECK_STATUS.NOT_CHECKED
+          : allDiags.some(d => d.code === DIAG.KINEMATIC_FEED_EXCEEDED)
+            ? CHECK_STATUS.FAILED
+            : feedLimitActive
+              ? CHECK_STATUS.PASSED
+              : CHECK_STATUS.NOT_CHECKED,
+        reason: !motionRan
+          ? 'Hareket doğrulama tamamlanamadığından kinematik limit kontrolü atlandı'
+          : feedLimitActive
+            ? undefined
+            : 'controllerProfile.maxFeedMmPerMin tanımlanırsa ilerleme sınırı kontrolü aktif olur',
+      },
+      {
+        name: 'CollisionCheck',
+        status: allDiags.some(d =>
+            d.code === DIAG.COLLISION_STOCK_VIOLATION ||
+            d.code === DIAG.COLLISION_RETRACT_FAULT)
+          ? CHECK_STATUS.FAILED : CHECK_STATUS.NOT_CHECKED,
+        reason: allDiags.some(d =>
+            d.code === DIAG.COLLISION_STOCK_VIOLATION ||
+            d.code === DIAG.COLLISION_RETRACT_FAULT)
+          ? undefined : 'Takım/tutucu geometrisi ve fikstür verisi gerekli',
+      },
+      {
+        name: 'PostCheck',
+        status: !postRan
+          ? CHECK_STATUS.NOT_CHECKED
+          : postFailed ? CHECK_STATUS.FAILED : CHECK_STATUS.PASSED,
+        reason: !postRan ? 'Önceki adım hatası nedeniyle NC üretim kontrolü çalıştırılmadı' : undefined,
+      },
+    ];
+  }
+
+  // ── 7. Ana üretim fonksiyonu ─────────────────────────────────────
+  function generate(request) {
+    const all = [];
+
+    // ── Adım 0: MPC Paket doğrulama (PackageCheck) — MPC CNC 01 §2
+    const pkgD = validatePackage(request);
+    all.push(...pkgD);
+    const pkgFailed = pkgD.some(d=>d.severity===SEVERITY.ERROR);
+
+    // BLOCKED: paket hataları varsa PackageCheck=Failed, diğerleri=NotChecked
+    const BLOCKED = (reason) => ({
+      requestId: request.requestId, ok: false, diagnostics: all,
+      checks: [
+        { name:'PackageCheck',         status: pkgFailed ? CHECK_STATUS.FAILED : CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'MotionCheck',          status:CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'WorkCoordTravelCheck', status:CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'MachineTravelCheck',   status:CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'KinematicLimitsCheck', status:CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'CollisionCheck',       status:CHECK_STATUS.NOT_CHECKED, reason },
+        { name:'PostCheck',            status:CHECK_STATUS.NOT_CHECKED, reason },
+      ],
+      engineVersion: ENGINE_VERSION,
+    });
+
+    if (pkgFailed) return BLOCKED('MPC paket doğrulama hatası: zorunlu alan eksik veya geçersiz');
+
+    // ── Adım 1: İstek girdisi doğrulama (units, startPos, tools, retractZMm)
+    const inputD = validateRequest(request);
+    all.push(...inputD);
+    if (inputD.some(d=>d.severity===SEVERITY.ERROR)) return BLOCKED('Girdi hatası');
+
+    const profile      = request.controllerProfile;
+    const limits       = request.machineLimits;
+    const retractZ     = request.retractZMm;
+    const wcsOffsets   = request.wcsOffsets || null;
+    // wcsOffsetsOK: offset nesnesinin mevcut, bu WCS için tanımlı ve bileşenleri sonlu olduğunu gösterir.
+    // checkMachineTravelWCS ile aynı koşul — Passed/NotChecked durumu buna göre atanır.
+    const _off = wcsOffsets && wcsOffsets[request.wcsId];
+    const wcsOffsetsOK = !!(_off && typeof _off === 'object' &&
+                            isFiniteNum(_off.x) && isFiniteNum(_off.y) && isFiniteNum(_off.z));
+    // feedLimitActive: controllerProfile.maxFeedMmPerMin sonlu sayıysa KinematicLimitsCheck çalışır
+    const feedLimitActive = isFiniteNum(profile.maxFeedMmPerMin);
+
+    // ── Adım 2: Kullanıcı hareketlerini temizle
+    // Null/nesne olmayan elemanlar validateRequest'te reddedildi; yine de güvenli filtrele.
+    // _isRetract bayrağı motora aittir, dışarıdan enjekte edilemez — sil.
+    const userMoves = (Array.isArray(request.moves) ? request.moves : [])
+      .filter(m => m !== null && typeof m === 'object')
+      .map(m => {
+        if (!('_isRetract' in m)) return m;
+        const { _isRetract, ...clean } = m;
+        return clean;
+      });
+
+    // ── Adım 3: Profil RapidMove'u destekliyor mu?
+    if (!profile.supportedMoveKinds.includes(MOVE_KIND.RAPID)) {
+      all.push(mkErr(DIAG.MOVE_KIND_UNSUPPORTED,
+        'Geri çekilme için RapidMove gerekli, fakat bu profil desteklemiyor'));
+      return BLOCKED('Profil RapidMove desteklemiyor');
+    }
+
+    // ran: hangi kontrol adımlarının tamamlandığını izler
+    const ran = { motion: false, machineTravel: false, post: false };
+
+    // ── Adım 4a: Kullanıcı hareketlerini önce tam doğrula (retract henüz yok)
+    all.push(...validateMovesEarly(userMoves, request.tools, request.startPositionMm));
+    if (all.some(d=>d.severity===SEVERITY.ERROR)) return BLOCKED('Hareket ön doğrulama hatası');
+
+    all.push(...validateMoves(userMoves, profile, limits));
+    ran.motion = true; // validateMoves tamamlandı
+    if (all.some(d=>d.severity===SEVERITY.ERROR)) {
+      return { requestId:request.requestId, ok:false,
+               diagnostics:all, checks:buildChecks(all, wcsOffsetsOK, feedLimitActive, ran), engineVersion:ENGINE_VERSION };
+    }
+
+    // ── Adım 4b: Geri çekilme hareketi oluştur (koşullu) ve tam listeye ekle
+    // Son Z zaten retractZMm ile eşitse makeRetractMove null döner; hareket eklenmez.
+    const retract = makeRetractMove(userMoves, retractZ, request.startPositionMm);
+    const allMoves = retract ? [...userMoves, retract] : [...userMoves];
+
+    // 4c: Tüm hareketler (kullanıcı + retract) için sınır + yuvarlama denetimi
+    // validateMoves ve checkRounding allMoves üzerinde çalışır;
+    // retract _isRetract=true taşıdığından araç/operasyon kontrolleri zaten muaf.
+    all.push(...validateMoves(allMoves, profile, limits));
+    all.push(...checkRounding(allMoves, profile, limits));
+    ran.post = true; // checkRounding tamamlandı
+    all.push(...checkCollision(allMoves, retractZ, request.stockBoundingBox || null, limits));
+    all.push(...checkMachineTravelWCS(allMoves, request.wcsId, request.wcsOffsets || null, limits));
+    ran.machineTravel = true; // checkMachineTravelWCS tamamlandı
+
+    const checks = buildChecks(all, wcsOffsetsOK, feedLimitActive, ran);
+    if (all.some(d=>d.severity===SEVERITY.ERROR)) {
+      return { requestId:request.requestId, ok:false, diagnostics:all, checks, engineVersion:ENGINE_VERSION };
+    }
+
+    return {
+      requestId: request.requestId,
+      ok: true,
+      ncText: buildNc(allMoves, profile),
+      moves: allMoves,
+      diagnostics: all,
+      checks,
+      duration: estimateDuration(allMoves, limits),
+      engineVersion: ENGINE_VERSION,
+    };
+  }
+
+  // Dışa aç
+  global.CNCEngine = { generate, UNITS, MOVE_KIND, SEVERITY, DIAG, CHECK_STATUS };
+})(window);

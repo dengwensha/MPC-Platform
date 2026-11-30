@@ -1,0 +1,307 @@
+/**
+ * CNC SimPro — Heidenhain TNC 640 Klartext Postprocessor  v1.1
+ *
+ * postprocess(moves, profile, options) → { ncText, lineMap }
+ *
+ * GERÇEK TNC640 KLARTEXT FORMATI — G-kod değil!
+ *
+ * Hareket bloğu yapısı:
+ *   L  X+10.000  Y-5.000  Z+50.000  R0  FMAX          ← RapidMove
+ *   L  X+10.000  Y-5.000  Z-20.000  R0  F300.0         ← LinearFeedMove
+ *   L  X+10.000  Y-5.000  Z-20.000  RL  F300.0         ← Radius Left (G41 equiv)
+ *   L  X+10.000  Y-5.000  Z-20.000  RR  F300.0         ← Radius Right (G42 equiv)
+ *
+ * Koordinat işareti: her zaman + veya - ile başlar (örn. X+0.000)
+ * İlerleme: FMAX → hız sınırsız rapid, Fnnn.n → mm/dak besleme
+ *
+ * Program çerçevesi:
+ *   BEGIN PGM <AD> MM
+ *   ; ---- setup ----
+ *   TOOL CALL <T> Z S<rpm>          ← SetSpindle
+ *   CYCL DEF 247 ... (datum)        ← WCS (opsiyonel, basit)
+ *   L ... hareket ...
+ *   END PGM <AD> MM
+ *
+ * Satır no: TNC640'ta opsiyoneldir; biz ekliyoruz (N10, N20, …)
+ *   - BEGIN/END PGM satırlarına N numarası VERİLMEZ
+ *   - Yorum satırları ";" ile başlar, N numarası alır
+ *
+ * options:
+ *   programName      : string 1–16 karakter (varsayılan 'CNC')
+ *   wcs              : 'G54'–'G59' (dahili → datum no 1–6, varsayılan 54→1)
+ *   lineIncrement    : satır no artışı (varsayılan 10)
+ *   toolCompensation : 'left' | 'right' | 'off' (varsayılan 'off')
+ *   toolNumber       : takım numarası T-word için (varsayılan 1)
+ */
+
+(function (global) {
+  'use strict';
+
+  // ── Sabitler ────────────────────────────────────────────────────────────────
+  const VALID_WCS   = new Set(['G54','G55','G56','G57','G58','G59']);
+  const DEFAULT_WCS = 'G54';
+  const DEFAULT_NAME= 'CNC';
+  const DEFAULT_INC = 10;
+  const NAME_RE     = /^[A-Za-z0-9_]{1,16}$/;
+
+  // WCS → TNC640 Datum preset numarası (Q339 için)
+  const WCS_TO_DATUM = { G54:1, G55:2, G56:3, G57:4, G58:5, G59:6 };
+
+  // ── Yardımcılar ─────────────────────────────────────────────────────────────
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+
+  /** Koordinatı +/- işaretli Klartext biçimine dönüştürür: X+10.000 */
+  function fmtKoord(axis, v, dp) {
+    const sign = v < 0 ? '-' : '+';
+    return axis + sign + Math.abs(v).toFixed(dp);
+  }
+
+  /** İlerleme değerini biçimlendirir */
+  function fmtFeed(v, dp) { return 'F' + v.toFixed(dp); }
+
+  function sanitizeName(n) {
+    if (typeof n === 'string' && NAME_RE.test(n)) return n.toUpperCase();
+    return DEFAULT_NAME;
+  }
+
+  // ── Ana fonksiyon ────────────────────────────────────────────────────────────
+  /**
+   * @param {object[]} moves   - engine.generate(r).moves
+   * @param {object}   profile - controllerProfile (mmDecimalPlaces, feedDecimalPlaces)
+   * @param {object}   [opts]  - { programName, wcs, lineIncrement, toolCompensation, toolNumber }
+   * @returns {{ ncText: string, lineMap: Object.<number,string> }}
+   */
+  function postprocess(moves, profile, opts) {
+    opts = opts || {};
+
+    const dp  = (profile && isFiniteNum(profile.mmDecimalPlaces))
+                  ? profile.mmDecimalPlaces : 3;
+    const fdp = (profile && isFiniteNum(profile.feedDecimalPlaces))
+                  ? profile.feedDecimalPlaces : 1;
+
+    // lineIncrement doğrulama
+    let inc;
+    if (opts.lineIncrement !== undefined) {
+      const rounded = Math.round(opts.lineIncrement);
+      if (!isFiniteNum(opts.lineIncrement) || opts.lineIncrement <= 0 || rounded < 1)
+        throw new Error(
+          `heidenhainTNC640: lineIncrement geçersiz (${opts.lineIncrement}); pozitif tam sayı olmalı`
+        );
+      inc = rounded;
+    } else {
+      inc = DEFAULT_INC;
+    }
+
+    const name = sanitizeName(opts.programName);
+
+    // WCS doğrulama
+    if (opts.wcs !== undefined && opts.wcs !== null) {
+      if (!VALID_WCS.has(opts.wcs))
+        throw new Error(`heidenhainTNC640: wcs geçersiz (${opts.wcs}); G54–G59 olmalı`);
+    }
+    const wcs     = (opts.wcs && VALID_WCS.has(opts.wcs)) ? opts.wcs : DEFAULT_WCS;
+    const datumNo = WCS_TO_DATUM[wcs] || 1;
+
+    // Takım tazminatı: TNC640'ta R0 / RL / RR — L bloğu içinde
+    // RL = Radius Left  (Fanuc G41 karşılığı)
+    // RR = Radius Right (Fanuc G42 karşılığı)
+    // R0 = Tazminatsız
+    const compStr = (opts.toolCompensation === 'left')  ? 'RL' :
+                    (opts.toolCompensation === 'right') ? 'RR' : 'R0';
+    const compOn  = compStr !== 'R0';
+    // currentToolNum: ToolChange ile güncellenen aktif takım numarası.
+    // SetSpindle her zaman bu değeri kullanır — yanlış takımı seçmemek için.
+    let currentToolNum = isFiniteNum(opts.toolNumber) ? Math.max(1, Math.round(opts.toolNumber)) : 1;
+
+    const lines   = [];
+    const lineMap = {};
+
+    // ── Satır numaralama ────────────────────────────────────────────────────
+    let lineNo = 0;
+    function nextN() { lineNo += inc; return 'N' + lineNo; }
+
+    // ── Program başı ────────────────────────────────────────────────────────
+    // BEGIN PGM satırına N numarası verilmez (TNC640 standardı)
+    lines.push(`BEGIN PGM ${name} MM`);
+
+    // Datum preset (WCS karşılığı) — CYCL DEF 247
+    lines.push(`${nextN()} CYCL DEF 247 DATUM EINST ~`);
+    lines.push(`${nextN()}     Q339=${datumNo} ; DATUM NUMMER`);
+
+    // ── Hareket öncesi hazırlık ─────────────────────────────────────────────
+    const moveList = Array.isArray(moves) ? moves : [];
+
+    // Takım tazminatı kapanışı için son LinearFeedMove indeksini bul
+    let lastFeedIdx = -1;
+    for (let i = moveList.length - 1; i >= 0; i--) {
+      if (moveList[i] && moveList[i].kind === 'LinearFeedMove') {
+        lastFeedIdx = i;
+        break;
+      }
+    }
+
+    // İlk SetSpindle'ı bul → TOOL CALL bloğu için
+    let spindleEmitted = false;
+
+    // Modal F değeri (FMAX sonrası sıfırla)
+    let modalF = null;
+
+    // Tazminat aktif mi?
+    let compActive = false;
+
+    // ── Hareket döngüsü ─────────────────────────────────────────────────────
+    for (let mi = 0; mi < moveList.length; mi++) {
+      const m = moveList[mi];
+      if (!m || typeof m !== 'object') continue;
+      const kind = m.kind;
+
+      // ── ToolChange → TOOL CALL <T> Z ─────────────────────────────────────
+      if (kind === 'ToolChange') {
+        if (!m.toolId) continue;
+        const tParsed = parseInt(String(m.toolId).replace(/^T/i, ''), 10);
+        if (!isFinite(tParsed) || tParsed < 1) continue;
+        currentToolNum = tParsed; // aktif takımı güncelle
+        lines.push(`${nextN()} TOOL CALL ${currentToolNum} Z`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ── SetCoolant → M07/M08/M09 ─────────────────────────────────────────
+      if (kind === 'SetCoolant') {
+        const mCode = m.mode === 'flood' ? 'M08'
+                    : m.mode === 'mist'  ? 'M07'
+                    :                     'M09';
+        const n = nextN();
+        lines.push(`${n} ${mCode}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ── Dwell → G04 F<saniye> ─────────────────────────────────────────────
+      // TNC640 Klartext: G04 F<saniye> (ondalık) — saniye birimi
+      if (kind === 'Dwell') {
+        if (!isFiniteNum(m.seconds) || m.seconds <= 0) continue;
+        const n = nextN();
+        lines.push(`${n} G04 F${m.seconds.toFixed(2)}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ── SetSpindle → TOOL CALL + M3 ──────────────────────────────────────
+      if (kind === 'SetSpindle') {
+        if (!isFiniteNum(m.rpm)) continue;
+        const rpm = Math.round(m.rpm);
+
+        if (!spindleEmitted) {
+          // İlk SetSpindle: TOOL CALL bloğu — mil yönü Z, hız S
+          // currentToolNum kullan: ToolChange ile güncellenmiş olabilir
+          lines.push(`${nextN()} TOOL CALL ${currentToolNum} Z S${rpm}`);
+          lineMap[lineNo] = m.id;
+          spindleEmitted = true;
+        } else {
+          // Sonraki SetSpindle: sadece hız değişimi
+          lines.push(`${nextN()} M3 S${rpm}`);
+          lineMap[lineNo] = m.id;
+        }
+        continue;
+      }
+
+      // ── RapidMove → L ... R0 FMAX ────────────────────────────────────────
+      if (kind === 'RapidMove') {
+        const to = m.toMm;
+        if (!to || !isFiniteNum(to.x) || !isFiniteNum(to.y) || !isFiniteNum(to.z)) continue;
+
+        const xPart = fmtKoord('X', to.x, dp);
+        const yPart = fmtKoord('Y', to.y, dp);
+        const zPart = fmtKoord('Z', to.z, dp);
+
+        const n = nextN();
+        // Rapid her zaman R0 FMAX — tazminat rapid'te aktif olmaz
+        lines.push(`${n} L ${xPart} ${yPart} ${zPart} R0 FMAX`);
+        lineMap[lineNo] = m.id;
+
+        // Rapid sonrası modal F sıfırlanır (bir sonraki LinearFeedMove F yazar)
+        modalF = null;
+        continue;
+      }
+
+      // ── LinearFeedMove → L ... R0/RL/RR Fxxx ────────────────────────────
+      if (kind === 'LinearFeedMove') {
+        const to = m.toMm;
+        if (!to || !isFiniteNum(to.x) || !isFiniteNum(to.y) || !isFiniteNum(to.z)) continue;
+
+        const xPart = fmtKoord('X', to.x, dp);
+        const yPart = fmtKoord('Y', to.y, dp);
+        const zPart = fmtKoord('Z', to.z, dp);
+
+        // İlk LinearFeedMove → tazminatı etkinleştir
+        if (compOn && !compActive) compActive = true;
+        const rPart = compActive ? compStr : 'R0';
+
+        // İlerleme: değişmemişse yaz, aynıysa atla
+        const f = m.feedMmPerMin;
+        let fPart = '';
+        if (isFiniteNum(f)) {
+          if (f !== modalF) {
+            fPart = ' ' + fmtFeed(f, fdp);
+            modalF = f;
+          }
+        }
+
+        const n = nextN();
+        lines.push(`${n} L ${xPart} ${yPart} ${zPart} ${rPart}${fPart}`);
+        lineMap[lineNo] = m.id;
+
+        // Son LinearFeedMove'dan sonra tazminatı kapat (R0 ile boş rapid)
+        if (compActive && mi === lastFeedIdx) {
+          lines.push(`${nextN()} L R0`);
+          compActive = false;
+        }
+
+        continue;
+      }
+
+      // ── ArcFeedMove → CC (merkez) + C (hedef) DR+/- ─────────────────────────
+      // Heidenhain Klartext: CC X+cx Y+cy  ardından  C X+tx Y+ty DR+ [Fn]
+      // DR+ = CCW, DR- = CW (Heidenhain convention)
+      if (kind === 'ArcFeedMove') {
+        const to = m.toMm, c = m.centerMm;
+        if (!to || !c) continue;
+        const dr = m.direction === 'CW' ? 'DR-' : 'DR+';
+        // Merkez satırı (CC)
+        const ccN = nextN();
+        lines.push(`${ccN} CC ${fmtKoord('X', c.x, dp)} ${fmtKoord('Y', c.y, dp)}`);
+        // Yay satırı (C)
+        const fPart = (() => {
+          const f = m.feedMmPerMin;
+          if (!isFiniteNum(f) || f === modalF) return '';
+          modalF = f;
+          return ` F${f.toFixed(fdp)}`;
+        })();
+        const rPart = compActive ? compStr : 'R0';
+        const cN = nextN();
+        lines.push(`${cN} C ${fmtKoord('X', to.x, dp)} ${fmtKoord('Y', to.y, dp)} ${dr} ${rPart}${fPart}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Desteklenmeyen tür
+      throw new Error(
+        `heidenhainTNC640: desteklenmeyen hareket türü "${kind}" (id: ${m.id || '?'})`
+      );
+    }
+
+    // ── Program sonu ────────────────────────────────────────────────────────
+    // M30 program sonu / başa sarma
+    lines.push(`${nextN()} M30`);
+    // END PGM satırına N numarası verilmez
+    lines.push(`END PGM ${name} MM`);
+
+    return { ncText: lines.join('\n'), lineMap };
+  }
+
+  // ── Dışa aç ─────────────────────────────────────────────────────────────────
+  if (typeof global.CNCPost === 'undefined') global.CNCPost = {};
+  global.CNCPost.heidenhainTNC640 = { postprocess };
+
+})(typeof window !== 'undefined' ? window : global);

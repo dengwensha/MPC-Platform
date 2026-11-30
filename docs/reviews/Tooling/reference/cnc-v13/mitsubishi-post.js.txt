@@ -1,0 +1,251 @@
+/**
+ * CNC SimPro — Mitsubishi M80 Postprocessor
+ *
+ * postprocess(moves, profile, options) → { ncText, lineMap }
+ *
+ * Kapsam (ilk dilim):
+ *   - Birim    : G21 (mm) — başlık satırında
+ *   - Koordinat: G90 mutlak — başlık satırında
+ *   - Düzlem   : G17 (XY) — başlık satırında
+ *   - İlerleme : G94 (mm/dak) — başlık satırında
+ *   - Hareketler: G0 (RapidMove), G1 (LinearFeedMove)
+ *   - SetSpindle: M03 Sxxx
+ *   - Modal baskı: tekrarlayan G/F aynı değerde ise satırda yazılmaz
+ *   - Başlık: % / O<ad> / N.. G21 G90 G17 G94 / N.. G54
+ *   - Bitiş : N.. M02 / %
+ *   - Satır no: N10, N20, … (varsayılan artış 10)
+ *   - lineMap: { [lineNo]: moveId }
+ *
+ * options:
+ *   programName   : string, 1–8 karakter, harf/rakam/alt çizgi (varsayılan 'CNC')
+ *                   O satırında büyük harfle kullanılır.
+ *   wcs           : 'G54'–'G59' (varsayılan 'G54')
+ *   lineIncrement : satır no artışı (varsayılan 10)
+ *
+ * Mitsubishi M80 notları:
+ *   - Program adı O satırında sayı yerine alfanümerik dize olabilir (M80 destekler).
+ *   - Program sonu M02 kullanılır (M30 da geçerli; M02 M80 serisi standardı).
+ *   - Dosya sonu %: Mitsubishi'de de % kullanılır (Fanuc uyumlu).
+ *   - Modal G/F baskısı Fanuc ile aynı mantıkta çalışır.
+ */
+
+(function (global) {
+  'use strict';
+
+  // ── Sabitler ────────────────────────────────────────────────────────────────
+  const VALID_WCS   = new Set(['G54','G55','G56','G57','G58','G59']);
+  const DEFAULT_WCS = 'G54';
+  const DEFAULT_NAME = 'CNC';
+  const DEFAULT_INC  = 10;
+  const NAME_RE      = /^[A-Za-z0-9_]{1,8}$/;
+
+  // ── Yardımcılar ─────────────────────────────────────────────────────────────
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+  function fmtCoord(v, dp) { return v.toFixed(dp); }
+  function fmtFeed (v, dp) { return v.toFixed(dp); }
+
+  function sanitizeName(n) {
+    if (typeof n === 'string' && NAME_RE.test(n)) return n.toUpperCase();
+    return DEFAULT_NAME;
+  }
+
+  // ── Ana fonksiyon ────────────────────────────────────────────────────────────
+  /**
+   * @param {object[]} moves   - engine.generate(r).moves
+   * @param {object}   profile - controllerProfile
+   * @param {object}   [opts]  - { programName, wcs, lineIncrement }
+   * @returns {{ ncText: string, lineMap: Object.<number,string> }}
+   */
+  function postprocess(moves, profile, opts) {
+    opts = opts || {};
+
+    const dp   = (profile && isFiniteNum(profile.mmDecimalPlaces))
+                   ? profile.mmDecimalPlaces : 3;
+    const fdp  = (profile && isFiniteNum(profile.feedDecimalPlaces))
+                   ? profile.feedDecimalPlaces : 1;
+    // lineIncrement: pozitif tam sayı zorunlu
+    let inc;
+    if (opts.lineIncrement !== undefined) {
+      const rounded = Math.round(opts.lineIncrement);
+      if (!isFiniteNum(opts.lineIncrement) || opts.lineIncrement <= 0 || rounded < 1)
+        throw new Error(`mitsubishiM80: lineIncrement geçersiz (${opts.lineIncrement}); pozitif tam sayı olmalı`);
+      inc = rounded;
+    } else {
+      inc = DEFAULT_INC;
+    }
+    const name = sanitizeName(opts.programName);
+    // wcs: G54–G59 dışı değer → açık hata
+    if (opts.wcs !== undefined && opts.wcs !== null) {
+      if (!VALID_WCS.has(opts.wcs))
+        throw new Error(`mitsubishiM80: wcs geçersiz (${opts.wcs}); G54–G59 olmalı`);
+    }
+    const wcs  = (opts.wcs && VALID_WCS.has(opts.wcs)) ? opts.wcs : DEFAULT_WCS;
+
+    // ── Takım tazminatı ─────────────────────────────────────────────────────
+    const compMode = (opts.toolCompensation === 'left')  ? 'G41' :
+                     (opts.toolCompensation === 'right') ? 'G42' : 'off';
+    const dNum     = isFiniteNum(opts.toolNumber) ? Math.max(1, Math.round(opts.toolNumber)) : 1;
+
+    const lines   = [];
+    const lineMap = {};
+
+    // ── Başlık bloğu ────────────────────────────────────────────────────────
+    lines.push('%');
+    lines.push('O' + name);
+
+    let lineNo = 0;
+    function nextN() { lineNo += inc; return 'N' + lineNo; }
+
+    lines.push(`${nextN()} G21 G90 G17 G94`);
+    lines.push(`${nextN()} ${wcs}`);
+
+    // ── Modal durum ─────────────────────────────────────────────────────────
+    let modalG     = null;
+    let modalF     = null;
+    let compActive = false;
+
+    const moveList0 = Array.isArray(moves) ? moves : [];
+    let lastFeedIdx = -1;
+    for (let i = moveList0.length - 1; i >= 0; i--) {
+      if (moveList0[i] && moveList0[i].kind === 'LinearFeedMove') { lastFeedIdx = i; break; }
+    }
+
+    function maybeActivateComp(parts) {
+      if (compMode === 'off' || compActive) return;
+      parts.unshift(`${compMode} D${dNum}`);
+      compActive = true;
+    }
+
+    // ── Hareket satırları ────────────────────────────────────────────────────
+    const moveList = moveList0;
+
+    for (let mi = 0; mi < moveList.length; mi++) {
+      const m = moveList[mi];
+      if (!m || typeof m !== 'object') continue;
+
+      const kind = m.kind;
+
+      // SetSpindle → M03 Sxxx
+      if (kind === 'SetSpindle') {
+        if (!isFiniteNum(m.rpm)) continue;
+        const n = nextN();
+        lines.push(`${n} M03 S${Math.round(m.rpm)}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ToolChange → T## M06  (Mitsubishi M80 — Fanuc uyumlu sözdizimi)
+      if (kind === 'ToolChange') {
+        if (!m.toolId) continue;
+        const tNum = parseInt(String(m.toolId).replace(/^T/i, ''), 10);
+        if (!isFinite(tNum) || tNum < 1) continue;
+        const tStr = `T${String(tNum).padStart(2, '0')}`;
+        const n = nextN();
+        lines.push(`${n} ${tStr} M06`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // SetCoolant → M08/M07/M09 (Mitsubishi M80 M kodları — Fanuc uyumlu)
+      if (kind === 'SetCoolant') {
+        const mCode = m.mode === 'flood' ? 'M08'
+                    : m.mode === 'mist'  ? 'M07'
+                    :                     'M09';
+        const n = nextN();
+        lines.push(`${n} ${mCode}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Dwell → G04 Pxxx (P değeri milisaniye — Mitsubishi M80 standardı)
+      if (kind === 'Dwell') {
+        if (!isFiniteNum(m.seconds) || m.seconds <= 0) continue;
+        const pMs = Math.round(m.seconds * 1000);
+        const n = nextN();
+        lines.push(`${n} G04 P${pMs}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // RapidMove / LinearFeedMove
+      if (kind === 'RapidMove' || kind === 'LinearFeedMove') {
+        const to = m.toMm;
+        if (!to || !isFiniteNum(to.x) || !isFiniteNum(to.y) || !isFiniteNum(to.z)) continue;
+
+        const gCode = kind === 'RapidMove' ? 'G0' : 'G1';
+        const parts = [];
+
+        if (kind === 'LinearFeedMove') maybeActivateComp(parts);
+        if (gCode !== modalG) { parts.push(gCode); modalG = gCode; }
+
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+
+        if (kind === 'LinearFeedMove') {
+          const f = m.feedMmPerMin;
+          if (isFiniteNum(f) && f !== modalF) {
+            parts.push('F' + fmtFeed(f, fdp));
+            modalF = f;
+          }
+        }
+
+        const n = nextN();
+        lines.push(`${n} ${parts.join(' ')}`);
+        lineMap[lineNo] = m.id;
+
+        if (compActive && mi === lastFeedIdx) {
+          lines.push(`${nextN()} G40`);
+          compActive = false;
+        }
+
+        continue;
+      }
+
+      // ArcFeedMove → G2/G3 + I/J/K (Mitsubishi M80 — Fanuc uyumlu sözdizimi)
+      if (kind === 'ArcFeedMove') {
+        const to = m.toMm, c = m.centerMm, from = m.fromMm;
+        if (!to || !c || !from) continue;
+        const gCode = m.direction === 'CW' ? 'G2' : 'G3';
+        const planeG = m.plane === 'XZ' ? 'G18' : m.plane === 'YZ' ? 'G19' : 'G17';
+        const I = c.x - from.x, J = c.y - from.y, K = c.z - from.z;
+        const parts = [];
+        if (planeG !== modalG) { parts.push(planeG); modalG = planeG; }
+        parts.push(gCode);
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+        if (m.plane === 'XZ') {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else if (m.plane === 'YZ') {
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+        }
+        const f = m.feedMmPerMin;
+        if (isFiniteNum(f) && f !== modalF) { parts.push('F' + fmtFeed(f, fdp)); modalF = f; }
+        const n = nextN();
+        lines.push(n + ' ' + parts.join(' '));
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Desteklenmeyen tür → sessiz SKIP yok; üretimi durdur
+      throw new Error(`mitsubishiM80: desteklenmeyen hareket türü "${kind}" (id: ${m.id || '?'})`);
+    }
+
+    // ── Bitiş bloğu ─────────────────────────────────────────────────────────
+    lines.push(`${nextN()} M02`);   // M80 serisi standart bitiş
+    lines.push('%');
+
+    return { ncText: lines.join('\n'), lineMap };
+  }
+
+  // ── Dışa aç ─────────────────────────────────────────────────────────────────
+  if (typeof global.CNCPost === 'undefined') global.CNCPost = {};
+  global.CNCPost.mitsubishiM80 = { postprocess };
+
+})(typeof window !== 'undefined' ? window : global);

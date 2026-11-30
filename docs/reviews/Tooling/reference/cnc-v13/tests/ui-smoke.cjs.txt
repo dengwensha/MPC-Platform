@@ -1,0 +1,263 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+
+// Canvas/ctx stub
+const segments=[];let segmentStart;
+const noop=()=>{};
+const ctx=new Proxy({
+  moveTo:(x,y)=>{segmentStart=[x,y]},
+  lineTo:(x,y)=>{if(ctx.strokeStyle==='#39ff14'&&ctx.globalAlpha!==.6)segments.push([segmentStart,[x,y]])},
+  createRadialGradient:()=>({addColorStop:noop}),
+  createLinearGradient:()=>({addColorStop:noop}),
+  measureText:()=>({width:10})
+},{get:(o,k)=>k in o?o[k]:noop,set:(o,k,v)=>(o[k]=v,true)});
+
+// DOM element stub — tüm id="…" değerlerini HTML'den topla
+const elements={};
+for(const tag of html.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)){
+  const value=tag[0].match(/\bvalue="([^"]*)"/);
+  elements[tag[1]]={
+    value:value?.[1]??'',textContent:'',innerHTML:'',
+    style:{},className:'',
+    width:800,height:600,offsetWidth:800,offsetHeight:600,
+    clientWidth:800,clientHeight:600,
+    addEventListener:noop,
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({width:800,height:600,left:0,top:0}),
+    click:noop
+  };
+}
+
+// Başlangıç seçim değerleri (HTML option default'larıyla uyumlu)
+elements['req-units'].value = 'MM';
+elements['req-wcs'].value   = 'G54';
+elements['req-post'].value  = 'fanuc0iMF';
+// MPC CNC 01 §2 — geçerli paket alanları (engine PackageCheck için zorunlu)
+elements['req-contract-version'].value = '1.0';
+elements['req-package-id'].value       = 'pkg-ui-smoke-001';
+elements['req-source-sha256'].value    = 'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222';
+elements['req-acceptance-ref'].value   = '{"acceptedBy":"ui-smoke-test","timestamp":"2026-11-30T00:00:00Z"}';
+
+const document={
+  getElementById:id=>{assert.ok(elements[id],'Unknown DOM id: '+id);return elements[id]},
+  querySelectorAll:()=>[],
+  createElement:()=>({click:noop,href:'',download:''})
+};
+
+const sandbox={
+  document,console,Math,Date,JSON,
+  setTimeout:noop,clearTimeout:noop,setInterval:noop,clearInterval:noop,
+  requestAnimationFrame:noop,cancelAnimationFrame:noop,
+  devicePixelRatio:1,addEventListener:noop,
+  URL:{createObjectURL:()=>'blob:test',revokeObjectURL:noop}
+};
+sandbox.window=sandbox;
+vm.createContext(sandbox);
+
+// Tüm script bloklarını yükle (src="…" olanlar diskten, inline olanlar doğrudan)
+for(const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)){
+  const src=script[1].match(/src="([^"]+)"/);
+  vm.runInContext(
+    src
+      ? fs.readFileSync(path.join(root,src[1]),'utf8')
+      : script[2].replace(/\}\)\(\);\s*$/,'window.__testDraw=()=>{viewMode="top";animPct=100;draw();};window.__buildRequest=buildRequest;})();'),
+    sandbox,{timeout:3000}
+  );
+}
+
+// ── Test yardımcıları ──────────────────────────────────────────────
+const results=[];
+function test(name,fn){
+  try{fn();results.push({name,status:'PASS'});console.log('PASS '+name);}
+  catch(e){results.push({name,status:'FAIL',error:e.message});console.error('FAIL '+name+'\n     '+e.message);process.exitCode=1;}
+}
+function status(v){assert.equal(elements['ri-status'].textContent,v,'ri-status mismatch');}
+function chipText(){return elements['chip-diag'].textContent;}
+
+// ── Testler ───────────────────────────────────────────────────────
+
+// 1. Sayfa yüklenince otomatik onGenerate() → BAŞARILI
+test('Sayfa yüklenince üretim BAŞARILI',()=>status('BAŞARILI'));
+
+// 2. Eksik retract → HATA
+test('Eksik retract HATA verir',()=>{
+  elements['req-retract'].value='';sandbox.onGenerate();status('HATA');
+});
+
+// 3. Retract düzeltilince → BAŞARILI
+test('Retract düzeltilince BAŞARILI',()=>{
+  elements['req-retract'].value='50';sandbox.onGenerate();status('BAŞARILI');
+});
+
+// 4. Sıfır çap → HATA
+test('Sıfır çap HATA verir',()=>{
+  elements['req-dia'].value='0';sandbox.onGenerate();status('HATA');
+  elements['req-dia'].value='10';
+});
+
+// 5. INCH birimi → HATA (motor INCH desteklemiyor)
+test('INCH birimi HATA verir',()=>{
+  elements['req-units'].value='INCH';sandbox.onGenerate();status('HATA');
+  elements['req-units'].value='MM';
+});
+
+// 6. Bozuk JSON → HATA
+test('Bozuk JSON HATA verir',()=>{
+  elements.gcode.value='{';sandbox.onGenerate();status('HATA');
+});
+
+// 7. Örnek yeniden yükleme → BAŞARILI
+test('loadExample() BAŞARILI',()=>{sandbox.loadExample();status('BAŞARILI');});
+
+// 8. Birim değiştirince sonuç geçersiz kılınmalı
+test('Birim değişikliği sonucu geçersiz kılar',()=>{
+  sandbox.loadExample(); status('BAŞARILI');
+  sandbox.invalidateResult();
+  assert.equal(elements['ri-status'].textContent,'BEKLEMEDE','birim değişikliği BEKLEMEDE beklendi');
+  assert.ok(elements['dot-nc'].className.includes('err'),'dot-nc err olmalı');
+});
+
+// 9. WCS değiştirince sonuç geçersiz kılınmalı
+test('WCS değişikliği sonucu geçersiz kılar',()=>{
+  sandbox.loadExample(); status('BAŞARILI');
+  elements['req-wcs'].value='G56';
+  sandbox.invalidateResult();
+  assert.equal(elements['ri-status'].textContent,'BEKLEMEDE','WCS değişikliği BEKLEMEDE beklendi');
+  elements['req-wcs'].value='G54';
+});
+
+// 10. Post değiştirince sonuç geçersiz kılınmalı
+test('Post değişikliği sonucu geçersiz kılar',()=>{
+  sandbox.loadExample(); status('BAŞARILI');
+  elements['req-post'].value='siemens840Dsl';
+  sandbox.invalidateResult();
+  assert.equal(elements['ri-status'].textContent,'BEKLEMEDE','post değişikliği BEKLEMEDE beklendi');
+  elements['req-post'].value='fanuc0iMF';
+});
+
+// 11. Üretimde _postKey snapshot'ı doğru alınıyor
+test('Export _postKey üretim anı post kimliğini saklar',()=>{
+  elements['req-post'].value='heidenhainTNC640';
+  sandbox.onGenerate();
+  status('BAŞARILI');
+  const lr=sandbox.__lastResult;
+  assert.ok(lr,'__lastResult erişilebilir olmalı');
+  assert.equal(lr._postKey,'heidenhainTNC640','_postKey üretim anı değeri olmalı');
+  // Şimdi selector değiştir — _postKey değişmemeli
+  elements['req-post'].value='fanuc0iMF';
+  assert.equal(lr._postKey,'heidenhainTNC640','selector değişince _postKey değişmemeli');
+  elements['req-post'].value='fanuc0iMF';
+});
+
+// 12. Post hatası chip-diag'a "post hatası" olarak yansıtılmalı
+test('Post hatası chip-diag göstergesine yansır',()=>{
+  sandbox.loadExample(); status('BAŞARILI');
+  // Post hatası simüle et: _postErr dolu, _postNc null olan bir result oluştur
+  const fakeResult={
+    ok:true,
+    moves:[],
+    diagnostics:[],
+    checks:[],
+    ncText:'',
+    duration:null,
+    _postNc:null,
+    _postErr:'unsupported move kind "ArcFeedMove"',
+    _postKey:'fanuc0iMF'
+  };
+  sandbox.__updateUI(fakeResult);
+  assert.ok(elements['chip-diag'].textContent.includes('post hatası'),
+    'chip-diag "post hatası" içermeli; got: '+elements['chip-diag'].textContent);
+  status('HATA');
+});
+
+// 13. Üst görünümde 4 dikdörtgen kesim kenarı
+test('Üst görünümde 4 dikdörtgen kesim kenarı',()=>{
+  sandbox.loadExample();
+  segments.length=0;
+  sandbox.__testDraw();
+  assert.equal(segments.length,4,'4 kesim kenarı beklendi');
+  for(const [a,b] of segments)
+    assert.ok(a[0]===b[0]||a[1]===b[1],'Çapraz kesim kenarı olmamalı');
+});
+
+// 14. buildRequest() içinde stockBoundingBox alanları var
+test('buildRequest stockBoundingBox alanları içermeli', ()=>{
+  // DOM değerlerini varsayılan haliyle bırak
+  const req = sandbox.__buildRequest();
+  assert.ok(req.stockBoundingBox, 'stockBoundingBox tanımlı olmalı');
+  assert.ok('xMin' in req.stockBoundingBox, 'xMin olmalı');
+  assert.ok('xMax' in req.stockBoundingBox, 'xMax olmalı');
+  assert.ok('yMin' in req.stockBoundingBox, 'yMin olmalı');
+  assert.ok('yMax' in req.stockBoundingBox, 'yMax olmalı');
+  assert.ok('zMin' in req.stockBoundingBox, 'zMin olmalı');
+  assert.ok('zMax' in req.stockBoundingBox, 'zMax olmalı');
+});
+
+// 15. stockBoundingBox değerleri DOM'dan okunuyor
+test('stockBoundingBox değerleri DOM girdisinden geliyor', ()=>{
+  elements['stk-xmin'].value = '-100';
+  elements['stk-xmax'].value = '100';
+  elements['stk-ymin'].value = '-60';
+  elements['stk-ymax'].value = '60';
+  elements['stk-zmin'].value = '-30';
+  elements['stk-zmax'].value = '5';
+  const req = sandbox.__buildRequest();
+  assert.equal(req.stockBoundingBox.xMin, -100, 'xMin -100 olmalı');
+  assert.equal(req.stockBoundingBox.xMax,  100, 'xMax 100 olmalı');
+  assert.equal(req.stockBoundingBox.yMin,  -60, 'yMin -60 olmalı');
+  assert.equal(req.stockBoundingBox.yMax,   60, 'yMax 60 olmalı');
+  assert.equal(req.stockBoundingBox.zMin,  -30, 'zMin -30 olmalı');
+  assert.equal(req.stockBoundingBox.zMax,    5, 'zMax 5 olmalı');
+  // Değerleri geri al
+  elements['stk-xmin'].value = '-75'; elements['stk-xmax'].value = '75';
+  elements['stk-ymin'].value = '-50'; elements['stk-ymax'].value = '50';
+  elements['stk-zmin'].value = '-20'; elements['stk-zmax'].value = '0';
+});
+
+// 16. controllerProfile supportedMoveKinds SetCoolant & Dwell içeriyor
+test('controllerProfile SetCoolant ve Dwell içeriyor', ()=>{
+  const req = sandbox.__buildRequest();
+  const kinds = req.controllerProfile.supportedMoveKinds;
+  assert.ok(kinds.includes('SetCoolant'), 'SetCoolant olmalı');
+  assert.ok(kinds.includes('Dwell'),      'Dwell olmalı');
+});
+
+// 17. buildRequest MPC paket alanlarını içeriyor (null olsalar bile alan mevcut)
+test('buildRequest MPC paket alanlarını içeriyor', ()=>{
+  const req = sandbox.__buildRequest();
+  assert.ok('contractVersion' in req, 'contractVersion alanı mevcut olmalı');
+  assert.ok('packageId'       in req, 'packageId alanı mevcut olmalı');
+  assert.ok('sourceSha256'    in req, 'sourceSha256 alanı mevcut olmalı');
+  assert.ok('acceptanceRef'   in req, 'acceptanceRef alanı mevcut olmalı');
+});
+
+// 18. experimentalSource bayrağı varsayılan olarak pakette yok
+test('experimentalSource varsayılan requestte yok', ()=>{
+  const req = sandbox.__buildRequest();
+  assert.ok(!req.experimentalSource, 'experimentalSource varsayılan requestte false/undefined olmalı');
+});
+
+// 19. İndirme uzantısı: postKey → uzantı seçimi kuralı
+// (Blob/URL sandbox'ta yok; __ncFileExt yardımcısı aracılığıyla test ederiz)
+test('İndirme uzantısı: Heidenhain → .h', ()=>{
+  const ext = sandbox.__ncFileExt('heidenhainTNC640');
+  assert.equal(ext, 'h', 'Heidenhain uzantısı h olmalı: ' + ext);
+});
+
+test('İndirme uzantısı: Fanuc → .nc', ()=>{
+  const ext = sandbox.__ncFileExt('fanuc0iMF');
+  assert.equal(ext, 'nc', 'Fanuc uzantısı nc olmalı: ' + ext);
+});
+
+test('İndirme uzantısı: Siemens → .nc', ()=>{
+  const ext = sandbox.__ncFileExt('siemens840Dsl');
+  assert.equal(ext, 'nc', 'Siemens uzantısı nc olmalı: ' + ext);
+});
+
+// ── Sonuç ─────────────────────────────────────────────────────────
+const passed=results.filter(r=>r.status==='PASS').length;
+console.log(`\n${passed}/${results.length} passed`);
+fs.writeFileSync(
+  path.join(__dirname,'ui-results.json'),
+  JSON.stringify({scope:'Simulated DOM/canvas, NOT a real browser or visual test',passed,total:results.length,results},null,2)
+);

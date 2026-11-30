@@ -1,0 +1,469 @@
+'use strict';
+const fs     = require('node:fs');
+const vm     = require('node:vm');
+const assert = require('node:assert/strict');
+const path   = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+
+function loadModule(code) {
+  const ctx = { window: {}, global: {} };
+  ctx.global = ctx.window;
+  vm.runInNewContext(code, ctx, { timeout: 3000 });
+  return ctx.window;
+}
+
+const engine = loadModule(fs.readFileSync(path.join(root, 'engine.js'), 'utf8')).CNCEngine;
+const post   = loadModule(fs.readFileSync(path.join(root, 'siemens-post.js'), 'utf8')).CNCPost.siemens840Dsl;
+
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push({ name, status: 'PASS' }); }
+  catch (e) { results.push({ name, status: 'FAIL', detail: e.message }); }
+}
+
+function baseRequest() {
+  return {
+    // MPC CNC 01 §2 — zorunlu paket alanları
+    contractVersion: '1.0',
+    packageId:       'pkg-siemens-test-001',
+    sourceSha256:    'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222',
+    acceptanceRef:   { acceptedBy: 'siemens-unit-test', timestamp: '2026-11-30T00:00:00Z' },
+    requestId: 'SIE-TEST',
+    units: 'MM',
+    retractZMm: 50,
+    wcsId: 'G54',
+    startPositionMm: { x: 0, y: 0, z: 0 },
+    tools: [{ id: 'T01', diameterMm: 10 }],
+    controllerProfile: {
+      id: 'SIEMENS-840D',
+      supportedMoveKinds: ['RapidMove', 'LinearFeedMove', 'SetSpindle'],
+      mmDecimalPlaces: 3,
+      feedDecimalPlaces: 1,
+    },
+    machineLimits: {
+      xMinMm: -500, xMaxMm: 500,
+      yMinMm: -500, yMaxMm: 500,
+      zMinMm: -100, zMaxMm: 100,
+      rapidMmPerMin: 10000,
+      maxSpindleRpm: 10000,
+    },
+    moves: [
+      { id: 'M01', operationId: 'OP01', toolId: 'T01',
+        kind: 'LinearFeedMove',
+        fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 },
+        feedMmPerMin: 300 },
+    ],
+  };
+}
+
+// 1. Dosya başı %_N_<AD>_MPF
+test('File header is %_N_<NAME>_MPF', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'PART1' });
+  assert.equal(ncText.split('\n')[0], '%_N_PART1_MPF', 'Dosya başı %_N_PART1_MPF olmalı');
+});
+
+// 2. G21 kullanılmamalı; G71 kullanılmalı
+test('Uses G71 not G21 for mm unit', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok( ncText.includes('G71'), 'G71 bulunmalı');
+  assert.ok(!ncText.includes('G21'), 'G21 Siemens\'te kullanılmamalı');
+});
+
+// 3. Modal başlık satırı: G71 G90 G17 G94
+test('Modal header line is G71 G90 G17 G94', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('G71 G90 G17 G94'), 'G71 G90 G17 G94 bulunmalı');
+});
+
+// 4. Program sonu M30 — sonda % yok
+test('Program ends with M30 and no trailing %', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const lines = ncText.split('\n');
+  assert.ok(lines[lines.length - 1].includes('M30'), 'Son satır M30 içermeli');
+  // Hiçbir satır sonda % olmamalı (başlık dışında)
+  const trailingPercent = lines.slice(1).some(l => l.trim() === '%');
+  assert.ok(!trailingPercent, 'Siemens\'te kapanış % satırı olmamalı');
+});
+
+// 5. SetSpindle → M3 S=xxx (eşittir işaretiyle)
+test('SetSpindle emits M3 S=xxx', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'S01', operationId: 'OP01', kind: 'SetSpindle', rpm: 5000 },
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('M3 S=5000'), 'M3 S=5000 bulunmalı');
+  assert.ok(!ncText.includes('M03'), 'Siemens\'te M03 değil M3 kullanılmalı');
+});
+
+// 6. WCS satırı
+test('WCS G54 in header', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(ncText.includes('G54'), 'G54 bulunmalı');
+});
+
+// 7. Özel WCS G56
+test('Custom WCS G56', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: 'G56' });
+  assert.ok(ncText.includes('G56'), 'G56 bulunmalı');
+});
+
+// 8. Program adı büyük harfe çevrilir
+test('Program name uppercased', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'milling' });
+  assert.ok(ncText.startsWith('%_N_MILLING_MPF'), 'Ad büyük harfe çevrilmeli');
+});
+
+// 9. Geçersiz ad → CNC
+test('Invalid program name falls back to CNC', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'bad name!' });
+  assert.ok(ncText.startsWith('%_N_CNC_MPF'), 'Geçersiz adda CNC varsayılanı');
+});
+
+// 10. Modal G baskı
+test('Modal G suppression', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const nLines = ncText.split('\n').filter(l => /^N\d+/.test(l));
+  const motionLines = nLines.slice(2); // başlık satırlarını atla
+  assert.ok( motionLines[0].includes('G1'), 'İlk harekette G1 olmalı');
+  assert.ok(!motionLines[1].includes('G1'), 'İkinci harekette G1 tekrarlanmamalı');
+});
+
+// 11. Modal F baskı
+test('Modal F suppression', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const nLines = ncText.split('\n').filter(l => /^N\d+/.test(l));
+  const motionLines = nLines.slice(2);
+  assert.ok( motionLines[0].includes('F300.0'), 'İlk satırda F yazılmalı');
+  assert.ok(!motionLines[1].includes('F'),      'Aynı F tekrarlanmamalı');
+});
+
+// 12. Modal F değişince yazılır
+test('Modal F update on feed change', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 800 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('F800.0'), 'Değişen F yazılmalı');
+});
+
+// 13. lineMap
+test('lineMap maps NC line numbers to move ids', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { lineMap } = post.postprocess(r.moves, q.controllerProfile, {});
+  const ids = Object.values(lineMap);
+  assert.ok(ids.includes('M01'), 'M01 lineMap\'te olmalı');
+  assert.ok(ids.includes('M02'), 'M02 lineMap\'te olmalı');
+});
+
+// 14. Satır no artışı varsayılan 10
+test('Line numbers increment by 10', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const nos = ncText.split('\n')
+    .filter(l => /^N\d+/.test(l))
+    .map(l => parseInt(l.match(/^N(\d+)/)[1], 10));
+  for (let i = 1; i < nos.length; i++) {
+    assert.equal(nos[i] - nos[i-1], 10);
+  }
+});
+
+// 15. Koordinat hassasiyeti
+test('Coordinate precision matches mmDecimalPlaces=2', () => {
+  const q = baseRequest();
+  q.controllerProfile.mmDecimalPlaces = 2;
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('X100.00'), 'mmDecimalPlaces=2 ile X100.00 olmalı');
+});
+
+// 16. Boş moves → sadece başlık + bitiş
+test('Empty moves list produces header and footer only', () => {
+  const q = baseRequest();
+  const { ncText, lineMap } = post.postprocess([], q.controllerProfile, { programName: 'EMPTY' });
+  assert.ok(ncText.startsWith('%_N_EMPTY_MPF'), 'Başlık doğru');
+  assert.ok(ncText.split('\n').at(-1).includes('M30'), 'Bitiş M30');
+  assert.equal(Object.keys(lineMap).length, 0, 'Boş lineMap');
+});
+
+// 17. Elle doğrulanmış tam NC çıktısı — retract yok
+test('Exact NC output: single move no retract', () => {
+  const q = baseRequest();
+  q.retractZMm = 0;
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics));
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile,
+                                      { programName: 'TEST', wcs: 'G54' });
+  const expected = [
+    '%_N_TEST_MPF',
+    'N10 G71 G90 G17 G94',
+    'N20 G54',
+    'N30 G1 X100.000 Y0.000 Z0.000 F300.0',
+    'N40 M30',
+  ].join('\n');
+  assert.equal(ncText, expected, 'Tam NC çıktısı beklenenle eşleşmeli');
+});
+
+// 18. Elle doğrulanmış: G0 retract satırı
+test('Exact NC output: G0 retract line', () => {
+  const q = baseRequest();
+  q.retractZMm = 10;
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile,
+                                      { programName: 'TEST', wcs: 'G54' });
+  const expected = [
+    '%_N_TEST_MPF',
+    'N10 G71 G90 G17 G94',
+    'N20 G54',
+    'N30 G1 X100.000 Y0.000 Z0.000 F300.0',
+    'N40 G0 X100.000 Y0.000 Z10.000',
+    'N50 M30',
+  ].join('\n');
+  assert.equal(ncText, expected, 'Retract satırı beklenenle eşleşmeli');
+});
+
+
+// ── Hata-fırlatan testler (WCS, lineIncrement, desteklenmeyen tür) ───────────
+function throws(name, fn) {
+  try {
+    fn();
+    results.push({ name, status: 'FAIL', detail: 'Hata bekleniyor ama fırlatılmadı' });
+  } catch(e) {
+    results.push({ name, status: 'PASS' });
+  }
+}
+
+// Geçersiz wcs → throw
+throws('Invalid wcs G999 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { wcs: 'G999' });
+});
+
+// lineIncrement=0.1 → throw
+throws('lineIncrement=0.1 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { lineIncrement: 0.1 });
+});
+
+// lineIncrement=0 → throw
+throws('lineIncrement=0 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { lineIncrement: 0 });
+});
+
+// Desteklenmeyen hareket türü → throw
+throws('Unsupported move kind throws instead of SKIP', () => {
+  const moves = [
+    { id: 'P01', kind: 'ProbeMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 10, y: 0, z: 0 } },
+  ];
+  post.postprocess(moves, { mmDecimalPlaces: 3, feedDecimalPlaces: 1 }, { wcs: 'G54' });
+});
+
+// ── ArcFeedMove Testleri (Siemens 840D) ──────────────────────────────────────
+const arcMovesS = [
+  { id: 'L01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 10, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'A01', kind: 'ArcFeedMove',
+    fromMm: { x: 10, y: 0, z: 0 }, toMm: { x: 0, y: 10, z: 0 },
+    centerMm: { x: 0, y: 0, z: 0 }, plane: 'XY', direction: 'CCW', feedMmPerMin: 300 },
+  { id: 'A02', kind: 'ArcFeedMove',
+    fromMm: { x: 0, y: 10, z: 0 }, toMm: { x: -10, y: 0, z: 0 },
+    centerMm: { x: 0, y: 0, z: 0 }, plane: 'XY', direction: 'CW', feedMmPerMin: 300 },
+];
+const profArcS = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+
+test('ArcFeedMove CCW → G3 (Siemens)', () => {
+  const { ncText } = post.postprocess(arcMovesS, profArcS, { wcs: 'G54' });
+  assert.ok(ncText.includes('G3'), 'G3 CCW bulunmalı: ' + ncText);
+});
+test('ArcFeedMove CW → G2 (Siemens)', () => {
+  const { ncText } = post.postprocess(arcMovesS, profArcS, { wcs: 'G54' });
+  assert.ok(ncText.includes('G2'), 'G2 CW bulunmalı: ' + ncText);
+});
+test('ArcFeedMove I/J offset yazılır (Siemens)', () => {
+  const { ncText } = post.postprocess(arcMovesS, profArcS, { wcs: 'G54' });
+  assert.ok(ncText.includes('I-10.000'), 'I-10.000 bulunmalı: ' + ncText);
+});
+test('ArcFeedMove lineMap\'te izlenir (Siemens)', () => {
+  const { lineMap } = post.postprocess(arcMovesS, profArcS, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('A01'), 'A01 lineMap\'te olmalı');
+});
+
+// wcs=null → varsayılan G54
+test('wcs=null falls back to G54', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: null });
+  assert.ok(ncText.includes('G54'), 'wcs=null → G54 olmalı');
+});
+
+// wcs=undefined → varsayılan G54
+test('wcs=undefined falls back to G54', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('G54'), 'wcs=undefined → G54 olmalı');
+});
+
+// ── SetCoolant & Dwell Testleri ──────────────────────────────────────────────
+const coolantMoves = [
+  { id: 'C01', kind: 'SetCoolant', mode: 'flood' },
+  { id: 'M01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'C02', kind: 'SetCoolant', mode: 'off' },
+];
+const dwellMoves = [
+  { id: 'M01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'D01', kind: 'Dwell', seconds: 1.5 },
+  { id: 'M02', kind: 'LinearFeedMove',
+    fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+];
+const profile3 = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+
+test('SetCoolant flood → M8 (Siemens)', () => {
+  const { ncText } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M8'), 'M8 Siemens flood soğutma bulunmalı');
+});
+
+test('SetCoolant off → M9 (Siemens)', () => {
+  const { ncText } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M9'), 'M9 Siemens soğutma kapatma bulunmalı');
+});
+
+test('SetCoolant mist → M7 (Siemens)', () => {
+  const mistMoves = [{ id: 'C01', kind: 'SetCoolant', mode: 'mist' }];
+  const { ncText } = post.postprocess(mistMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M7'), 'M7 Siemens sis soğutma bulunmalı');
+});
+
+test('Dwell 1.5s → G4 F1.50 (Siemens saniye birimi)', () => {
+  const { ncText } = post.postprocess(dwellMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('G4 F1.50'), 'G4 F1.50 Siemens Dwell bulunmalı: ' + ncText);
+});
+
+test('Dwell lineMap\'te izlenir', () => {
+  const { lineMap } = post.postprocess(dwellMoves, profile3, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('D01'), 'D01 lineMap\'te olmalı');
+});
+
+test('SetCoolant lineMap\'te izlenir', () => {
+  const { lineMap } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('C01'), 'C01 lineMap\'te olmalı');
+});
+
+// ── ToolChange Testleri ───────────────────────────────────────────────────────
+const toolChangeMoves = [{ id: 'TC01', kind: 'ToolChange', toolId: 'T3' }];
+const toolChangeMoves2 = [{ id: 'TC02', kind: 'ToolChange', toolId: 5 }];
+
+test('ToolChange T3 → T03 M6 (Siemens 840D)', () => {
+  const { ncText } = post.postprocess(toolChangeMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('T03 M6'), 'T03 M6 bulunmalı: ' + ncText);
+});
+
+test('ToolChange numeric toolId 5 → T05 M6 (Siemens)', () => {
+  const { ncText } = post.postprocess(toolChangeMoves2, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('T05 M6'), 'T05 M6 bulunmalı: ' + ncText);
+});
+
+test('ToolChange lineMap\'te izlenir', () => {
+  const { lineMap } = post.postprocess(toolChangeMoves, profile3, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('TC01'), 'TC01 lineMap\'te olmalı');
+});
+
+// ── Rapor ────────────────────────────────────────────────────────────────────
+for (const r of results) {
+  console.log(r.status + ' ' + r.name + (r.detail ? ' — ' + r.detail : ''));
+}
+const passed = results.filter(x => x.status === 'PASS').length;
+const failed = results.length - passed;
+console.log(`${passed}/${results.length} passed`);
+process.exitCode = passed === results.length ? 0 : 1;
