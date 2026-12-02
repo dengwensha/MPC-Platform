@@ -1,0 +1,45 @@
+[
+  {
+    "name": "@noble/curves",
+    "version": "2.4.0",
+    "url": "https://registry.npmjs.org/@noble/curves/-/curves-2.4.0.tgz",
+    "sha256": "55279c71b0201d6c0e58d0206d15825359e02a3932f326ba7b7909ac2d334aa9"
+  },
+  {
+    "name": "@noble/hashes",
+    "version": "2.4.0",
+    "url": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.4.0.tgz",
+    "sha256": "e1946149b780017b2564fcc092cb01c04e1d7f20627d0296c17da8868f4436dc"
+  },
+  {
+    "name": "NSec.Cryptography",
+    "version": "26.4.0",
+    "url": "https://api.nuget.org/v3-flatcontainer/nsec.cryptography/26.4.0/nsec.cryptography.26.4.0.nupkg",
+    "sha256": "b802c7e0fdd464794b64d4f38473eddd4817f04c35cb978cafbc668377470ee7",
+    "files": {
+      "lib/net9.0/NSec.Cryptography.dll": "e13a3f375f153c48a8220c29dd83827462a80099537c9e43b10d9aaad2176d6b"
+    }
+  },
+  {
+    "name": "libsodium",
+    "version": "1.0.22",
+    "url": "https://api.nuget.org/v3-flatcontainer/libsodium/1.0.22/libsodium.1.0.22.nupkg",
+    "sha256": "f66eac31ea413c1d5d068b46ade11d3295c86ec9d6cd29ff158ba58ef51db51a",
+    "files": {
+      "runtimes/win-x64/native/libsodium.dll": "64a1f143868309069f0a0a3c8141c0853c4f17243ddf734e92b11c5411739771",
+      "runtimes/linux-x64/native/libsodium.so": "963416833246938fd6983e4aa96248dbccb2f95b30095c4a94678d6fb903404b"
+    }
+  },
+  {
+    "name": "wycheproof",
+    "version": "content-pinned",
+    "url": "https://raw.githubusercontent.com/C2SP/wycheproof/main/testvectors_v1/ed25519_test.json",
+    "sha256": "ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3"
+  },
+  {
+    "name": "taming",
+    "version": "content-pinned",
+    "url": "https://raw.githubusercontent.com/novifinancial/ed25519-speccheck/65519336fda78a3d016e947df6d82848aca0c9da/cases.json",
+    "sha256": "08e47a36d9aead288664930505584f353fff113ab854f2800db1e4f5b3540450"
+  }
+]

@@ -1,0 +1,35 @@
+name: MPC CNC isolated crypto observation
+on:
+  pull_request:
+    paths:
+      - 'tools/cnc-crypto-release-01/**'
+      - '.github/workflows/cnc-crypto-observation.yml'
+      - 'docs/reviews/Tooling/MPC-CNC-Crypto-02-Release-Admission.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '9.0.x'
+      - name: Prepare pinned measurement inputs
+        working-directory: tools/cnc-crypto-release-01
+        run: python prepare.py
+      - name: Verify fail-closed content pins
+        working-directory: tools/cnc-crypto-release-01
+        run: python negative-controls.py
+      - name: Generate expected-native-dotnet-JS observation table
+        working-directory: tools/cnc-crypto-release-01
+        run: python run.py
+      - name: Upload observation only - not contract acceptance
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cnc-crypto-observation
+          path: tools/cnc-crypto-release-01/results/
+          if-no-files-found: warn
