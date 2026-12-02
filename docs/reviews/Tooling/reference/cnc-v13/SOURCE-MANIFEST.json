@@ -19,5 +19,13 @@
     "tests/run.cjs": "cd8fad3896de0069a71aecddd5bdf548aa5b606e0331458533f822169ea57aad",
     "tests/siemens-post.cjs": "0f049443e40e6e2302f3e37181508ce521c374e46b3d5545da0ef987b0b32274",
     "tests/ui-smoke.cjs": "372cd45cb0296a8f1b3853555ad3e026d9d3ebc468c28dfcc25c903cf465e2d8"
+  },
+  "provenance": {
+    "originalArchiveName": "cnc_v13_r7final.zip",
+    "originalArchiveSha256": "4bc3b30071c73a003edea6949fb70617e8cc24afdf641f35414889a53ec031dc",
+    "submittedBy": "Project owner through this conversation attachment",
+    "observedInConversationDate": "2026-11-30",
+    "originalCreationDate": "Unknown; not inferred from archive timestamps",
+    "note": "README V8/date/test count and package-lock cnc_v7 are stale internal labels. Snapshot identity is the original archive hash and per-file byte hashes. tests/run.cjs reference=separated compares the same engine with itself; historical 321/321 is not independent regression evidence."
   }
 }
