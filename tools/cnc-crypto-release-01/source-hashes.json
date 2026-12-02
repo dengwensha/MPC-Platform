@@ -1,0 +1,7 @@
+{
+  "node_modules/@noble/curves/abstract/edwards.js": "f24a9c221a549a8fff259eb8f245ab0dc17679b13c532c3970d91acc4df9fffd",
+  "node_modules/@noble/curves/ed25519.js": "e13f6c50c36feb0d18bf7986d5f881bcefb5f1f5b16de3cc5ee7693254c7a0b5",
+  "bc-release-2.6.2/Ed25519.cs": "ef2907f279d530213b2820c097b585dd574b3f3da5e4c94856146774e832bfad",
+  "libsodium-1.0.22/core_ed25519.c": "d68770b35377d4c107b19c7bd415c2a8f20b0e92ae13c9d35240412da1f59858",
+  "libsodium-1.0.22/open.c": "cce38c5b716b867c150019af12af9f090c9b15c25165e0318907c585c753ea96"
+}
