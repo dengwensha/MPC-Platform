@@ -1,0 +1,270 @@
+/**
+ * CNC SimPro — Fanuc 0i-MF Postprocessor
+ *
+ * postprocess(moves, profile, options) → { ncText, lineMap }
+ *
+ * Kapsam (ilk dilim):
+ *   - Birim   : G21 (mm) — sabit
+ *   - Koordinat: G90 mutlak — sabit
+ *   - Düzlem  : G17 (XY) — sabit
+ *   - İlerleme: G94 (mm/dak) — sabit
+ *   - Hareketler: G0 (RapidMove), G1 (LinearFeedMove)
+ *   - SetSpindle: M03 Sxxx
+ *   - Modal baskı: tekrarlayan G/F aynı değerde ise satırda yazılmaz
+ *   - Başlık: % / Oxxxx / G21 G90 G17 G94 / G54 (veya options.wcs)
+ *   - Bitiş : M30 / %
+ *   - Satır no: N10, N20, … (varsayılan artış 10; profile.lineIncrement ile değiştirilebilir)
+ *   - lineMap: { [lineNo]: moveId } — her NC hareket satırı → kaynak move.id
+ *
+ * options:
+ *   programNumber      : 1–9999 (varsayılan 1)
+ *   wcs                : 'G54'–'G59' (varsayılan 'G54')
+ *   lineIncrement      : satır no artışı (varsayılan 10)
+ *   toolCompensation   : 'left' (G41) | 'right' (G42) | 'off' (varsayılan — G41/G42 yazılmaz)
+ *   toolNumber         : D değeri (varsayılan 1)
+ *
+ * Hata koşulları:
+ *   - Geçersiz opts.wcs  → Error fırlatır (sessiz G54 geri dönüşü yok).
+ *   - lineIncrement < 1 veya kesirli yuvarlama → Error fırlatır.
+ *   - Desteklenmeyen hareket türü → Error fırlatır (SKIP yazılmaz).
+ *   - moves boş veya tanımsız → tek başlık + bitiş bloğu, boş lineMap.
+ */
+
+(function (global) {
+  'use strict';
+
+  // ── Sabitler ────────────────────────────────────────────────────────────────
+  const SUPPORTED_KINDS = new Set(['RapidMove', 'LinearFeedMove', 'ArcFeedMove', 'SetSpindle', 'SetCoolant', 'Dwell', 'ToolChange']);
+  const DEFAULT_LINE_INCREMENT = 10;
+  const DEFAULT_PROGRAM_NUMBER = 1;
+  const DEFAULT_WCS            = 'G54';
+  const VALID_WCS              = new Set(['G54','G55','G56','G57','G58','G59']);
+
+  // ── Yardımcılar ─────────────────────────────────────────────────────────────
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+
+  function fmtCoord(v, dp) { return v.toFixed(dp); }
+  function fmtFeed (v, dp) { return v.toFixed(dp); }
+
+  function padProgramNo(n) {
+    const s = String(Math.max(1, Math.min(9999, Math.round(n))));
+    return s.padStart(4, '0');
+  }
+
+  // ── Ana fonksiyon ────────────────────────────────────────────────────────────
+  /**
+   * @param {object[]} moves   - engine.generate(r).moves
+   * @param {object}   profile - controllerProfile (mmDecimalPlaces, feedDecimalPlaces)
+   * @param {object}   [opts]  - { programNumber, wcs, lineIncrement }
+   * @returns {{ ncText: string, lineMap: Object.<number,string> }}
+   */
+  function postprocess(moves, profile, opts) {
+    opts = opts || {};
+
+    const dp   = (profile && isFiniteNum(profile.mmDecimalPlaces))
+                   ? profile.mmDecimalPlaces : 3;
+    const fdp  = (profile && isFiniteNum(profile.feedDecimalPlaces))
+                   ? profile.feedDecimalPlaces : 1;
+    // lineIncrement: pozitif tam sayı zorunlu; 0.1 gibi değerler N0 çakışmasına yol açar
+    let inc;
+    if (opts.lineIncrement !== undefined) {
+      const rounded = Math.round(opts.lineIncrement);
+      if (!isFiniteNum(opts.lineIncrement) || opts.lineIncrement <= 0 || rounded < 1)
+        throw new Error(`fanuc0iMF: lineIncrement geçersiz (${opts.lineIncrement}); pozitif tam sayı olmalı`);
+      inc = rounded;
+    } else {
+      inc = DEFAULT_LINE_INCREMENT;
+    }
+    const progNo = padProgramNo(
+                   isFiniteNum(opts.programNumber) ? opts.programNumber : DEFAULT_PROGRAM_NUMBER);
+    // wcs: G54–G59 dışı değer sessizce kabul edilmez — açık hata fırlatır
+    if (opts.wcs !== undefined && opts.wcs !== null) {
+      if (!VALID_WCS.has(opts.wcs))
+        throw new Error(`fanuc0iMF: wcs geçersiz (${opts.wcs}); G54–G59 olmalı`);
+    }
+    const wcs = (opts.wcs && VALID_WCS.has(opts.wcs)) ? opts.wcs : DEFAULT_WCS;
+
+    // ── Takım tazminatı seçeneği ────────────────────────────────────────────
+    const compMode = (opts.toolCompensation === 'left')  ? 'G41' :
+                     (opts.toolCompensation === 'right') ? 'G42' : 'off';
+    const dNum     = isFiniteNum(opts.toolNumber) ? Math.max(1, Math.round(opts.toolNumber)) : 1;
+
+    const lines   = [];   // NC satırları (string)
+    const lineMap = {};   // satır numarası → move.id
+
+    // ── Başlık bloğu ────────────────────────────────────────────────────────
+    lines.push('%');
+    lines.push('O' + progNo);
+    lines.push('G21 G90 G17 G94');
+    lines.push(wcs);
+
+    // ── Modal durum ─────────────────────────────────────────────────────────
+    // Her grup için son yayımlanan değer; eşleşirse satırda tekrar yazılmaz.
+    let modalG    = null;   // hareket grubu: G0 / G1
+    let modalF    = null;   // ilerleme: sayısal değer (mm/dak)
+    let compActive = false; // G41/G42 şu an aktif mi?
+
+    let lineNo = 0;        // bir sonraki satır numarasına +inc eklenir
+
+    function nextN() { lineNo += inc; return 'N' + lineNo; }
+
+    // İlk LinearFeedMove'dan önce G41/G42 Dxx ekle
+    function maybeActivateComp(parts) {
+      if (compMode === 'off' || compActive) return;
+      parts.unshift(`${compMode} D${dNum}`);
+      compActive = true;
+    }
+
+    // Son LinearFeedMove'dan sonra G40 ekle (bir sonraki harekette)
+    const moveList0 = Array.isArray(moves) ? moves : [];
+    // Son LinearFeedMove indexini bul
+    let lastFeedIdx = -1;
+    for (let i = moveList0.length - 1; i >= 0; i--) {
+      if (moveList0[i] && moveList0[i].kind === 'LinearFeedMove') { lastFeedIdx = i; break; }
+    }
+
+    // ── Hareket satırları ────────────────────────────────────────────────────
+    const moveList = moveList0;
+
+    for (let mi = 0; mi < moveList.length; mi++) {
+      const m = moveList[mi];
+      if (!m || typeof m !== 'object') continue;
+
+      const kind = m.kind;
+
+      // SetSpindle → M03 Sxxx (modal grup değil; her seferinde yazar)
+      if (kind === 'SetSpindle') {
+        if (!isFiniteNum(m.rpm)) continue;
+        const n = nextN();
+        const sat = `${n} M03 S${Math.round(m.rpm)}`;
+        lines.push(sat);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ToolChange → T## M06  (Fanuc standardı: önce T, sonra M06)
+      if (kind === 'ToolChange') {
+        if (!m.toolId) continue;
+        // toolId'den sayısal numara çıkar (ör. 'T02' → 2, 'T2' → 2)
+        const tNum = parseInt(String(m.toolId).replace(/^T/i, ''), 10);
+        if (!isFinite(tNum) || tNum < 1) continue;
+        const tStr = `T${String(tNum).padStart(2, '0')}`;
+        const n = nextN();
+        lines.push(`${n} ${tStr} M06`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // SetCoolant → M07 (mist) / M08 (flood) / M09 (off)
+      if (kind === 'SetCoolant') {
+        const mCode = m.mode === 'flood' ? 'M08'
+                    : m.mode === 'mist'  ? 'M07'
+                    :                     'M09';   // 'off' → M09
+        const n = nextN();
+        lines.push(`${n} ${mCode}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Dwell → G04 Pxxx (P değeri milisaniye — Fanuc standardı)
+      if (kind === 'Dwell') {
+        if (!isFiniteNum(m.seconds) || m.seconds <= 0) continue;
+        const pMs = Math.round(m.seconds * 1000);
+        const n = nextN();
+        lines.push(`${n} G04 P${pMs}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ArcFeedMove → G02 (CW) / G03 (CCW) + I/J/K offset
+      if (kind === 'ArcFeedMove') {
+        const to = m.toMm, c = m.centerMm, from = m.fromMm;
+        if (!to || !c || !from) continue;
+        const gCode = m.direction === 'CW' ? 'G2' : 'G3';
+        // Düzlem seçimi: Fanuc'ta G17=XY, G18=XZ, G19=YZ
+        const planeG = m.plane === 'XZ' ? 'G18' : m.plane === 'YZ' ? 'G19' : 'G17';
+        // I/J/K: merkez − başlangıç (from'a göre offset)
+        const I = c.x - from.x, J = c.y - from.y, K = c.z - from.z;
+        const parts = [];
+        if (planeG !== modalG) { parts.push(planeG); modalG = planeG; }
+        parts.push(gCode);
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+        if (m.plane === 'XZ') {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else if (m.plane === 'YZ') {
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+        }
+        const f = m.feedMmPerMin;
+        if (isFiniteNum(f) && f !== modalF) { parts.push('F' + fmtFeed(f, fdp)); modalF = f; }
+        const n = nextN();
+        lines.push(n + ' ' + parts.join(' '));
+        lineMap[lineNo] = m.id;
+        // Sonraki hareket için modalG'yi G17 olarak sıfırla (arc sonrası düzlem değişmedi)
+        continue;
+      }
+
+      // RapidMove / LinearFeedMove
+      if (kind === 'RapidMove' || kind === 'LinearFeedMove') {
+        const to = m.toMm;
+        if (!to || !isFiniteNum(to.x) || !isFiniteNum(to.y) || !isFiniteNum(to.z)) continue;
+
+        const gCode = kind === 'RapidMove' ? 'G0' : 'G1';
+        const parts = [];
+
+        // G41/G42: ilk LinearFeedMove'dan önce etkinleştir (G ile aynı satırda)
+        if (kind === 'LinearFeedMove') maybeActivateComp(parts);
+
+        // Modal G: yalnız değiştiğinde yaz
+        if (gCode !== modalG) { parts.push(gCode); modalG = gCode; }
+
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+
+        // Modal F: LinearFeedMove ve değer değiştiyse yaz
+        if (kind === 'LinearFeedMove') {
+          const f = m.feedMmPerMin;
+          if (isFiniteNum(f) && f !== modalF) {
+            parts.push('F' + fmtFeed(f, fdp));
+            modalF = f;
+          }
+        }
+
+        const n   = nextN();
+        const sat = n + ' ' + parts.join(' ');
+        lines.push(sat);
+        lineMap[lineNo] = m.id;
+
+        // G40: son LinearFeedMove'dan hemen sonra tazminatı kapat
+        if (compActive && mi === lastFeedIdx) {
+          const nc = nextN();
+          lines.push(`${nc} G40`);
+          compActive = false;
+        }
+
+        continue;
+      }
+
+      // Desteklenmeyen tür → sessiz SKIP yok; üretimi durdur
+      throw new Error(`fanuc0iMF: desteklenmeyen hareket türü "${kind}" (id: ${m.id || '?'})`);
+    }
+
+    // ── Bitiş bloğu ─────────────────────────────────────────────────────────
+    lines.push('M30');
+    lines.push('%');
+
+    return { ncText: lines.join('\n'), lineMap };
+  }
+
+  // ── Dışa aç ─────────────────────────────────────────────────────────────────
+  if (typeof global.CNCPost === 'undefined') global.CNCPost = {};
+  global.CNCPost.fanuc0iMF = { postprocess };
+
+})(typeof window !== 'undefined' ? window : global);

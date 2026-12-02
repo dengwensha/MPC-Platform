@@ -1,0 +1,1450 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CNC SimPro v1.1 — NC Üretim Çekirdeği</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@400;600;700;900&family=Barlow:wght@300;400;500&display=swap');
+
+:root {
+  --bg:      #090b0e;
+  --panel:   #0e1217;
+  --panel2:  #131820;
+  --border:  #1c2530;
+  --accent:  #00d4ff;
+  --green:   #39ff14;
+  --orange:  #ff6b35;
+  --warn:    #ffb800;
+  --danger:  #ff3a3a;
+  --text:    #c0d0e0;
+  --muted:   #4a6880;
+  --mono:    'Share Tech Mono', monospace;
+  --sans:    'Barlow', sans-serif;
+  --cond:    'Barlow Condensed', sans-serif;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── HEADER ─────────────────────────── */
+header {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.logo {
+  font-family: var(--cond);
+  font-weight: 900;
+  font-size: 18px;
+  letter-spacing: 2px;
+  color: #fff;
+}
+.logo span { color: var(--accent); }
+
+.logo-ver {
+  background: var(--orange);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 2px;
+  letter-spacing: 1px;
+}
+
+.hdr-sep { flex: 1; }
+
+.status-row { display:flex; gap:14px; align-items:center; }
+
+.status-chip {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 5px var(--green);
+  animation: blink 2s infinite;
+}
+.dot.warn  { background:var(--warn);   box-shadow:0 0 5px var(--warn); }
+.dot.err   { background:var(--danger); box-shadow:0 0 5px var(--danger); animation:none; }
+.dot.off   { background:#222; box-shadow:none; animation:none; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+/* ── TOOLBAR ─────────────────────────── */
+.toolbar {
+  background: var(--panel2);
+  border-bottom: 1px solid var(--border);
+  height: 38px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+button {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--muted);
+  padding: 4px 11px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: var(--cond);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transition: all .15s;
+}
+button:hover { background:var(--border); color:var(--text); border-color:var(--border); }
+button.primary { background:var(--accent); color:#000; border-color:var(--accent); font-weight:700; }
+button.primary:hover { background:#00bcdf; }
+button.active  { border-color:var(--accent); color:var(--accent); }
+button.danger  { color:var(--danger); }
+button.danger:hover { background:rgba(255,58,58,.1); border-color:var(--danger); }
+
+.tb-sep { width:1px; height:20px; background:var(--border); margin:0 3px; }
+
+/* ── LAYOUT ──────────────────────────── */
+.main {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ── LEFT — editor ───────────────────── */
+.left {
+  width: 280px;
+  min-width: 240px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.pane-hdr {
+  padding: 7px 12px;
+  background: var(--panel2);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--cond);
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.editor-wrap {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+#line-nums {
+  width: 34px;
+  background: var(--panel2);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+  padding-top: 7px;
+  flex-shrink: 0;
+}
+.lnum {
+  height: 17px;
+  line-height: 17px;
+  text-align: right;
+  padding-right: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.lnum.hl { color: var(--accent); }
+
+#gcode {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--green);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 17px;
+  padding: 7px 8px;
+  resize: none;
+  overflow-y: auto;
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  tab-size: 2;
+}
+
+/* Request builder */
+.req-builder {
+  border-top: 1px solid var(--border);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.field-label {
+  width: 90px;
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.field-input, .field-select {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 2px;
+  outline: none;
+}
+.field-input:focus, .field-select:focus { border-color: var(--accent); }
+.field-select { color: var(--text); }
+.field-unit { font-size: 10px; color: var(--muted); }
+
+/* ── CENTER — viewport ───────────────── */
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.viewport {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 25% 25%, rgba(0,212,255,.025) 0%, transparent 55%),
+    radial-gradient(ellipse at 75% 75%, rgba(255,107,53,.015) 0%, transparent 55%),
+    var(--bg);
+}
+
+#canvas {
+  width: 100%; height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.vp-hud {
+  position: absolute;
+  top: 10px; left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+.hud-chip {
+  background: rgba(9,11,14,.88);
+  border: 1px solid var(--border);
+  padding: 3px 9px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  border-radius: 2px;
+  backdrop-filter: blur(3px);
+}
+.hud-chip b { color: var(--accent); font-weight: normal; }
+
+.vp-controls {
+  position: absolute;
+  bottom: 12px; right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.vc {
+  width: 30px; height: 30px;
+  background: rgba(14,18,23,.9);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all .15s;
+  backdrop-filter: blur(3px);
+}
+.vc:hover { border-color:var(--accent); color:var(--accent); }
+
+.prog-bar {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 3px;
+  background: var(--border);
+}
+.prog-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--orange));
+  box-shadow: 0 0 6px var(--accent);
+  transition: width .08s;
+}
+
+/* ── BOTTOM — playback ───────────────── */
+.bottom {
+  height: 72px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.pb-btns { display:flex; gap:3px; }
+.pb { width:30px; height:30px; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:3px; font-size:12px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all .15s; }
+.pb:hover { border-color:var(--accent); color:var(--accent); }
+.pb.active { background:var(--accent); color:#000; border-color:var(--accent); }
+
+.timeline { flex:1; display:flex; flex-direction:column; gap:5px; }
+.tl-label { display:flex; justify-content:space-between; font-family:var(--mono); font-size:10px; color:var(--muted); }
+
+#slider {
+  width:100%; appearance:none;
+  height:5px; background:var(--border);
+  border-radius:3px; outline:none; cursor:pointer;
+}
+#slider::-webkit-slider-thumb {
+  appearance:none; width:13px; height:13px;
+  border-radius:50%; background:var(--accent);
+  box-shadow:0 0 6px var(--accent); cursor:pointer;
+}
+
+.speed-sel {
+  background:var(--panel2); border:1px solid var(--border);
+  color:var(--text); font-family:var(--mono); font-size:11px;
+  padding:0 7px; height:30px; border-radius:3px; outline:none;
+}
+
+/* ── RIGHT — info + diag ─────────────── */
+.right {
+  width: 230px;
+  min-width: 200px;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.info-sec {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.info-title {
+  font-family: var(--cond);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  align-items: center;
+}
+.ik { font-size:11px; color:var(--muted); }
+.iv { font-family:var(--mono); font-size:11px; color:var(--accent); }
+.iv.g { color:var(--green); }
+.iv.w { color:var(--warn); }
+.iv.r { color:var(--danger); }
+
+.diag-list { padding:8px; display:flex; flex-direction:column; gap:5px; }
+.diag-item {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--green);
+  padding: 5px 7px;
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--text);
+}
+.diag-item.warn { border-left-color:var(--warn); }
+.diag-item.err  { border-left-color:var(--danger); }
+.diag-code {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.check-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.check-name { font-size:11px; color:var(--muted); }
+.check-badge {
+  font-family: var(--mono);
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  font-weight: 700;
+}
+.badge-passed     { background:rgba(57,255,20,.15);  color:var(--green); }
+.badge-failed     { background:rgba(255,58,58,.15);   color:var(--danger); }
+.badge-notchecked { background:rgba(255,184,0,.12);   color:var(--warn); }
+.badge-notsupported{ background:rgba(74,104,128,.2);  color:var(--muted); }
+
+/* scrollbars */
+::-webkit-scrollbar { width:4px; height:4px; }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">CNC<span>SIM</span>PRO <span class="logo-ver">v1.1</span></div>
+  <div class="tb-sep" style="width:auto;height:auto;background:none;margin:0 2px">|</div>
+  <span style="font-family:var(--mono);font-size:10px;color:var(--muted)" id="hdr-file">istek-001.nc</span>
+  <div class="hdr-sep"></div>
+  <div class="status-row">
+    <div class="status-chip"><div class="dot" id="dot-engine"></div><span id="lbl-engine">MOTOR HAZIR</span></div>
+    <div class="status-chip"><div class="dot off" id="dot-nc"></div><span id="lbl-nc">NC YOK</span></div>
+    <div class="status-chip" id="chip-diag" style="color:var(--muted)">— tanı</div>
+  </div>
+</header>
+
+<!-- TOOLBAR -->
+<div class="toolbar">
+  <button class="primary" id="btn-generate" onclick="onGenerate()">▶ ÜRET</button>
+  <button class="danger" onclick="onReset()">■ SIFIRLA</button>
+  <div class="tb-sep"></div>
+  <button class="active" id="v3d"  onclick="setView('3d')">3D</button>
+  <button           id="vtop"  onclick="setView('top')">ÜST</button>
+  <button           id="vfront" onclick="setView('front')">ÖN</button>
+  <button           id="vside"  onclick="setView('side')">YAN</button>
+  <div class="tb-sep"></div>
+  <button onclick="toggleLayer('grid')"    id="lg">⊞ IZGARA</button>
+  <button onclick="toggleLayer('stock')"   id="ls">◼ STOK</button>
+  <button onclick="toggleLayer('path')"    id="lp" class="active">~ YOL</button>
+  <div class="tb-sep"></div>
+  <button onclick="loadExample()">📂 ÖRNEK</button>
+  <button onclick="triggerStepLoad()" id="btn-step" title="Deneysel — üretim yoluna giremez (MPC CNC 01 §6)" style="opacity:0.6;border-style:dashed">🧪 STEP (Deneysel)</button>
+  <input type="file" id="step-file-input" accept=".step,.stp,.STEP,.STP" style="display:none" onchange="onStepFileSelected(this)">
+  <button onclick="exportNc()">💾 NC İNDİR</button>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- LEFT -->
+  <div class="left">
+    <div class="pane-hdr">Hareket Listesi (MoveSpec[])</div>
+    <div class="editor-wrap">
+      <div id="line-nums"></div>
+      <textarea id="gcode" spellcheck="false"
+        oninput="onEditorInput()"
+        onscroll="syncScroll(this)"
+      ></textarea>
+    </div>
+
+    <div class="req-builder">
+      <div class="pane-hdr" style="margin:-10px -10px 7px;padding:7px 10px">GenerationRequest</div>
+
+      <div class="field-row">
+        <span class="field-label">units</span>
+        <select class="field-select" id="req-units" onchange="invalidateResult()">
+          <option value="MM">MM</option>
+          <option value="INCH">INCH</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">retractZ</span>
+        <input class="field-input" id="req-retract" type="number" value="50" oninput="invalidateResult()">
+        <span class="field-unit">mm · örnek değer</span>
+      </div>
+
+      <!-- Stok Bounding Box -->
+      <div class="field-row" style="align-items:flex-start; flex-wrap:wrap; gap:4px 0">
+        <span class="field-label" style="padding-top:4px">Stok (mm)</span>
+        <div style="display:flex; flex-direction:column; gap:3px">
+          <div style="display:flex; gap:4px; align-items:center">
+            <span style="font-size:10px;color:#8899aa;width:28px">X</span>
+            <input class="field-input" id="stk-xmin" type="number" value="-75" style="width:50px" title="xMin" oninput="invalidateResult()">
+            <span style="font-size:10px;color:#556">→</span>
+            <input class="field-input" id="stk-xmax" type="number" value="75"  style="width:50px" title="xMax" oninput="invalidateResult()">
+          </div>
+          <div style="display:flex; gap:4px; align-items:center">
+            <span style="font-size:10px;color:#8899aa;width:28px">Y</span>
+            <input class="field-input" id="stk-ymin" type="number" value="-50" style="width:50px" title="yMin" oninput="invalidateResult()">
+            <span style="font-size:10px;color:#556">→</span>
+            <input class="field-input" id="stk-ymax" type="number" value="50"  style="width:50px" title="yMax" oninput="invalidateResult()">
+          </div>
+          <div style="display:flex; gap:4px; align-items:center">
+            <span style="font-size:10px;color:#8899aa;width:28px">Z</span>
+            <input class="field-input" id="stk-zmin" type="number" value="-20" style="width:50px" title="zMin (derinlik)" oninput="invalidateResult()">
+            <span style="font-size:10px;color:#556">→</span>
+            <input class="field-input" id="stk-zmax" type="number" value="0"   style="width:50px" title="zMax (üst yüzey = WCS Z0)" oninput="invalidateResult()">
+          </div>
+        </div>
+        <span class="field-unit" style="padding-top:4px">CollisionCheck</span>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">startX Y Z</span>
+        <input class="field-input" id="req-sx" type="number" value="0" style="width:50px" oninput="invalidateResult()">
+        <input class="field-input" id="req-sy" type="number" value="0" style="width:50px" oninput="invalidateResult()">
+        <input class="field-input" id="req-sz" type="number" value="50" style="width:50px" oninput="invalidateResult()">
+        <span class="field-unit">mm</span>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Takım Ø</span>
+        <input class="field-input" id="req-dia" type="number" value="10" min="0.1" step="0.1" oninput="invalidateResult()">
+        <span class="field-unit">mm</span>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">WCS</span>
+        <select class="field-select" id="req-wcs" onchange="invalidateResult()">
+          <option value="G54">G54</option>
+          <option value="G55">G55</option>
+          <option value="G56">G56</option>
+          <option value="G57">G57</option>
+          <option value="G58">G58</option>
+          <option value="G59">G59</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Post</span>
+        <select class="field-select" id="req-post" onchange="invalidateResult()">
+          <option value="fanuc0iMF">Fanuc 0i-MF</option>
+          <option value="heidenhainTNC640">Heidenhain TNC 640</option>
+          <option value="siemens840Dsl">Siemens 840D sl</option>
+          <option value="mitsubishiM80">Mitsubishi M80</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Kontrolör</span>
+        <select class="field-select" id="req-ctrl" onchange="invalidateResult()">
+          <option value="generic-mill-v1">generic-mill-v1</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Tezgâh X</span>
+        <input class="field-input" id="req-xlim" type="number" value="500" oninput="invalidateResult()">
+        <span class="field-unit">mm (±)</span>
+      </div>
+      <!-- MPC CNC 01 §2 — Paket alanları (gizli; ileride form haline gelecek) -->
+      <input type="hidden" id="req-contract-version" value="">
+      <input type="hidden" id="req-package-id" value="">
+      <input type="hidden" id="req-source-sha256" value="">
+      <input type="hidden" id="req-acceptance-ref" value="">
+    </div>
+  </div>
+
+  <!-- CENTER -->
+  <div class="center">
+    <div class="viewport">
+      <canvas id="canvas"></canvas>
+
+      <div class="vp-hud">
+        <div class="hud-chip">X <b id="hx">0.000</b> &nbsp;Y <b id="hy">0.000</b> &nbsp;Z <b id="hz">0.000</b></div>
+        <div class="hud-chip">F <b id="hf">—</b> mm/dak</div>
+        <div class="hud-chip">Hareket <b id="hm">0</b> / <b id="htm">0</b></div>
+        <div class="hud-chip">Görünüm <b id="hview">3D</b></div>
+      </div>
+
+      <div class="vp-controls">
+        <button class="vc" onclick="zoom(1.15)">+</button>
+        <button class="vc" onclick="zoom(.87)">−</button>
+        <button class="vc" onclick="fitView()" title="Sığdır">⊡</button>
+      </div>
+
+      <div class="prog-bar"><div class="prog-fill" id="prog" style="width:0%"></div></div>
+    </div>
+
+    <!-- PLAYBACK -->
+    <div class="bottom">
+      <div class="pb-btns">
+        <button class="pb" onclick="seekTo(0)">⏮</button>
+        <button class="pb" onclick="step(-1)">⏴</button>
+        <button class="pb" id="pb-play" onclick="togglePlay()">▶</button>
+        <button class="pb" onclick="step(1)">⏵</button>
+        <button class="pb" onclick="seekTo(100)">⏭</button>
+      </div>
+      <div class="timeline">
+        <div class="tl-label">
+          <span>ZAMANÇİZELGESİ</span>
+          <span id="tl-time">0.0 sn</span>
+        </div>
+        <input type="range" id="slider" min="0" max="100" value="0" oninput="onSlider(+this.value)">
+      </div>
+      <select class="speed-sel" id="speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="5">5×</option>
+        <option value="10">10×</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- RIGHT -->
+  <div class="right">
+    <div class="info-sec">
+      <div class="info-title">Üretim Sonucu</div>
+      <div class="info-row"><span class="ik">Durum</span><span class="iv g" id="ri-status">—</span></div>
+      <div class="info-row"><span class="ik">Hareket sayısı</span><span class="iv" id="ri-moves">—</span></div>
+      <div class="info-row"><span class="ik">İdeal süre (kesme)</span><span class="iv" id="ri-cut">—</span></div>
+      <div class="info-row"><span class="ik">İdeal süre (hızlı)</span><span class="iv" id="ri-rapid">—</span></div>
+      <div class="info-row"><span class="ik">Motor</span><span class="iv" id="ri-ver">—</span></div>
+    </div>
+
+    <div class="info-sec">
+      <div class="info-title">Kontroller</div>
+      <div id="checks-list"></div>
+    </div>
+
+    <div class="info-sec">
+      <div class="info-title">Tanılar</div>
+      <div class="diag-list" id="diag-list">
+        <div style="font-size:11px;color:var(--muted)">Henüz üretim yapılmadı.</div>
+      </div>
+    </div>
+
+    <div class="info-sec">
+      <div class="info-title">NC Metni</div>
+      <pre id="nc-preview" style="font-family:var(--mono);font-size:10px;color:var(--muted);white-space:pre-wrap;max-height:160px;overflow-y:auto">—</pre>
+    </div>
+  </div>
+
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     MOTOR — engine-contract.js + engine-implement.js (tarayıcı uyarlaması)
+     DOM bağımlılığı yok; window.CNCEngine.generate(request) → result
+════════════════════════════════════════════════════════════════ -->
+<script src="engine.js"></script>
+<script src="fanuc-post.js"></script>
+<script src="heidenhain-post.js"></script>
+<script src="siemens-post.js"></script>
+<script src="mitsubishi-post.js"></script>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     HAREKET PARAFETLERİ — JSON editöründen GenerationRequest'e
+════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  // ── Editör varsayılan içeriği ────────────────────────────────────
+  // Kullanıcı MoveSpec[] dizisini JSON olarak girer.
+  // Motor arayüzden bağımsız; bu katman sadece parse + call yapar.
+
+  const DEFAULT_MOVES = JSON.stringify([
+    {
+      "id": "M0001", "operationId": "OP01",
+      "kind": "RapidMove",
+      "fromMm": {"x":0,"y":0,"z":50},
+      "toMm":   {"x":0,"y":0,"z":0},
+      "toolId": "T01"
+    },
+    {
+      "id": "M0002", "operationId": "OP01",
+      "kind": "LinearFeedMove",
+      "fromMm": {"x":0,"y":0,"z":0},
+      "toMm":   {"x":100,"y":0,"z":0},
+      "feedMmPerMin": 300,
+      "toolId": "T01"
+    },
+    {
+      "id": "M0003", "operationId": "OP01",
+      "kind": "LinearFeedMove",
+      "fromMm": {"x":100,"y":0,"z":0},
+      "toMm":   {"x":100,"y":60,"z":0},
+      "feedMmPerMin": 300,
+      "toolId": "T01"
+    },
+    {
+      "id": "M0004", "operationId": "OP01",
+      "kind": "LinearFeedMove",
+      "fromMm": {"x":100,"y":60,"z":0},
+      "toMm":   {"x":0,"y":60,"z":0},
+      "feedMmPerMin": 300,
+      "toolId": "T01"
+    },
+    {
+      "id": "M0005", "operationId": "OP01",
+      "kind": "LinearFeedMove",
+      "fromMm": {"x":0,"y":60,"z":0},
+      "toMm":   {"x":0,"y":0,"z":0},
+      "feedMmPerMin": 300,
+      "toolId": "T01"
+    },
+    {
+      "id": "M0006", "operationId": "OP01",
+      "kind": "RapidMove",
+      "fromMm": {"x":0,"y":0,"z":0},
+      "toMm":   {"x":0,"y":0,"z":50},
+      "toolId": "T01"
+    }
+  ], null, 2);
+
+  // ── Durum ────────────────────────────────────────────────────────
+  let lastResult = null;
+  let animPct    = 0;
+  let playing    = false;
+  let playTimer  = null;
+
+  // ── Canvas ───────────────────────────────────────────────────────
+  const canvas = document.getElementById('canvas');
+  const ctx    = canvas.getContext('2d');
+
+  let viewMode = '3d';
+  let scale    = 4;
+  let offX = 0, offY = 0;
+  let layers = { grid: true, stock: true, path: true };
+
+  function resize() {
+    canvas.width  = canvas.offsetWidth;
+    canvas.height = canvas.offsetHeight;
+    fitView();
+  }
+
+  window.addEventListener('resize', resize);
+
+  // ── Projeksiyon ──────────────────────────────────────────────────
+  function project(x, y, z) {
+    const cx = canvas.width/2  + offX;
+    const cy = canvas.height/2 + offY;
+    if (viewMode==='top')   return { sx: cx+x*scale,          sy: cy-y*scale };
+    if (viewMode==='front') return { sx: cx+x*scale,          sy: cy-z*scale };
+    if (viewMode==='side')  return { sx: cx+y*scale,          sy: cy-z*scale };
+    // İzometrik 3D
+    const ix = (x-y)*Math.cos(0.5236)*scale;
+    const iy = -((x+y)*Math.sin(0.5236)*0.6 + z*0.6)*scale;
+    return { sx: cx+ix, sy: cy+iy };
+  }
+
+  // ── Çizim ────────────────────────────────────────────────────────
+  function draw() {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // Grid
+    if (layers.grid && viewMode!=='3d') {
+      ctx.strokeStyle = 'rgba(28,37,48,.5)';
+      ctx.lineWidth = 1;
+      const step = 10*scale;
+      const ox = (canvas.width/2+offX) % step;
+      const oy = (canvas.height/2+offY) % step;
+      for (let x=ox; x<canvas.width; x+=step) {
+        ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,canvas.height); ctx.stroke();
+      }
+      for (let y=oy; y<canvas.height; y+=step) {
+        ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(canvas.width,y); ctx.stroke();
+      }
+    }
+
+    // Stok bloğu — UI'dan okunan gerçek boyutlar
+    if (layers.stock) {
+      const sxMin = parseFloat(document.getElementById('stk-xmin')?.value ?? -75);
+      const sxMax = parseFloat(document.getElementById('stk-xmax')?.value ?? 75);
+      const syMin = parseFloat(document.getElementById('stk-ymin')?.value ?? -50);
+      const syMax = parseFloat(document.getElementById('stk-ymax')?.value ?? 50);
+      const szMin = parseFloat(document.getElementById('stk-zmin')?.value ?? -20);
+      const szMax = parseFloat(document.getElementById('stk-zmax')?.value ?? 0);
+
+      const stkCorners = [
+        [sxMin, syMin], [sxMax, syMin], [sxMax, syMax], [sxMin, syMax],
+      ];
+
+      // Alt yüzey (zMin)
+      ctx.beginPath();
+      stkCorners.forEach((c,i) => {
+        const p = project(c[0], c[1], szMin);
+        i===0 ? ctx.moveTo(p.sx,p.sy) : ctx.lineTo(p.sx,p.sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle   = 'rgba(15,35,55,.35)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,100,160,.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Üst yüzey (zMax — WCS Z0)
+      ctx.beginPath();
+      stkCorners.forEach((c,i) => {
+        const p = project(c[0], c[1], szMax);
+        i===0 ? ctx.moveTo(p.sx,p.sy) : ctx.lineTo(p.sx,p.sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle   = 'rgba(0,212,255,.05)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,212,255,.2)';
+      ctx.stroke();
+
+      // Dikey kenarlar (köşe dikmeler)
+      ctx.strokeStyle = 'rgba(0,180,220,.25)';
+      ctx.lineWidth = 0.8;
+      stkCorners.forEach(c => {
+        const bot = project(c[0], c[1], szMin);
+        const top = project(c[0], c[1], szMax);
+        ctx.beginPath();
+        ctx.moveTo(bot.sx, bot.sy);
+        ctx.lineTo(top.sx, top.sy);
+        ctx.stroke();
+      });
+    }
+
+    // Takım yolu
+    if (layers.path && lastResult?.ok && lastResult.moves?.length) {
+      const pts = lastResult.moves;
+      const total = pts.length;
+      const show  = Math.max(1, Math.round(total * animPct/100));
+
+      for (let i=0; i<show; i++) {
+        const p = pts[i];
+        if (!p.fromMm || !p.toMm) continue;
+        const from = project(p.fromMm.x, p.fromMm.y, p.fromMm.z);
+        const to   = project(p.toMm.x, p.toMm.y, p.toMm.z);
+
+        const isRapid = p.kind === 'RapidMove';
+        ctx.strokeStyle = isRapid ? 'rgba(255,107,53,.55)' : '#39ff14';
+        ctx.lineWidth   = isRapid ? 1 : 1.5;
+        ctx.setLineDash(isRapid ? [4,4] : []);
+        ctx.globalAlpha = Math.max(.15, 1 - (show-i)/show*.7);
+
+        ctx.beginPath();
+        ctx.moveTo(from.sx, from.sy);
+        ctx.lineTo(to.sx,   to.sy);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+
+      // Takım konumu
+      const cur = pts.slice(0, show).reverse().find(m => m.toMm);
+      if (cur) {
+        const cp  = project(cur.toMm.x, cur.toMm.y, cur.toMm.z);
+        const r   = Math.max(4, 5 * scale * .07);
+
+        const grd = ctx.createRadialGradient(cp.sx,cp.sy,0,cp.sx,cp.sy,18);
+        grd.addColorStop(0,'rgba(0,212,255,.3)'); grd.addColorStop(1,'rgba(0,212,255,0)');
+        ctx.beginPath(); ctx.arc(cp.sx,cp.sy,18,0,Math.PI*2);
+        ctx.fillStyle = grd; ctx.fill();
+
+        ctx.beginPath(); ctx.arc(cp.sx,cp.sy,r,0,Math.PI*2);
+        ctx.strokeStyle='#00d4ff'; ctx.lineWidth=1.5; ctx.stroke();
+        ctx.beginPath(); ctx.arc(cp.sx,cp.sy,2.5,0,Math.PI*2);
+        ctx.fillStyle='#00d4ff'; ctx.fill();
+
+        // HUD güncelle
+        document.getElementById('hx').textContent = cur.toMm.x.toFixed(3);
+        document.getElementById('hy').textContent = cur.toMm.y.toFixed(3);
+        document.getElementById('hz').textContent = cur.toMm.z.toFixed(3);
+        document.getElementById('hf').textContent = cur.feedMmPerMin != null ? cur.feedMmPerMin : '—';
+        document.getElementById('hm').textContent = show;
+      }
+    }
+
+    // Orijin
+    const o = project(0,0,0);
+    ctx.globalAlpha = .6;
+    [['#ff3a3a',20,0,0],['#39ff14',0,20,0],['#00d4ff',0,0,20]].forEach(([c,dx,dy,dz]) => {
+      const e = project(dx,dy,dz);
+      ctx.strokeStyle=c; ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.moveTo(o.sx,o.sy); ctx.lineTo(e.sx,e.sy); ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  // ── Üretim ───────────────────────────────────────────────────────
+  // Deneysel mod bayrağı — STEP yüklendiğinde true yapılır
+  let _isExperimentalSource = false;
+
+  function buildRequest() {
+    const rawMoves = JSON.parse(document.getElementById('gcode').value);
+    const xlim = parseFloat(document.getElementById('req-xlim').value);
+    // MPC CNC 01 §2 — paket alanları (UI form alanları henüz ekli değil; sabit örnek değer)
+    // Gerçek entegrasyonda bu alanlar MPC'den gelir; bu prototipte manuel girilecek
+    const contractVersion = document.getElementById('req-contract-version')?.value || null;
+    const packageId       = document.getElementById('req-package-id')?.value       || null;
+    const sourceSha256    = document.getElementById('req-source-sha256')?.value    || null;
+    const acceptanceRefRaw= document.getElementById('req-acceptance-ref')?.value   || null;
+    let acceptanceRef = null;
+    if (acceptanceRefRaw) {
+      try { acceptanceRef = JSON.parse(acceptanceRefRaw); } catch { acceptanceRef = acceptanceRefRaw; }
+    }
+    return {
+      // ── MPC Paket alanları (§2) ──
+      contractVersion,
+      packageId,
+      sourceSha256,
+      acceptanceRef,
+      ..._isExperimentalSource ? { experimentalSource: true } : {},
+      // ── Temel istek ──
+      requestId: `REQ-${Date.now()}`,
+      units: document.getElementById('req-units').value,
+      retractZMm: parseFloat(document.getElementById('req-retract').value),
+      startPositionMm: {
+        x: parseFloat(document.getElementById('req-sx').value),
+        y: parseFloat(document.getElementById('req-sy').value),
+        z: parseFloat(document.getElementById('req-sz').value),
+      },
+      tools: [{
+        id:'T01', kind:'EndMill',
+        diameterMm: parseFloat(document.getElementById('req-dia').value),
+        cuttingLengthMm:30, totalLengthMm:75,
+      }],
+      wcsId: document.getElementById('req-wcs').value,
+      stockBoundingBox: {
+        xMin: parseFloat(document.getElementById('stk-xmin').value),
+        xMax: parseFloat(document.getElementById('stk-xmax').value),
+        yMin: parseFloat(document.getElementById('stk-ymin').value),
+        yMax: parseFloat(document.getElementById('stk-ymax').value),
+        zMin: parseFloat(document.getElementById('stk-zmin').value),
+        zMax: parseFloat(document.getElementById('stk-zmax').value),
+      },
+      moves: rawMoves,
+      machineLimits: {
+        xMinMm:-xlim, xMaxMm:xlim,
+        yMinMm:-xlim, yMaxMm:xlim,
+        zMinMm:-200,  zMaxMm:200,
+        rapidMmPerMin: 10000,
+        maxSpindleRpm: 8000,
+      },
+      controllerProfile: {
+        id:'generic-mill-v1', version:'1.0',
+        mmDecimalPlaces:3, feedDecimalPlaces:1,
+        supportedMoveKinds:['RapidMove','LinearFeedMove','SetSpindle','SetCoolant','Dwell'],
+      },
+    };
+  }
+
+  // ── Postprocessor NC üretimi ─────────────────────────────────────
+  // Seçilen postprocessoru çağırır. Hata durumunda null döner; geri dönüş YOK.
+  function runPostprocessor(result, req) {
+    if (!result.ok || !result.moves) return { nc: null, err: null };
+    const postKey = document.getElementById('req-post').value;
+    const postMod = window.CNCPost && window.CNCPost[postKey];
+    if (!postMod) return { nc: null, err: `Postprocessor bulunamadı: ${postKey}` };
+    try {
+      const { ncText } = postMod.postprocess(result.moves, req.controllerProfile, {
+        wcs:          req.wcsId,
+        programNumber: 1,
+        programName:   'PART',
+      });
+      return { nc: ncText, err: null };
+    } catch(e) {
+      return { nc: null, err: e.message };
+    }
+  }
+
+  window.onGenerate = function() {
+    let req;
+    try { req = buildRequest(); }
+    catch(e) {
+      showParseError(e.message); return;
+    }
+
+    const result = window.CNCEngine.generate(req);
+    // Postprocessor NC — hata varsa geri dönüş YOK; engellenir
+    const { nc: postNc, err: postErr } = runPostprocessor(result, req);
+    result._postNc  = postNc;
+    result._postErr = postErr;
+    // Üretim anındaki post seçimini sakla — sonradan değişse bile doğru ad kullanılır
+    result._postKey = document.getElementById('req-post').value;
+    lastResult = result;
+    window.__lastResult = result;  // test erişimi için
+    animPct = 0;
+    window.__updateUI(result);
+    fitView();
+    draw();
+  };
+
+  function showParseError(msg, level) {
+    const isWarn = level === 'warning';
+    document.getElementById('diag-list').innerHTML =
+      `<div class="diag-item ${isWarn ? 'warn' : 'err'}"><b>${isWarn ? '⚠️ Uyarı' : 'JSON parse hatası'}</b><div class="diag-code">${msg.replace(/\n/g,'<br>')}</div></div>`;
+    if (!isWarn) {
+      document.getElementById('ri-status').textContent = 'HATA';
+      document.getElementById('ri-status').className = 'iv r';
+    }
+  }
+
+  // ── UI güncelleme (motora dokunmaz) ──────────────────────────────
+  window.__updateUI = function updateUI(result) {
+    const ok = result.ok;
+
+    // Header dots
+    document.getElementById('dot-engine').className = 'dot';
+    document.getElementById('lbl-engine').textContent = 'MOTOR HAZIR';
+    // NC durumu: motor ok AND postprocessor başarılı ise yeşil
+    const ncOk = ok && result._postNc != null;
+    document.getElementById('dot-nc').className = ncOk ? 'dot' : 'dot err';
+    document.getElementById('lbl-nc').textContent = ncOk ? 'NC ÜRETİLDİ' : 'NC YOK';
+
+    const errCnt  = result.diagnostics.filter(d=>d.severity==='ERROR').length;
+    const warnCnt = result.diagnostics.filter(d=>d.severity==='WARNING').length;
+    // Post hatası da tanı göstergesine yansıtılır
+    const hasPostErr = result._postErr != null;
+    const chip    = document.getElementById('chip-diag');
+    if (errCnt>0) {
+      chip.textContent = `${errCnt} hata`;
+      chip.style.color = 'var(--danger)';
+    } else if (hasPostErr) {
+      chip.textContent = 'post hatası';
+      chip.style.color = 'var(--danger)';
+    } else if (warnCnt>0) {
+      chip.textContent = `${warnCnt} uyarı`;
+      chip.style.color = 'var(--warn)';
+    } else {
+      chip.textContent = '✓ temiz';
+      chip.style.color = 'var(--green)';
+    }
+
+    // Sonuç satırları — motor hatası VEYA post hatası → HATA
+    const overallOk = ok && result._postNc != null;
+    const st = document.getElementById('ri-status');
+    st.textContent = overallOk ? 'BAŞARILI' : 'HATA';
+    st.className   = overallOk ? 'iv g' : 'iv r';
+
+    document.getElementById('ri-moves').textContent =
+      result.moves ? result.moves.length : '—';
+
+    if (result.duration) {
+      document.getElementById('ri-cut').textContent =
+        result.duration.idealCuttingSeconds.toFixed(1) + ' sn';
+      document.getElementById('ri-rapid').textContent =
+        result.duration.rapidSeconds !== null
+          ? result.duration.rapidSeconds.toFixed(1) + ' sn'
+          : 'bilinmiyor';
+    } else {
+      document.getElementById('ri-cut').textContent   = '—';
+      document.getElementById('ri-rapid').textContent = '—';
+    }
+
+    document.getElementById('ri-ver').textContent = result.engineVersion;
+    document.getElementById('htm').textContent    = result.moves ? result.moves.length : 0;
+
+    // Checks
+    const cl = document.getElementById('checks-list');
+    cl.innerHTML = (result.checks||[]).map(c => {
+      const badgeClass = {
+        Passed:'badge-passed', Failed:'badge-failed',
+        NotChecked:'badge-notchecked', NotSupported:'badge-notsupported',
+      }[c.status] || 'badge-notchecked';
+      return `<div class="check-row">
+        <span class="check-name">${c.name}</span>
+        <span class="check-badge ${badgeClass}">${c.status}</span>
+      </div>
+      ${c.reason ? `<div style="font-size:9px;color:var(--muted);margin-bottom:3px;padding-left:2px">${c.reason}</div>` : ''}`;
+    }).join('');
+
+    // Tanılar
+    const dl = document.getElementById('diag-list');
+    if (result.diagnostics.length === 0) {
+      dl.innerHTML = '<div style="font-size:11px;color:var(--green)">✓ Tanı yok</div>';
+    } else {
+      dl.innerHTML = result.diagnostics.map(d => {
+        const cls = d.severity==='ERROR' ? 'err' : d.severity==='WARNING' ? 'warn' : '';
+        return `<div class="diag-item ${cls}">
+          ${d.message}
+          <div class="diag-code">${d.code}${d.moveId ? ' · '+d.moveId : ''}</div>
+        </div>`;
+      }).join('');
+    }
+
+    // NC önizleme — yalnız postprocessor NC; hata varsa mesaj göster, motor NC kullanma
+    if (result._postNc) {
+      document.getElementById('nc-preview').textContent = result._postNc;
+    } else if (result._postErr) {
+      document.getElementById('nc-preview').textContent = `; POST HATASI: ${result._postErr}`;
+    } else if (!ok) {
+      document.getElementById('nc-preview').textContent = '—';
+    } else {
+      document.getElementById('nc-preview').textContent = '—';
+    }
+  };
+
+  // ── Sıfırla ──────────────────────────────────────────────────────
+  window.onReset = function() {
+    stopPlay();
+    lastResult = null;
+    animPct = 0;
+    updateProgress();
+    draw();
+    document.getElementById('ri-status').textContent = '—';
+    document.getElementById('diag-list').innerHTML =
+      '<div style="font-size:11px;color:var(--muted)">Sıfırlandı.</div>';
+    document.getElementById('checks-list').innerHTML = '';
+    document.getElementById('nc-preview').textContent = '—';
+    document.getElementById('dot-nc').className = 'dot off';
+    document.getElementById('lbl-nc').textContent = 'NC YOK';
+  };
+
+  // ── Örnek ────────────────────────────────────────────────────────
+  window.loadExample = function() {
+    document.getElementById('gcode').value = DEFAULT_MOVES;
+    updateLineNums();
+    window.onGenerate();
+  };
+
+  // ── NC indirme ───────────────────────────────────────────────────
+  // Yalnız postprocessor NC indirilir; motor NC'ye geri dönüş yok.
+  window.__ncFileExt = function(postKey) {
+    return postKey === 'heidenhainTNC640' ? 'h' : 'nc';
+  };
+  window.exportNc = function() {
+    if (!lastResult?._postNc) {
+      const reason = lastResult?._postErr
+        ? `Postprocessor hatası: ${lastResult._postErr}`
+        : 'Önce başarılı bir üretim yapın.';
+      return alert(reason);
+    }
+    // Üretim anındaki post kimliğini kullan — sonraki seçim değişikliğini yoksay
+    const postKey = lastResult._postKey || 'generic';
+    const blob = new Blob([lastResult._postNc], { type:'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `program_${postKey}.${window.__ncFileExt(postKey)}`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  // ── Görünüm ──────────────────────────────────────────────────────
+  window.setView = function(mode) {
+    viewMode = mode;
+    ['v3d','vtop','vfront','vside'].forEach(id => document.getElementById(id).classList.remove('active'));
+    document.getElementById('v'+mode).classList.add('active');
+    document.getElementById('hview').textContent = mode.toUpperCase();
+    fitView(); draw();
+  };
+
+  window.toggleLayer = function(key) {
+    layers[key] = !layers[key];
+    const idMap = { grid:'lg', stock:'ls', path:'lp' };
+    document.getElementById(idMap[key]).classList.toggle('active', layers[key]);
+    draw();
+  };
+
+  window.zoom = function(f) { scale *= f; draw(); };
+
+  window.fitView = function() {
+    offX = 0; offY = 0;
+    scale = Math.min(canvas.width, canvas.height) / 220;
+    if (viewMode==='3d') {
+      offX = -canvas.width  * .05;
+      offY =  canvas.height * .05;
+    }
+    draw();
+  };
+
+  // ── Playback ─────────────────────────────────────────────────────
+  window.togglePlay = function() {
+    playing ? stopPlay() : startPlay();
+  };
+
+  function startPlay() {
+    if (!lastResult?.ok) return;
+    playing = true;
+    document.getElementById('pb-play').textContent = '⏸';
+    document.getElementById('pb-play').classList.add('active');
+    const spd = parseFloat(document.getElementById('speed').value);
+    playTimer = setInterval(() => {
+      animPct += 0.6 * spd;
+      if (animPct >= 100) { animPct = 100; stopPlay(); }
+      updateProgress(); draw();
+    }, 30);
+  }
+
+  function stopPlay() {
+    playing = false;
+    clearInterval(playTimer);
+    document.getElementById('pb-play').textContent = '▶';
+    document.getElementById('pb-play').classList.remove('active');
+  }
+
+  window.seekTo = function(pct) { stopPlay(); animPct=pct; updateProgress(); draw(); };
+  window.step   = function(dir) { stopPlay(); animPct=Math.max(0,Math.min(100,animPct+dir*2)); updateProgress(); draw(); };
+  window.onSlider = function(v) { stopPlay(); animPct=v; updateProgress(); draw(); };
+
+  function updateProgress() {
+    document.getElementById('slider').value = animPct;
+    document.getElementById('prog').style.width = animPct+'%';
+
+    if (lastResult?.duration) {
+      const frac = animPct/100;
+      const cut  = lastResult.duration.idealCuttingSeconds * frac;
+      document.getElementById('tl-time').textContent = cut.toFixed(1)+' sn';
+    }
+  }
+
+  // ── Sonuç geçersizleştirme ───────────────────────────────────────
+  // Herhangi bir girdi değiştiğinde mevcut NC sonucunu sıfırla; yeniden üretim zorunlu.
+  window.invalidateResult = function invalidateResult() {
+    lastResult = null;
+    document.getElementById('dot-nc').className  = 'dot err';
+    document.getElementById('lbl-nc').textContent = 'ÜRET gerekli';
+    // NC önizlemesini temizle
+    const pre = document.getElementById('nc-preview');
+    if (pre) pre.textContent = '— seçim değişti, yeniden üretin —';
+    // Durum chip'ini sıfırla
+    const st = document.getElementById('ri-status');
+    if (st) { st.textContent = 'BEKLEMEDE'; st.className = 'iv'; }
+    // Stok boyutu değişebileceği için canvas'ı yeniden çiz
+    draw();
+  };
+
+  // ── Editör ───────────────────────────────────────────────────────
+  window.onEditorInput = function() {
+    // Elle düzenleme → artık deneysel kaynak değil
+    _isExperimentalSource = false;
+    updateLineNums();
+    invalidateResult();
+  };
+
+  window.syncScroll = function(el) {
+    document.getElementById('line-nums').scrollTop = el.scrollTop;
+  };
+
+  function updateLineNums() {
+    const lines = document.getElementById('gcode').value.split('\n');
+    document.getElementById('line-nums').innerHTML =
+      lines.map((_,i)=>`<div class="lnum">${i+1}</div>`).join('');
+  }
+
+  // ── STEP Dosya Yükleme ───────────────────────────────────────────
+  window.triggerStepLoad = function() {
+    document.getElementById('step-file-input').click();
+  };
+
+  window.onStepFileSelected = function(input) {
+    const file = input.files[0];
+    if (!file) return;
+    // ── Deneysel uyarısı (MPC CNC 01 §6) ───────────────────────────
+    // STEP kaynaklı veri üretim yoluna giremez; engine experimentalSource=true ile reddeder.
+    // Bu veri yalnız görsel inceleme / hareket taslağı için gösterilir.
+    showParseError(
+      '⚠️ Deneysel Mod: STEP verisi üretim yoluna giremez (MPC CNC 01 §6).\n' +
+      'Hareketler editörde görünür fakat "Üret" butonu engine tarafından reddedilecek.\n' +
+      'Üretim için MPC paket alanlarını (contractVersion, packageId, sourceSha256, acceptanceRef) ekleyin.',
+      'warning'
+    );
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        // retractZ ve startPos'u mevcut form değerlerinden al
+        const retractZ = parseFloat(document.getElementById('req-retract').value) || 50;
+        const startX   = parseFloat(document.getElementById('req-sx').value) || 0;
+        const startY   = parseFloat(document.getElementById('req-sy').value) || 0;
+        const moves = parseStepToMoves(e.target.result, file.name, retractZ, startX, startY);
+        // Deneysel kaynak bayrağı — buildRequest() bunu pakete ekler, engine reddeder
+        _isExperimentalSource = true;
+        document.getElementById('gcode').value = JSON.stringify(moves, null, 2);
+        updateLineNums();
+        invalidateResult();
+        // Deneysel modda otomatik üretim yok — kullanıcı manuel tetikler ve engine reddeder
+      } catch(err) {
+        showParseError('STEP parse hatası: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
+    // Input'u sıfırla — aynı dosyayı tekrar yükleyebilmek için
+    input.value = '';
+  };
+
+  function parseStepToMoves(stepText, filename, retract, startX, startY) {
+    retract  = retract  != null ? retract  : 50;
+    startX   = startX   != null ? startX   : 0;
+    startY   = startY   != null ? startY   : 0;
+    // ── STEP AP214 geometri çıkarımı ────────────────────────────────
+    // CARTESIAN_POINT'leri al
+    const cpMap = {};
+    const cpRe = /#(\d+)\s*=\s*CARTESIAN_POINT\s*\(\s*'[^']*'\s*,\s*\(\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*\)\s*\)/g;
+    let m;
+    while ((m = cpRe.exec(stepText)) !== null) {
+      cpMap[m[1]] = { x: parseFloat(m[2]), y: parseFloat(m[3]), z: parseFloat(m[4]) };
+    }
+
+    // DIRECTION vektörleri
+    const dirMap = {};
+    const dirRe = /#(\d+)\s*=\s*DIRECTION\s*\(\s*'[^']*'\s*,\s*\(\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*\)\s*\)/g;
+    while ((m = dirRe.exec(stepText)) !== null) {
+      dirMap[m[1]] = { x: parseFloat(m[2]), y: parseFloat(m[3]), z: parseFloat(m[4]) };
+    }
+
+    // AXIS2_PLACEMENT_3D → origin + normal
+    const axisMap = {};
+    const axRe = /#(\d+)\s*=\s*AXIS2_PLACEMENT_3D\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*#(\d+)\s*,\s*#(\d+)\s*\)/g;
+    while ((m = axRe.exec(stepText)) !== null) {
+      axisMap[m[1]] = {
+        origin: cpMap[m[2]],
+        normal: dirMap[m[3]],
+        refDir: dirMap[m[4]],
+      };
+    }
+
+    // Tüm CARTESIAN_POINT'lerden bounding box hesapla
+    const pts = Object.values(cpMap);
+    if (pts.length === 0) throw new Error('Hiç CARTESIAN_POINT bulunamadı');
+
+    let xMin=Infinity, xMax=-Infinity, yMin=Infinity, yMax=-Infinity, zMin=Infinity, zMax=-Infinity;
+    pts.forEach(p => {
+      if(p.x<xMin) xMin=p.x; if(p.x>xMax) xMax=p.x;
+      if(p.y<yMin) yMin=p.y; if(p.y>yMax) yMax=p.y;
+      if(p.z<zMin) zMin=p.z; if(p.z>zMax) zMax=p.z;
+    });
+
+    // İş koordinatı sıfırı: üst yüzey merkezi
+    const cx = (xMin + xMax) / 2;
+    const cy = (yMin + yMax) / 2;
+    const topZ = zMax;
+
+    // Boyutlar (mm)
+    const W = Math.abs(xMax - xMin);  // genişlik
+    const D = Math.abs(yMax - yMin);  // derinlik
+    const H = Math.abs(zMax - zMin);  // yükseklik
+
+    // Z ekseni yüzeylerini bul (normal ≈ [0,0,±1])
+    const zFaces = Object.values(axisMap).filter(a =>
+      a.normal && Math.abs(a.normal.z) > 0.9
+    );
+
+    // Farklı Z seviyelerini bul (üst yüzey + iç yüzeyler)
+    const zLevels = [...new Set(
+      zFaces.map(a => a.origin ? Math.round(a.origin.z * 1000) / 1000 : null).filter(z => z !== null)
+    )].sort((a, b) => b - a);
+
+    // İş koord. Z seviyeleri
+    const workZLevels = zLevels.map(z => z - topZ);
+
+    // Cep derinliğini belirle: üst (0)'dan hemen sonraki iç yüzey (sığ cep varsayımı)
+    const pocketDepths = workZLevels.filter(z => z < 0).sort((a, b) => b - a); // en az derin önce
+    const pocketDepth = pocketDepths.length > 0 ? pocketDepths[0] : -10;
+
+    // Cep genişliğini: iç X sınırlarından hesapla (tam BB değil)
+    // Basit yaklaşım: BB / 2 → yarı genişlik (tam cep için MPC özellik tanıma gerekir)
+    const halfW = (W / 2) * 0.6;  // %60 genişlik (cep varsayımı)
+    const halfD = (D / 2) * 0.6;
+
+    // Üretilen harekler — M01.fromMm = startPos (startPositionMm ile eşleşmeli)
+    const moves = [
+      {
+        id: 'M00', operationId: 'OP01', kind: 'SetSpindle',
+        rpm: 3000, toolId: 'T01',
+      },
+      {
+        id: 'M01', operationId: 'OP01', kind: 'RapidMove',
+        fromMm: { x: startX, y: startY, z: retract },
+        toMm:   { x: 0, y: halfD, z: retract },
+        toolId: 'T01',
+      },
+      {
+        id: 'M02', operationId: 'OP01', kind: 'RapidMove',
+        fromMm: { x: 0, y: halfD, z: retract },
+        toMm:   { x: 0, y: halfD, z: 0 },
+        toolId: 'T01',
+      },
+      {
+        id: 'M03', operationId: 'OP01', kind: 'LinearFeedMove',
+        fromMm: { x: 0, y: halfD, z: 0 },
+        toMm:   { x: 0, y: halfD, z: pocketDepth },
+        feedMmPerMin: 100, toolId: 'T01',
+      },
+      {
+        id: 'M04', operationId: 'OP01', kind: 'LinearFeedMove',
+        fromMm: { x: 0,      y: halfD, z: pocketDepth },
+        toMm:   { x: -halfW, y: halfD, z: pocketDepth },
+        feedMmPerMin: 200, toolId: 'T01',
+      },
+      {
+        id: 'M05', operationId: 'OP01', kind: 'LinearFeedMove',
+        fromMm: { x: -halfW, y: halfD, z: pocketDepth },
+        toMm:   { x:  halfW, y: halfD, z: pocketDepth },
+        feedMmPerMin: 200, toolId: 'T01',
+      },
+      {
+        id: 'M06', operationId: 'OP01', kind: 'RapidMove',
+        fromMm: { x: halfW, y: halfD, z: pocketDepth },
+        toMm:   { x: halfW, y: halfD, z: retract },
+        toolId: 'T01',
+      },
+      {
+        id: 'M07', operationId: 'OP01', kind: 'RapidMove',
+        fromMm: { x: halfW, y: halfD, z: retract },
+        toMm:   { x: startX, y: startY, z: retract },
+        toolId: 'T01',
+      },
+    ];
+
+    // Boyut bilgisini konsola yazdır
+    console.log(`[STEP] ${filename}`);
+    console.log(`  Blok: ${W.toFixed(1)}×${D.toFixed(1)}×${H.toFixed(1)} mm`);
+    console.log(`  Z seviyeleri (iş):`, workZLevels);
+    console.log(`  Cep derinliği (iş): ${pocketDepth} mm`);
+    console.log(`  Üretilen: ${moves.length} hareket`);
+
+    return moves;
+  }
+
+  // ── Sürükle-kaydır ───────────────────────────────────────────────
+  let drag = false, dragStart = {x:0,y:0};
+  canvas.addEventListener('mousedown', e => { drag=true; dragStart={x:e.clientX-offX, y:e.clientY-offY}; });
+  canvas.addEventListener('mousemove', e => { if(!drag)return; offX=e.clientX-dragStart.x; offY=e.clientY-dragStart.y; draw(); });
+  canvas.addEventListener('mouseup',   ()=> drag=false);
+  canvas.addEventListener('wheel',     e  => { e.preventDefault(); zoom(e.deltaY<0?1.1:.91); }, {passive:false});
+
+  // ── Başlangıç ────────────────────────────────────────────────────
+  document.getElementById('gcode').value = DEFAULT_MOVES;
+  updateLineNums();
+  resize();
+  window.onGenerate();
+
+})();
+</script>
+</body>
+</html>

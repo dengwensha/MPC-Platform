@@ -1,0 +1,543 @@
+'use strict';
+const fs     = require('node:fs');
+const vm     = require('node:vm');
+const assert = require('node:assert/strict');
+const path   = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+
+function loadModule(code) {
+  const ctx = { window: {}, global: {} };
+  ctx.global = ctx.window;
+  vm.runInNewContext(code, ctx, { timeout: 3000 });
+  return ctx.window;
+}
+
+const engine = loadModule(fs.readFileSync(path.join(root, 'engine.js'), 'utf8')).CNCEngine;
+const post   = loadModule(fs.readFileSync(path.join(root, 'heidenhain-post.js'), 'utf8')).CNCPost.heidenhainTNC640;
+
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push({ name, status: 'PASS' }); }
+  catch (e) { results.push({ name, status: 'FAIL', detail: e.message }); }
+}
+function throws(name, fn) {
+  try {
+    fn();
+    results.push({ name, status: 'FAIL', detail: 'Hata bekleniyor ama fırlatılmadı' });
+  } catch(e) {
+    results.push({ name, status: 'PASS' });
+  }
+}
+
+function baseRequest() {
+  return {
+    // MPC CNC 01 §2 — zorunlu paket alanları
+    contractVersion: '1.0',
+    packageId:       'pkg-heidenhain-test-001',
+    sourceSha256:    'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222',
+    acceptanceRef:   { acceptedBy: 'heidenhain-unit-test', timestamp: '2026-11-30T00:00:00Z' },
+    requestId: 'HH-TEST',
+    units: 'MM',
+    retractZMm: 50,
+    wcsId: 'G54',
+    startPositionMm: { x: 0, y: 0, z: 0 },
+    tools: [{ id: 'T01', diameterMm: 10 }],
+    controllerProfile: {
+      id: 'TNC640-KLARTEXT',
+      supportedMoveKinds: ['RapidMove', 'LinearFeedMove', 'SetSpindle'],
+      mmDecimalPlaces: 3,
+      feedDecimalPlaces: 1,
+    },
+    machineLimits: {
+      xMinMm: -500, xMaxMm: 500,
+      yMinMm: -500, yMaxMm: 500,
+      zMinMm: -100, zMaxMm: 100,
+      rapidMmPerMin: 10000,
+      maxSpindleRpm: 10000,
+    },
+    moves: [
+      { id: 'M01', operationId: 'OP01', toolId: 'T01',
+        kind: 'LinearFeedMove',
+        fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 },
+        feedMmPerMin: 300 },
+    ],
+  };
+}
+
+// ── 1. BEGIN PGM / END PGM çerçevesi ────────────────────────────────────────
+test('BEGIN PGM and END PGM delimit the program', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'PART1' });
+  const lines = ncText.split('\n');
+  assert.equal(lines[0], 'BEGIN PGM PART1 MM',  'İlk satır BEGIN PGM olmalı');
+  assert.equal(lines[lines.length - 1], 'END PGM PART1 MM', 'Son satır END PGM olmalı');
+});
+
+// ── 2. BEGIN/END PGM satırlarında N numarası yok ─────────────────────────────
+test('BEGIN and END PGM lines have no N number', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const lines = ncText.split('\n');
+  assert.ok(!lines[0].startsWith('N'),              'BEGIN satırında N olmamalı');
+  assert.ok(!lines[lines.length-1].startsWith('N'), 'END satırında N olmamalı');
+});
+
+// ── 3. Klartext L bloğu — G-kod satırı YOK ──────────────────────────────────
+test('Output uses L blocks, not G0/G1', () => {
+  const q = baseRequest();
+  // startPositionMm ilk hareketin fromMm ile eşleşmeli
+  q.startPositionMm = { x: 0, y: 0, z: 50 };
+  q.moves = [
+    { id: 'R01', operationId: 'OP01', toolId: 'T01',
+      kind: 'RapidMove',
+      fromMm: { x: 0, y: 0, z: 50 }, toMm: { x: 10, y: 20, z: 50 } },
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 10, y: 20, z: 50 }, toMm: { x: 10, y: 20, z: -5 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true, 'Engine ok olmalı: ' + JSON.stringify(r.diagnostics));
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  // Klartext: L satırları var
+  assert.ok(ncText.includes('L '), 'L bloğu bulunmalı');
+  // G-kod hareketi olmamalı
+  const nLines = ncText.split('\n').filter(l => /^N\d+/.test(l));
+  const hasG0  = nLines.some(l => /\bG0\b/.test(l));
+  const hasG1  = nLines.some(l => /\bG1\b/.test(l));
+  assert.ok(!hasG0, 'G0 Klartext\'te kullanılmamalı');
+  assert.ok(!hasG1, 'G1 Klartext\'te kullanılmamalı');
+});
+
+// ── 4. RapidMove → L ... R0 FMAX ────────────────────────────────────────────
+test('RapidMove emits L block with R0 FMAX', () => {
+  // Doğrudan post'a moves gönder — engine bypass
+  const moves = [
+    { id: 'R01', operationId: 'OP01', toolId: 'T01',
+      kind: 'RapidMove',
+      fromMm: { x: 0, y: 0, z: 50 }, toMm: { x: 10, y: 20, z: 50 } },
+  ];
+  const profile = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+  const { ncText } = post.postprocess(moves, profile, {});
+  // R0 FMAX rapid satırında olmalı
+  assert.ok(ncText.includes('R0 FMAX'), 'RapidMove R0 FMAX içermeli');
+});
+
+// ── 5. Koordinatlar +/- işaretli ────────────────────────────────────────────
+test('Coordinates use +/- sign prefix', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 10, y: -5, z: -20 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('X+10.000'), 'Pozitif X +10.000 olmalı');
+  assert.ok(ncText.includes('Y-5.000'),  'Negatif Y -5.000 olmalı');
+  assert.ok(ncText.includes('Z-20.000'), 'Negatif Z -20.000 olmalı');
+});
+
+// ── 6. LinearFeedMove → L ... R0 Fxxx ───────────────────────────────────────
+test('LinearFeedMove emits L block with feed rate', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  // F300.0 besleme hızı bulunmalı
+  assert.ok(ncText.includes('F300.0'), 'Besleme F300.0 bulunmalı');
+  // FMAX LinearFeedMove'da kullanılmamalı
+  const lLines = ncText.split('\n').filter(l => l.includes('L ') && l.includes('F300.0'));
+  assert.ok(lLines.length > 0, 'L bloğu F300.0 ile bulunmalı');
+});
+
+// ── 7. SetSpindle → TOOL CALL Z Sxxx ────────────────────────────────────────
+test('SetSpindle emits TOOL CALL block', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'S01', operationId: 'OP01', kind: 'SetSpindle', rpm: 4000 },
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  // İlk SetSpindle TOOL CALL bloğu üretmeli
+  assert.ok(ncText.includes('TOOL CALL'), 'TOOL CALL bloğu bulunmalı');
+  assert.ok(ncText.includes('S4000'),     'S4000 hız bulunmalı');
+});
+
+// ── 8. Modal F baskı: aynı F tekrarlanmaz ───────────────────────────────────
+test('Modal F suppression: same feed not repeated', () => {
+  // Engine bypass: direkt post'a moves gönder
+  const moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const profile = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+  const { ncText } = post.postprocess(moves, profile, {});
+  // "N\d+ L X/Y/Z" pattern ile gerçek hareket satırlarını filtrele
+  const motionLines = ncText.split('\n').filter(l => /^N\d+ L [XYZ]/.test(l));
+  assert.ok( motionLines[0].includes('F300.0'), 'İlk satırda F yazılmalı: ' + motionLines[0]);
+  assert.ok(!motionLines[1].includes('F'),      'Aynı F tekrarlanmamalı: ' + motionLines[1]);
+});
+
+// ── 9. Modal F değişince yazılır ────────────────────────────────────────────
+test('Modal F update on feed change', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 600 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('F600.0'), 'Değişen F600.0 yazılmalı');
+});
+
+// ── 10. CYCL DEF 247 datum bloğu ────────────────────────────────────────────
+test('CYCL DEF 247 datum block present for WCS', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(ncText.includes('CYCL DEF 247'), 'CYCL DEF 247 datum bloğu bulunmalı');
+  assert.ok(ncText.includes('Q339=1'),        'G54 → datum 1');
+});
+
+// ── 11. WCS G56 → datum 3 ───────────────────────────────────────────────────
+test('WCS G56 maps to datum Q339=3', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: 'G56' });
+  assert.ok(ncText.includes('Q339=3'), 'G56 → datum 3');
+});
+
+// ── 12. programName büyük harfe çevrilir ─────────────────────────────────────
+test('Program name is uppercased', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'part1' });
+  assert.ok(ncText.includes('BEGIN PGM PART1 MM'), 'Ad büyük harfe çevrilmeli');
+});
+
+// ── 13. Geçersiz program adı → varsayılan CNC ───────────────────────────────
+test('Invalid program name falls back to CNC', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { programName: 'invalid name!' });
+  assert.ok(ncText.includes('BEGIN PGM CNC MM'), 'Geçersiz adda CNC varsayılanı kullanılmalı');
+});
+
+// ── 14. lineMap doğruluğu ────────────────────────────────────────────────────
+test('lineMap maps NC line numbers to move ids', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { lineMap } = post.postprocess(r.moves, q.controllerProfile, {});
+  const ids = Object.values(lineMap);
+  assert.ok(ids.includes('M01'), 'M01 lineMap\'te olmalı');
+  assert.ok(ids.includes('M02'), 'M02 lineMap\'te olmalı');
+});
+
+// ── 15. Satır no artışı varsayılan 10 ───────────────────────────────────────
+test('Line numbers increment by 10', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const nos = ncText.split('\n')
+    .filter(l => /^N\d+/.test(l))
+    .map(l => parseInt(l.match(/^N(\d+)/)[1], 10));
+  for (let i = 1; i < nos.length; i++) {
+    assert.equal(nos[i] - nos[i-1], 10, `N${nos[i-1]}→N${nos[i]} artış 10 olmalı`);
+  }
+});
+
+// ── 16. Özel artış 5 ─────────────────────────────────────────────────────────
+test('Line numbers increment by custom value 5', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { lineIncrement: 5 });
+  const nos = ncText.split('\n')
+    .filter(l => /^N\d+/.test(l))
+    .map(l => parseInt(l.match(/^N(\d+)/)[1], 10));
+  for (let i = 1; i < nos.length; i++) {
+    assert.equal(nos[i] - nos[i-1], 5);
+  }
+});
+
+// ── 17. Koordinat hassasiyeti ────────────────────────────────────────────────
+test('Coordinate precision matches mmDecimalPlaces=2', () => {
+  const q = baseRequest();
+  q.controllerProfile.mmDecimalPlaces = 2;
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('X+100.00'), 'mmDecimalPlaces=2 ile X+100.00 olmalı');
+});
+
+// ── 18. Boş moves → sadece başlık + bitiş, boş lineMap ──────────────────────
+test('Empty moves list produces only header and footer', () => {
+  const q = baseRequest();
+  const { ncText, lineMap } = post.postprocess([], q.controllerProfile, { programName: 'EMPTY' });
+  assert.ok(ncText.startsWith('BEGIN PGM EMPTY MM'), 'Başlık doğru');
+  assert.ok(ncText.endsWith('END PGM EMPTY MM'),     'Bitiş doğru');
+  assert.equal(Object.keys(lineMap).length, 0, 'Boş lineMap');
+});
+
+// ── 19. Radius Left (RL) takım tazminatı ────────────────────────────────────
+test('toolCompensation left produces RL on L blocks', () => {
+  const q = baseRequest();
+  q.moves = [
+    { id: 'M01', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+    { id: 'M02', operationId: 'OP01', toolId: 'T01',
+      kind: 'LinearFeedMove',
+      fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+  ];
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile,
+    { toolCompensation: 'left', toolNumber: 1 });
+  assert.ok(ncText.includes(' RL '), 'RL tazminat kodu bulunmalı');
+  // Son hareketten sonra L R0 kapatma bloğu olmalı
+  assert.ok(ncText.includes('L R0'), 'L R0 kapatma bloğu bulunmalı');
+});
+
+// ── 20. Radius Right (RR) takım tazminatı ───────────────────────────────────
+test('toolCompensation right produces RR on L blocks', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile,
+    { toolCompensation: 'right', toolNumber: 2 });
+  assert.ok(ncText.includes(' RR '), 'RR tazminat kodu bulunmalı');
+});
+
+// ── 21. toolCompensation off → R0, L R0 kapatma yok ────────────────────────
+test('toolCompensation off produces R0, no closing L R0', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile,
+    { toolCompensation: 'off' });
+  // Hareketlerde R0 olmalı (tazminatsız)
+  assert.ok(ncText.includes(' R0 '), 'R0 tazminatsız kod bulunmalı');
+  // RL / RR olmamalı
+  assert.ok(!ncText.includes(' RL '), 'RL olmamalı');
+  assert.ok(!ncText.includes(' RR '), 'RR olmamalı');
+  // Sadece tazminatlı modda eklenen "L R0" kapatma satırı olmamalı
+  // (R0 rapid hareketlerden gelebilir ama "L R0\n" tek başına olmamalı)
+  const lines = ncText.split('\n');
+  const lR0only = lines.filter(l => l.match(/^N\d+ L R0$/));
+  assert.equal(lR0only.length, 0, 'Tazminatsız modda kapatma L R0 bloğu olmamalı');
+});
+
+// ── 22. M30 program sonu ─────────────────────────────────────────────────────
+test('M30 program end before END PGM', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  assert.equal(r.ok, true);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  const lines = ncText.split('\n');
+  const m30Idx  = lines.findIndex(l => l.includes('M30'));
+  const endIdx  = lines.findIndex(l => l.startsWith('END PGM'));
+  assert.ok(m30Idx >= 0, 'M30 bulunmalı');
+  assert.ok(m30Idx < endIdx, 'M30 END PGM\'den önce olmalı');
+});
+
+// ── SetCoolant & Dwell Testleri ──────────────────────────────────────────────
+const coolantMoves = [
+  { id: 'C01', kind: 'SetCoolant', mode: 'flood' },
+  { id: 'M01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'C02', kind: 'SetCoolant', mode: 'off' },
+];
+const dwellMoves = [
+  { id: 'M01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 50, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'D01', kind: 'Dwell', seconds: 2.5 },
+  { id: 'M02', kind: 'LinearFeedMove',
+    fromMm: { x: 50, y: 0, z: 0 }, toMm: { x: 100, y: 0, z: 0 }, feedMmPerMin: 300 },
+];
+const profile3 = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+
+test('SetCoolant flood → M08', () => {
+  const { ncText } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M08'), 'M08 flood soğutma bulunmalı');
+});
+
+test('SetCoolant off → M09', () => {
+  const { ncText } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M09'), 'M09 soğutma kapatma bulunmalı');
+});
+
+test('SetCoolant mist → M07', () => {
+  const mistMoves = [{ id: 'C01', kind: 'SetCoolant', mode: 'mist' }];
+  const { ncText } = post.postprocess(mistMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('M07'), 'M07 sis soğutma bulunmalı');
+});
+
+test('Dwell 2.5s → G04 F2.50 (Heidenhain saniye birimi)', () => {
+  const { ncText } = post.postprocess(dwellMoves, profile3, { wcs: 'G54' });
+  assert.ok(ncText.includes('G04 F2.50'), 'G04 F2.50 Dwell bulunmalı: ' + ncText);
+});
+
+test('Dwell lineMap\'te izlenir', () => {
+  const { lineMap } = post.postprocess(dwellMoves, profile3, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('D01'), 'D01 lineMap\'te olmalı');
+});
+
+test('SetCoolant lineMap\'te izlenir', () => {
+  const { lineMap } = post.postprocess(coolantMoves, profile3, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('C01'), 'C01 lineMap\'te olmalı');
+});
+
+// ── Hata-fırlatan testler ────────────────────────────────────────────────────
+
+// Geçersiz wcs → throw
+throws('Invalid wcs G999 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { wcs: 'G999' });
+});
+
+// lineIncrement=0.1 → throw
+throws('lineIncrement=0.1 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { lineIncrement: 0.1 });
+});
+
+// lineIncrement=0 → throw
+throws('lineIncrement=0 throws', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  post.postprocess(r.moves, q.controllerProfile, { lineIncrement: 0 });
+});
+
+// Desteklenmeyen hareket türü → throw
+throws('Unsupported move kind throws instead of SKIP', () => {
+  const moves = [
+    { id: 'P01', kind: 'ProbeMove',
+      fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 10, y: 0, z: 0 } },
+  ];
+  post.postprocess(moves, { mmDecimalPlaces: 3, feedDecimalPlaces: 1 }, { wcs: 'G54' });
+});
+
+// ── ArcFeedMove Testleri (Heidenhain Klartext CC + C) ─────────────────────────
+const arcMovesHH = [
+  { id: 'L01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 0, z: 0 }, toMm: { x: 10, y: 0, z: 0 }, feedMmPerMin: 300 },
+  { id: 'A01', kind: 'ArcFeedMove',
+    fromMm: { x: 10, y: 0, z: 0 }, toMm: { x: 0, y: 10, z: 0 },
+    centerMm: { x: 0, y: 0, z: 0 }, plane: 'XY', direction: 'CCW', feedMmPerMin: 300 },
+  { id: 'A02', kind: 'ArcFeedMove',
+    fromMm: { x: 0, y: 10, z: 0 }, toMm: { x: -10, y: 0, z: 0 },
+    centerMm: { x: 0, y: 0, z: 0 }, plane: 'XY', direction: 'CW', feedMmPerMin: 300 },
+];
+const profArcHH = { mmDecimalPlaces: 3, feedDecimalPlaces: 1 };
+
+test('ArcFeedMove → CC merkez satırı üretir (Heidenhain)', () => {
+  const { ncText } = post.postprocess(arcMovesHH, profArcHH, { wcs: 'G54' });
+  assert.ok(ncText.includes('CC '), 'CC merkez satırı bulunmalı: ' + ncText);
+});
+test('ArcFeedMove CCW → DR+ (Heidenhain)', () => {
+  const { ncText } = post.postprocess(arcMovesHH, profArcHH, { wcs: 'G54' });
+  assert.ok(ncText.includes('DR+'), 'DR+ CCW bulunmalı: ' + ncText);
+});
+test('ArcFeedMove CW → DR- (Heidenhain)', () => {
+  const { ncText } = post.postprocess(arcMovesHH, profArcHH, { wcs: 'G54' });
+  assert.ok(ncText.includes('DR-'), 'DR- CW bulunmalı: ' + ncText);
+});
+test('ArcFeedMove lineMap\'te izlenir (Heidenhain)', () => {
+  const { lineMap } = post.postprocess(arcMovesHH, profArcHH, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('A01'), 'A01 lineMap\'te olmalı');
+});
+
+// wcs=null → varsayılan G54
+test('wcs=null falls back to G54 (datum 1)', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, { wcs: null });
+  assert.ok(ncText.includes('Q339=1'), 'wcs=null → datum 1 (G54)');
+});
+
+// wcs=undefined → varsayılan G54
+test('wcs=undefined falls back to G54 (datum 1)', () => {
+  const q = baseRequest();
+  const r = engine.generate(q);
+  const { ncText } = post.postprocess(r.moves, q.controllerProfile, {});
+  assert.ok(ncText.includes('Q339=1'), 'wcs=undefined → datum 1 (G54)');
+});
+
+// ── ToolChange Testleri ───────────────────────────────────────────────────────
+const toolChangeMoves = [{ id: 'TC01', kind: 'ToolChange', toolId: 'T3' }];
+const toolChangeMoves2 = [{ id: 'TC02', kind: 'ToolChange', toolId: 5 }];
+
+test('ToolChange T3 → TOOL CALL 3 Z (Heidenhain Klartext)', () => {
+  const q = baseRequest();
+  const { ncText } = post.postprocess(toolChangeMoves, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(ncText.includes('TOOL CALL 3 Z'), 'TOOL CALL 3 Z bulunmalı: ' + ncText);
+});
+
+test('ToolChange numeric toolId 5 → TOOL CALL 5 Z', () => {
+  const q = baseRequest();
+  const { ncText } = post.postprocess(toolChangeMoves2, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(ncText.includes('TOOL CALL 5 Z'), 'TOOL CALL 5 Z bulunmalı: ' + ncText);
+});
+
+test('ToolChange lineMap\'te izlenir', () => {
+  const q = baseRequest();
+  const { lineMap } = post.postprocess(toolChangeMoves, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(Object.values(lineMap).includes('TC01'), 'TC01 lineMap\'te olmalı');
+});
+
+// Aktif takım durumu: ToolChange sonrası SetSpindle doğru takımı seçmeli
+test('ToolChange sonrasi SetSpindle aktif takimi korur (T2 → TOOL CALL 2 Z S3000)', () => {
+  const q = baseRequest();
+  const moves = [
+    { id: 'TC01', kind: 'ToolChange', toolId: 'T2' },
+    { id: 'SP01', kind: 'SetSpindle', rpm: 3000 },
+  ];
+  const { ncText } = post.postprocess(moves, q.controllerProfile, { wcs: 'G54' });
+  assert.ok(ncText.includes('TOOL CALL 2 Z S3000'), 'T2 ile devir cagrisi olmali: ' + ncText);
+  assert.ok(!ncText.includes('TOOL CALL 1 Z S'), 'T1 ile yanlis devir olmamali: ' + ncText);
+});
+
+// ── Rapor ────────────────────────────────────────────────────────────────────
+for (const r of results) {
+  console.log(r.status + ' ' + r.name + (r.detail ? ' — ' + r.detail : ''));
+}
+const passed = results.filter(x => x.status === 'PASS').length;
+const failed = results.length - passed;
+console.log(`${passed}/${results.length} passed`);
+process.exitCode = passed === results.length ? 0 : 1;

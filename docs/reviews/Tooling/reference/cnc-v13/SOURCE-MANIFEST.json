@@ -1,0 +1,23 @@
+{
+  "baseline": "V13 R7 final",
+  "storage": "original path plus .txt; exact UTF-8 bytes; no generated test results",
+  "sha256": {
+    "README.md": "14a524fcbefa91c09e18fa3146acdff196f035dd9ffacc0afc2ae5137d91b242",
+    "engine.js": "e39c944e9ecc2546fdce346270e65775035dc047b9715da4e19cce8991af45db",
+    "fanuc-post.js": "393ef2c728d420f58133665a3b3371ba7be3ec7587f5c50f518c9d39ca66dff3",
+    "heidenhain-post.js": "0a6971a5603a085804bbff27cd707350258d4de41d38a1beee02018442eaffcd",
+    "index.html": "e1b3f1f7d893513acfd998c523591e7991d4d3f2c31205974f9eebb0e61f3a6c",
+    "mitsubishi-post.js": "817566fc36675be626ad350546cd07493a56bf1c1b8de516c9f969f5a855a1f3",
+    "package-lock.json": "5138aedf3c84fa1af61564b6afcf01dee24eba095f0f91a95ff6071cb7cd1494",
+    "package.json": "30ff0d6e29990edd94471d2f4efc3d8d6928b5a4f5f4921a46f3e0e895760677",
+    "siemens-post.js": "c78b247b5ae113b1755bbe39fc6fdd4de4fefa6928f3547d4ee64015edfe45ff",
+    "tests/browser.cjs": "f94e885239f906cc48000df7c6a6b4aae0372bb452985a125253ec4655104f09",
+    "tests/e2e-step.cjs": "3fdf5fa52159f4f66b40a54c475a3b5b9dc4d22796c09477ccce2c16fd83bb8a",
+    "tests/fanuc-post.cjs": "fcbd2e5c8a9f45a22ac4281f52c97ee26004dad32dcfa13b899a31d726b8c31b",
+    "tests/heidenhain-post.cjs": "0276f2ba73186c0b0b9d37517834dfb28d873fe3ba7eab463a626e944446815e",
+    "tests/mitsubishi-post.cjs": "d15466d464d302e3f2dfbc51eae581ca59704e088305e50d88288d330bd34567",
+    "tests/run.cjs": "cd8fad3896de0069a71aecddd5bdf548aa5b606e0331458533f822169ea57aad",
+    "tests/siemens-post.cjs": "0f049443e40e6e2302f3e37181508ce521c374e46b3d5545da0ef987b0b32274",
+    "tests/ui-smoke.cjs": "372cd45cb0296a8f1b3853555ad3e026d9d3ebc468c28dfcc25c903cf465e2d8"
+  }
+}

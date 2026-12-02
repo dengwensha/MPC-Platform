@@ -1,0 +1,290 @@
+/**
+ * E2E Testi: T101_Basit_cep_testi — STEP → Motor → 4x Postprocessor
+ *
+ * Bu test, MPC platformundan gelen gerçek parça geometrisiyle tam bir
+ * CNC işleme zincirini doğrular:
+ *   1. Tanınan geometri (dikdörtgen cep) → hareket üretimi
+ *   2. Motor doğrulaması (WorkCoordTravelCheck, SupportedMovesCheck)
+ *   3. 4 farklı controller için NC kodu üretimi ve doğrulaması
+ *
+ * Parça: T101_Basit_cep_testi (SolidWorks 2024, AP214)
+ * Cep: 60mm x 10mm genişlik, 20mm derinlik (Z=40 → Z=20 iş koord.)
+ * Takım: Ø10mm parmak freze, T01
+ */
+
+'use strict';
+
+const vm  = require('vm');
+const fs  = require('fs');
+const path = require('path');
+
+// ─── VM Ortamı ──────────────────────────────────────────────────────────────
+const root = path.resolve(__dirname, '..');
+const sb = {};
+sb.window = sb;
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(path.join(root, 'engine.js'), 'utf8'), sb);
+['fanuc-post.js', 'heidenhain-post.js', 'siemens-post.js', 'mitsubishi-post.js']
+  .forEach(f => vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), sb));
+
+// ─── Test Altyapısı ─────────────────────────────────────────────────────────
+let pass = 0, fail = 0;
+const failures = [];
+
+function assert(cond, msg) {
+  if (cond) {
+    process.stdout.write(`  ✓ ${msg}\n`);
+    pass++;
+  } else {
+    process.stdout.write(`  ✗ ${msg}\n`);
+    fail++;
+    failures.push(msg);
+  }
+}
+
+function section(title) {
+  process.stdout.write(`\n${title}\n${'─'.repeat(title.length)}\n`);
+}
+
+// ─── Parça Geometrisi (STEP'ten tanınan) ─────────────────────────────────────
+// Ham blok: X -50..+50, Y -20..0, Z -40..+40
+// Cep: X -30..+30 (60mm), Y -10..0 (10mm), Z 20..40 (20mm derin)
+// İş koordinatı sıfırı: ham blok üst yüzey merkezi → X=0, Y=-10, Z=40 (mutlak)
+// İş koordinatında: Cep X=-30..+30, Y=0..10, Z=0..-20
+
+const PART = {
+  name:        'T101_Basit_cep_testi',
+  source:      'STEP AP214 / SolidWorks 2024',
+  feature:     'rectangular_pocket',
+  widthMm:     60,   // X yönü
+  heightMm:    10,   // Y yönü (cep duvarı derinliği)
+  depthMm:     20,   // Z yönü (işleme derinliği)
+  toolDiaMm:   10,
+  wcs:         'G54',
+  controller:  'mill-v1',
+};
+
+// ─── Hareket Tanımları ───────────────────────────────────────────────────────
+// İş koordinatında:
+//   Cep merkezi X=0, Y=5 (cep Y=-10..0 → iş Y=0..10 → orta Y=5)
+//   Cep tabanı Z=-20
+//   Güvenlik yüksekliği Z=+10
+
+const MOVES = [
+  {
+    id: 'M00', operationId: 'OP01', kind: 'SetSpindle',
+    rpm: 3000, toolId: 'T01',
+  },
+  {
+    id: 'M01', operationId: 'OP01', kind: 'RapidMove',
+    fromMm: { x: 0, y: 0, z: 10 }, toMm: { x: 0, y: 5, z: 10 }, toolId: 'T01',
+  },
+  {
+    id: 'M02', operationId: 'OP01', kind: 'RapidMove',
+    fromMm: { x: 0, y: 5, z: 10 }, toMm: { x: 0, y: 5, z: 0 }, toolId: 'T01',
+  },
+  {
+    id: 'M03', operationId: 'OP01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 5, z: 0 }, toMm: { x: 0, y: 5, z: -20 },
+    feedMmPerMin: 100, toolId: 'T01',
+  },
+  {
+    id: 'M04', operationId: 'OP01', kind: 'LinearFeedMove',
+    fromMm: { x: 0, y: 5, z: -20 }, toMm: { x: -25, y: 5, z: -20 },
+    feedMmPerMin: 200, toolId: 'T01',
+  },
+  {
+    id: 'M05', operationId: 'OP01', kind: 'LinearFeedMove',
+    fromMm: { x: -25, y: 5, z: -20 }, toMm: { x: 25, y: 5, z: -20 },
+    feedMmPerMin: 200, toolId: 'T01',
+  },
+  {
+    id: 'M06', operationId: 'OP01', kind: 'RapidMove',
+    fromMm: { x: 25, y: 5, z: -20 }, toMm: { x: 25, y: 5, z: 10 }, toolId: 'T01',
+  },
+  {
+    id: 'M07', operationId: 'OP01', kind: 'RapidMove',
+    fromMm: { x: 25, y: 5, z: 10 }, toMm: { x: 0, y: 0, z: 10 }, toolId: 'T01',
+  },
+];
+
+const REQUEST = {
+  // MPC CNC 01 §2 — zorunlu paket alanları
+  contractVersion: '1.0',
+  packageId:       'pkg-e2e-step-001',
+  sourceSha256:    'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222',
+  acceptanceRef:   { acceptedBy: 'e2e-step-test', timestamp: '2026-11-30T00:00:00Z' },
+  requestId: 'T101-E2E-01',
+  units: 'MM',
+  wcsId: PART.wcs,
+  retractZMm: 10,
+  startPositionMm: { x: 0, y: 0, z: 10 },
+  tools: [{ id: 'T01', diameterMm: PART.toolDiaMm }],
+  controllerProfile: {
+    id: PART.controller,
+    supportedMoveKinds: ['RapidMove', 'LinearFeedMove', 'SetSpindle'],
+    mmDecimalPlaces: 3,
+    feedDecimalPlaces: 1,
+  },
+  machineLimits: {
+    xMinMm: -300, xMaxMm: 300,
+    yMinMm: -300, yMaxMm: 300,
+    zMinMm: -50,  zMaxMm: 50,
+    rapidMmPerMin: 5000,
+    maxSpindleRpm: 8000,
+  },
+  moves: MOVES,
+};
+
+// ─── 1. Motor Testi ──────────────────────────────────────────────────────────
+section('1. Motor — hareket doğrulama');
+
+const motorResult = sb.window.CNCEngine.generate(REQUEST);
+
+assert(motorResult.ok === true,
+  'Motor başarıyla tamamlandı (ok: true)');
+
+assert(motorResult.moves.length === 8,
+  `Toplam 8 hareket üretildi (alınan: ${motorResult.moves.length})`);
+
+const workCheck = motorResult.checks.find(c => c.name === 'WorkCoordTravelCheck');
+assert(workCheck && workCheck.status === 'Passed',
+  'WorkCoordTravelCheck: Passed');
+
+const supportedCheck = motorResult.checks.find(c => c.name === 'MotionCheck');
+assert(supportedCheck && supportedCheck.status === 'Passed',
+  'MotionCheck: Passed');
+
+assert(motorResult.duration.idealCuttingSeconds > 30,
+  `Kesme süresi >30s (alınan: ${motorResult.duration.idealCuttingSeconds.toFixed(1)}s)`);
+
+assert(motorResult.duration.rapidSeconds < 2,
+  `Rapid süresi <2s (alınan: ${motorResult.duration.rapidSeconds.toFixed(1)}s)`);
+
+// ─── 2. Fanuc 0i-MF ─────────────────────────────────────────────────────────
+section('2. Fanuc 0i-MF NC çıktısı');
+
+const fanucOut = sb.CNCPost.fanuc0iMF.postprocess(
+  motorResult.moves, { wcs: 'G54' }, { lineIncrement: 10 }
+);
+const fanucNc = fanucOut.ncText;
+
+assert(fanucNc.includes('O0001'),
+  'Program numarası O0001 mevcut');
+assert(fanucNc.includes('G54'),
+  'G54 iş koordinatı seçimi mevcut');
+assert(fanucNc.includes('G21'),
+  'G21 (metrik mod) mevcut');
+assert(fanucNc.includes('S3000'),
+  'İş mili hızı S3000 mevcut');
+assert(fanucNc.includes('Z-20.000'),
+  'Cep derinliği Z-20.000 mevcut');
+assert(fanucNc.includes('X-25.000'),
+  'Cep sol sınırı X-25.000 mevcut');
+assert(fanucNc.includes('X25.000'),
+  'Cep sağ sınırı X25.000 mevcut');
+assert(fanucNc.includes('F100.0'),
+  'Dalma besleme F100.0 mevcut');
+assert(fanucNc.includes('F200.0'),
+  'Yanal besleme F200.0 mevcut');
+assert(fanucNc.includes('M30'),
+  'Program sonu M30 mevcut');
+
+// ─── 3. Heidenhain TNC640 ────────────────────────────────────────────────────
+section('3. Heidenhain TNC640 NC çıktısı');
+
+const hhOut = sb.CNCPost.heidenhainTNC640.postprocess(
+  motorResult.moves, { wcs: 'G54' }, { lineIncrement: 10 }
+);
+const hhNc = hhOut.ncText;
+
+assert(hhNc.includes('BEGIN PGM'),
+  'Program başlığı BEGIN PGM mevcut');
+assert(hhNc.includes('END PGM'),
+  'Program sonu END PGM mevcut');
+assert(hhNc.includes('CYCL DEF 247') && hhNc.includes('Q339=1'),
+  'G54 iş koordinatı → CYCL DEF 247 Q339=1 mevcut');
+assert(hhNc.includes('Z-20.000'),
+  'Cep derinliği Z-20.000 mevcut');
+assert(hhNc.includes('X-25.000'),
+  'Cep sol sınırı X-25.000 mevcut');
+assert(hhNc.includes('X+25.000'),
+  'Cep sağ sınırı X+25.000 (Klartext işaretli) mevcut');
+assert(hhNc.includes('MM'),
+  'Metrik birim (MM) tanımı mevcut');
+
+// ─── 4. Siemens 840D sl ──────────────────────────────────────────────────────
+section('4. Siemens 840D sl NC çıktısı');
+
+const siemOut = sb.CNCPost.siemens840Dsl.postprocess(
+  motorResult.moves, { wcs: 'G54' }, { lineIncrement: 10 }
+);
+const siemNc = siemOut.ncText;
+
+assert(siemNc.includes('%_N_CNC_MPF'),
+  'Siemens program başlığı %_N_CNC_MPF mevcut');
+assert(siemNc.includes('G71'),
+  'G71 (Siemens metrik mod) mevcut');
+assert(siemNc.includes('G54'),
+  'G54 iş koordinatı seçimi mevcut');
+assert(siemNc.includes('S=3000'),
+  'İş mili hızı S=3000 Siemens sözdizimiyle mevcut');
+assert(siemNc.includes('Z-20.000'),
+  'Cep derinliği Z-20.000 mevcut');
+assert(siemNc.includes('M30'),
+  'Program sonu M30 mevcut');
+
+// ─── 5. Mitsubishi M80 ───────────────────────────────────────────────────────
+section('5. Mitsubishi M80 NC çıktısı');
+
+const mitOut = sb.CNCPost.mitsubishiM80.postprocess(
+  motorResult.moves, { wcs: 'G54' }, { lineIncrement: 10 }
+);
+const mitNc = mitOut.ncText;
+
+assert(mitNc.includes('OCNC'),
+  'Mitsubishi program tanımlayıcısı OCNC mevcut');
+assert(mitNc.includes('G54'),
+  'G54 iş koordinatı seçimi mevcut');
+assert(mitNc.includes('G21'),
+  'G21 (metrik mod) mevcut');
+assert(mitNc.includes('Z-20.000'),
+  'Cep derinliği Z-20.000 mevcut');
+assert(mitNc.includes('M02'),
+  'Program sonu M02 mevcut');
+
+// ─── 6. Çapraz Doğrulama ─────────────────────────────────────────────────────
+section('6. Çapraz doğrulama — tüm controller\'lar');
+
+const allNcs = [
+  ['Fanuc',       fanucNc],
+  ['Heidenhain',  hhNc],
+  ['Siemens',     siemNc],
+  ['Mitsubishi',  mitNc],
+];
+
+for (const [name, nc] of allNcs) {
+  assert(nc.includes('Z-20.000'),
+    `${name}: cep derinliği Z-20.000 tutarlı`);
+  // Heidenhain Klartext: X+25.000 (işaretli); diğerleri: X25.000
+  const hasRight = name === 'Heidenhain'
+    ? nc.includes('X-25.000') && nc.includes('X+25.000')
+    : nc.includes('X-25.000') && nc.includes('X25.000');
+  assert(hasRight,
+    `${name}: X sınırları (-25 → +25) tutarlı`);
+  assert(nc.length > 100,
+    `${name}: NC çıktısı boş değil (${nc.length} karakter)`);
+}
+
+// ─── Sonuç ───────────────────────────────────────────────────────────────────
+section('Sonuç');
+
+process.stdout.write(`\nToplam: ${pass + fail} test\n`);
+process.stdout.write(`  ✓ Geçen: ${pass}\n`);
+if (fail > 0) {
+  process.stdout.write(`  ✗ Başarısız: ${fail}\n`);
+  failures.forEach(f => process.stdout.write(`    - ${f}\n`));
+}
+process.stdout.write(`\n`);
+
+if (fail > 0) process.exit(1);

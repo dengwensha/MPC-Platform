@@ -1,0 +1,251 @@
+/**
+ * CNC SimPro — Siemens SINUMERIK 840D sl Postprocessor
+ *
+ * postprocess(moves, profile, options) → { ncText, lineMap }
+ *
+ * Kapsam (ilk dilim):
+ *   - Birim    : G71 (mm) — başlık satırında
+ *   - Koordinat: G90 mutlak — başlık satırında
+ *   - Düzlem   : G17 (XY) — başlık satırında
+ *   - İlerleme : G94 (mm/dak) — başlık satırında
+ *   - Hareketler: G0 (RapidMove), G1 (LinearFeedMove)
+ *   - SetSpindle: M3 S=xxx  (Siemens'te S parametresi = işaretiyle verilir)
+ *   - Modal baskı: tekrarlayan G/F aynı değerde ise satırda yazılmaz
+ *   - Başlık: %_N_<AD>_MPF / N.. G71 G90 G17 G94 / N.. G54
+ *   - Bitiş : N.. M30  (% satırı yok)
+ *   - Satır no: N10, N20, … (varsayılan artış 10)
+ *   - lineMap: { [lineNo]: moveId }
+ *
+ * options:
+ *   programName   : string, 1–24 karakter, harf/rakam/alt çizgi (varsayılan 'CNC')
+ *                   %_N_<AD>_MPF satırında büyük harfle kullanılır.
+ *   wcs           : 'G54'–'G59' (varsayılan 'G54')
+ *   lineIncrement : satır no artışı (varsayılan 10)
+ *
+ * Siemens 840D sl notları:
+ *   - Dosya başı: %_N_<PROGRAMADI>_MPF  (MPF = ana program dosyası)
+ *   - G71 = milimetre birimi (G70 = inch)
+ *   - Mil komutu: M3 S=<rpm>  (S parametresi = ile atanır)
+ *   - Program sonu M30; Siemens'te dosya sonu % işareti kullanılmaz.
+ *   - Modal G ve F baskısı Fanuc/Heidenhain ile aynı mantıkta çalışır.
+ */
+
+(function (global) {
+  'use strict';
+
+  // ── Sabitler ────────────────────────────────────────────────────────────────
+  const VALID_WCS   = new Set(['G54','G55','G56','G57','G58','G59']);
+  const DEFAULT_WCS = 'G54';
+  const DEFAULT_NAME = 'CNC';
+  const DEFAULT_INC  = 10;
+  const NAME_RE      = /^[A-Za-z0-9_]{1,24}$/;
+
+  // ── Yardımcılar ─────────────────────────────────────────────────────────────
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+  function fmtCoord(v, dp) { return v.toFixed(dp); }
+  function fmtFeed (v, dp) { return v.toFixed(dp); }
+
+  function sanitizeName(n) {
+    if (typeof n === 'string' && NAME_RE.test(n)) return n.toUpperCase();
+    return DEFAULT_NAME;
+  }
+
+  // ── Ana fonksiyon ────────────────────────────────────────────────────────────
+  /**
+   * @param {object[]} moves   - engine.generate(r).moves
+   * @param {object}   profile - controllerProfile
+   * @param {object}   [opts]  - { programName, wcs, lineIncrement }
+   * @returns {{ ncText: string, lineMap: Object.<number,string> }}
+   */
+  function postprocess(moves, profile, opts) {
+    opts = opts || {};
+
+    const dp   = (profile && isFiniteNum(profile.mmDecimalPlaces))
+                   ? profile.mmDecimalPlaces : 3;
+    const fdp  = (profile && isFiniteNum(profile.feedDecimalPlaces))
+                   ? profile.feedDecimalPlaces : 1;
+    // lineIncrement: pozitif tam sayı zorunlu
+    let inc;
+    if (opts.lineIncrement !== undefined) {
+      const rounded = Math.round(opts.lineIncrement);
+      if (!isFiniteNum(opts.lineIncrement) || opts.lineIncrement <= 0 || rounded < 1)
+        throw new Error(`siemens840Dsl: lineIncrement geçersiz (${opts.lineIncrement}); pozitif tam sayı olmalı`);
+      inc = rounded;
+    } else {
+      inc = DEFAULT_INC;
+    }
+    const name = sanitizeName(opts.programName);
+    // wcs: G54–G59 dışı değer → açık hata
+    if (opts.wcs !== undefined && opts.wcs !== null) {
+      if (!VALID_WCS.has(opts.wcs))
+        throw new Error(`siemens840Dsl: wcs geçersiz (${opts.wcs}); G54–G59 olmalı`);
+    }
+    const wcs  = (opts.wcs && VALID_WCS.has(opts.wcs)) ? opts.wcs : DEFAULT_WCS;
+
+    // ── Takım tazminatı ─────────────────────────────────────────────────────
+    // Siemens: G41/G42 + D sözdizimi Fanuc ile aynı
+    const compMode = (opts.toolCompensation === 'left')  ? 'G41' :
+                     (opts.toolCompensation === 'right') ? 'G42' : 'off';
+    const dNum     = isFiniteNum(opts.toolNumber) ? Math.max(1, Math.round(opts.toolNumber)) : 1;
+
+    const lines   = [];
+    const lineMap = {};
+
+    // ── Başlık bloğu ────────────────────────────────────────────────────────
+    lines.push(`%_N_${name}_MPF`);
+
+    let lineNo = 0;
+    function nextN() { lineNo += inc; return 'N' + lineNo; }
+
+    lines.push(`${nextN()} G71 G90 G17 G94`);
+    lines.push(`${nextN()} ${wcs}`);
+
+    // ── Modal durum ─────────────────────────────────────────────────────────
+    let modalG     = null;
+    let modalF     = null;
+    let compActive = false;
+
+    const moveList0 = Array.isArray(moves) ? moves : [];
+    let lastFeedIdx = -1;
+    for (let i = moveList0.length - 1; i >= 0; i--) {
+      if (moveList0[i] && moveList0[i].kind === 'LinearFeedMove') { lastFeedIdx = i; break; }
+    }
+
+    function maybeActivateComp(parts) {
+      if (compMode === 'off' || compActive) return;
+      parts.unshift(`${compMode} D${dNum}`);
+      compActive = true;
+    }
+
+    // ── Hareket satırları ────────────────────────────────────────────────────
+    const moveList = moveList0;
+
+    for (let mi = 0; mi < moveList.length; mi++) {
+      const m = moveList[mi];
+      if (!m || typeof m !== 'object') continue;
+
+      const kind = m.kind;
+
+      // SetSpindle → M3 S=xxx
+      if (kind === 'SetSpindle') {
+        if (!isFiniteNum(m.rpm)) continue;
+        const n = nextN();
+        lines.push(`${n} M3 S=${Math.round(m.rpm)}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // ToolChange → T## M6  (Siemens 840D standardı: T## ardından M6)
+      if (kind === 'ToolChange') {
+        if (!m.toolId) continue;
+        const tNum = parseInt(String(m.toolId).replace(/^T/i, ''), 10);
+        if (!isFinite(tNum) || tNum < 1) continue;
+        const tStr = `T${String(tNum).padStart(2, '0')}`;
+        const n = nextN();
+        lines.push(`${n} ${tStr} M6`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // SetCoolant → M7/M8/M9 (Siemens 840D M kodları)
+      if (kind === 'SetCoolant') {
+        const mCode = m.mode === 'flood' ? 'M8'
+                    : m.mode === 'mist'  ? 'M7'
+                    :                     'M9';
+        const n = nextN();
+        lines.push(`${n} ${mCode}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Dwell → G4 F<saniye> (Siemens 840D sözdizimi: G4 F değil G04 P)
+      // 840D'de: G4 F<saniye> veya G4 P<milisaniye>
+      if (kind === 'Dwell') {
+        if (!isFiniteNum(m.seconds) || m.seconds <= 0) continue;
+        const n = nextN();
+        lines.push(`${n} G4 F${m.seconds.toFixed(2)}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // RapidMove / LinearFeedMove
+      if (kind === 'RapidMove' || kind === 'LinearFeedMove') {
+        const to = m.toMm;
+        if (!to || !isFiniteNum(to.x) || !isFiniteNum(to.y) || !isFiniteNum(to.z)) continue;
+
+        const gCode = kind === 'RapidMove' ? 'G0' : 'G1';
+        const parts = [];
+
+        if (kind === 'LinearFeedMove') maybeActivateComp(parts);
+        if (gCode !== modalG) { parts.push(gCode); modalG = gCode; }
+
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+
+        if (kind === 'LinearFeedMove') {
+          const f = m.feedMmPerMin;
+          if (isFiniteNum(f) && f !== modalF) {
+            parts.push('F' + fmtFeed(f, fdp));
+            modalF = f;
+          }
+        }
+
+        const n = nextN();
+        lines.push(`${n} ${parts.join(' ')}`);
+        lineMap[lineNo] = m.id;
+
+        if (compActive && mi === lastFeedIdx) {
+          lines.push(`${nextN()} G40`);
+          compActive = false;
+        }
+
+        continue;
+      }
+
+      // ArcFeedMove → G2/G3 + I/J/K (Siemens 840D — Fanuc uyumlu sözdizimi)
+      if (kind === 'ArcFeedMove') {
+        const to = m.toMm, c = m.centerMm, from = m.fromMm;
+        if (!to || !c || !from) continue;
+        const gCode = m.direction === 'CW' ? 'G2' : 'G3';
+        const planeG = m.plane === 'XZ' ? 'G18' : m.plane === 'YZ' ? 'G19' : 'G17';
+        const I = c.x - from.x, J = c.y - from.y, K = c.z - from.z;
+        const parts = [];
+        if (planeG !== modalG) { parts.push(planeG); modalG = planeG; }
+        parts.push(gCode);
+        parts.push('X' + fmtCoord(to.x, dp));
+        parts.push('Y' + fmtCoord(to.y, dp));
+        parts.push('Z' + fmtCoord(to.z, dp));
+        if (m.plane === 'XZ') {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else if (m.plane === 'YZ') {
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+          if (Math.abs(K) > 1e-9) parts.push('K' + fmtCoord(K, dp));
+        } else {
+          if (Math.abs(I) > 1e-9) parts.push('I' + fmtCoord(I, dp));
+          if (Math.abs(J) > 1e-9) parts.push('J' + fmtCoord(J, dp));
+        }
+        const f = m.feedMmPerMin;
+        if (isFiniteNum(f) && f !== modalF) { parts.push('F' + fmtFeed(f, fdp)); modalF = f; }
+        const n = nextN();
+        lines.push(`${n} ${parts.join(' ')}`);
+        lineMap[lineNo] = m.id;
+        continue;
+      }
+
+      // Desteklenmeyen tür → sessiz SKIP yok; üretimi durdur
+      throw new Error(`siemens840Dsl: desteklenmeyen hareket türü "${kind}" (id: ${m.id || '?'})`);
+    }
+
+    // ── Bitiş bloğu ─────────────────────────────────────────────────────────
+    lines.push(`${nextN()} M30`);    // Siemens'te % kapanış satırı yok
+
+    return { ncText: lines.join('\n'), lineMap };
+  }
+
+  // ── Dışa aç ─────────────────────────────────────────────────────────────────
+  if (typeof global.CNCPost === 'undefined') global.CNCPost = {};
+  global.CNCPost.siemens840Dsl = { postprocess };
+
+})(typeof window !== 'undefined' ? window : global);
