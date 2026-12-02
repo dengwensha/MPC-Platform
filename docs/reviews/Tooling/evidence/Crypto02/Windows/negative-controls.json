@@ -1,0 +1,14 @@
+[
+  {
+    "name": "libsodium.dll",
+    "result": "EXPECTED_REJECTION"
+  },
+  {
+    "name": "NSec.Cryptography.dll",
+    "result": "EXPECTED_REJECTION"
+  },
+  {
+    "name": "node_modules/@noble/curves/ed25519.js",
+    "result": "EXPECTED_REJECTION"
+  }
+]
