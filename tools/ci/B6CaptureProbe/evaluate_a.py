@@ -31,7 +31,7 @@ for name in sorted(inputs):
   retained=max(abs(cm[j]['RetainedHeapDeltaBytes']-bm[j]['RetainedHeapDeltaBytes']) for j in range(4))
   trials.append({'Trial':i,'BeforePeakBytes':bp,'CurrentPeakBytes':cp,'PeakReductionPercent':100*(1-cp/bp),'R03PeakPass':not r03 or cp<=.85*bp,
    'BeforeWarmAllocatedBytes':ba,'CurrentWarmAllocatedBytes':ca,'WarmAllocationIncreasePercent':100*(ca/ba-1),'WarmAllocationPass':ca<=1.30*ba,
-   'BeforeStartupAllocationProxyBytes':bstart,'CurrentStartupAllocationProxyBytes':cstart,'IncrementalStartupAllocationProxyBytes':cstart-bstart,'StartupProxyPass':cstart<=MiB,
+   'BeforeStartupAllocationProxyBytes':bstart,'CurrentStartupAllocationProxyBytes':cstart,'IncrementalStartupAllocationProxyBytes':cstart-bstart,'StartupProxyPass':cstart-bstart<=MiB,
    'MaxAbsoluteRetainedHeapDeltaDifferenceBytes':retained,'RetainedHeapPass':retained<=MiB,
    'BeforeFirstMilliseconds':bm[0]['ElapsedMilliseconds'],'CurrentFirstMilliseconds':cm[0]['ElapsedMilliseconds'],'FirstTimePass':cm[0]['ElapsedMilliseconds']<=10000})
  rows.append({'InputName':name,'InputSha256':before[0]['InputSha256'],'BeforeWarmTrialMediansMilliseconds':bt,'CurrentWarmTrialMediansMilliseconds':ct,
@@ -42,14 +42,23 @@ r03=next((r for r in rows if r['InputName']=='P01-R03-CurvedSurfaces.STEP'),None
 peak=all(t['R03PeakPass'] for t in r03['Trials']);time=all(r['WarmTimePass'] and all(t['FirstTimePass'] for t in r['Trials']) for r in rows)
 allocation=all(t['WarmAllocationPass'] for r in rows for t in r['Trials']);retained=all(t['RetainedHeapPass'] for r in rows for t in r['Trials']);startup=all(t['StartupProxyPass'] for r in rows for t in r['Trials'])
 scope=len(rows)==a.expected_count==20
+dispositions=[]
+if not scope: dispositions.append('ScopeIncomplete')
+if not peak: dispositions.append('RejectForPeak')
+if not all(r['WarmTimePass'] for r in rows): dispositions.append('WarmTimeExceeded')
+if not all(t['FirstTimePass'] for r in rows for t in r['Trials']): dispositions.append('FirstTimeExceeded')
+if not allocation: dispositions.append('WarmAllocationExceeded')
+if not retained: dispositions.append('RetainedHeapExceeded')
+if not startup: dispositions.append('IncrementalStartupExceeded')
+if not dispositions: dispositions.append('MeetsMeasuredBoundsOnly')
 status='ScopeIncomplete' if not scope else 'RejectForPeak' if not peak else 'OwnerTradeoffRequired' if not(time and allocation) else 'FurtherReviewRequired' if not(retained and startup) else 'MeetsMeasuredBoundsOnly'
-report={'SchemaRevision':1,'Policy':'Senior44 A throwaway bounds','Platform':a.platform,'ExpectedFiles':a.expected_count,'ObservedFiles':len(rows),'Trials':2,
+report={'SchemaRevision':2,'Policy':'Senior44 A throwaway bounds; owner D02 incremental startup','Platform':a.platform,'ExpectedFiles':a.expected_count,'ObservedFiles':len(rows),'Trials':2,
  'SemanticIdentityAndLifetimesPass':True,'R03PeakBothTrialsPass':peak,'WarmAndFirstTimePass':time,'WarmAllocationPass':allocation,'RetainedHeapPass':retained,'StartupProxyPass':startup,
- 'Disposition':status,'ProductAccepted':False,'RealWorkerBudgetAccepted':False,'Windows20Inferred':False,
+ 'Disposition':status,'Dispositions':dispositions,'ProductAccepted':False,'RealWorkerBudgetAccepted':False,'Windows20Inferred':False,
  'Definitions':{'Peak':'max lifetime process peak across first/warm measured calls, per fresh process/trial; includes setup/warmups',
  'TimeNoise':'max absolute inter-trial warm-median difference of baseline/current. Smaller time delta is no measured change.',
- 'Startup':'max(0, first-call allocated bytes minus same-process warm median). Proxy includes first-call effects; not exclusive static-table attribution. Both absolute and incremental proxies reported.',
- 'Tradeoff':'If R03 peak passes but time/allocation exceeds bounds, present owner decision; never silently reject/accept.',
+ 'Startup':'max(0, first-call allocated bytes minus same-process warm median). Proxy includes first-call effects; not exclusive static-table attribution. Both absolute and incremental proxies reported; only current minus baseline is compared with 1 MiB (owner D02).',
+ 'Tradeoff':'All independent violations are in Dispositions. Disposition is a legacy priority summary, not an acceptance gate. Owner D01 does not convert allocation failure into a measured pass.',
  'Scope':'Linux and Windows are separate. Public Windows subset is not full private Windows20 or real Worker/owner16GB acceptance.'},'Rows':rows}
 out=pathlib.Path(a.output);assert not out.exists();out.parent.mkdir(parents=True,exist_ok=True);out.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 print(status,'platform',a.platform,'files',len(rows),'R03 peak',peak,'time',time,'allocation',allocation,'retained',retained,'startup proxy',startup)

@@ -1,0 +1,51 @@
+name: B6 R01 evaluator evidence validation
+on:
+  push:
+    branches: [evidence/B6-02R01-evaluator]
+permissions:
+  contents: read
+jobs:
+  evaluator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Synthetic boundary and independent violation tests
+        run: python -m unittest discover -s tools/ci/B6CaptureProbe -p test_evaluate_a_r01.py -v
+      - name: Re-evaluate unchanged evidence archives
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, subprocess, sys, tarfile, tempfile
+          root=pathlib.Path("docs/reviews/Tooling/evidence/B6-A-Experiment")
+          hashes={"Linux":"ECEF4B45F4E6028EF88D453FBC1848709257E53A5068D427895D142E1025D71F",
+                  "Windows-public":"300D453773EDB804F1C0BA4B4EBACC94D7A0923103F8FC2F97962719A3D3FCD7"}
+          for platform,digest in hashes.items():
+              archive=root/platform/"Evidence.tar.gz"
+              assert hashlib.sha256(archive.read_bytes()).hexdigest().upper()==digest
+              with tempfile.TemporaryDirectory() as temp:
+                  dest=pathlib.Path(temp)
+                  with tarfile.open(archive) as tar:
+                      tar.extractall(dest, filter="data")
+                  candidates=[p.parent for p in dest.rglob("Summary.json") if (p.parent/"trial-1"/"baseline"/"capture").is_dir()]
+                  assert len(candidates)==1, "Expected a unique capture root"
+                  old=json.loads((root/platform/"Assessment.json").read_text(encoding="utf-8-sig"))
+                  output=dest/"R01.json"
+                  subprocess.run([sys.executable,"tools/ci/B6CaptureProbe/evaluate_a.py",str(candidates[0]),str(output),"--platform",old["Platform"],"--expected-count",str(old["ExpectedFiles"])],check=True)
+                  new=json.loads(output.read_text())
+                  assert new["StartupProxyPass"] and not new["WarmAllocationPass"]
+                  assert not new["ProductAccepted"] and not new["RealWorkerBudgetAccepted"] and not new["Windows20Inferred"]
+                  assert set(new["Dispositions"])==({"WarmAllocationExceeded"} if platform=="Linux" else {"ScopeIncomplete","WarmAllocationExceeded"})
+                  for key in old:
+                      if key not in {"SchemaRevision","Policy","StartupProxyPass","Definitions","Rows","Disposition"}:
+                          assert new[key]==old[key],key
+                  assert len(new["Rows"])==len(old["Rows"])
+                  for before,after in zip(old["Rows"],new["Rows"]):
+                      for key in before:
+                          if key!="Trials": assert before[key]==after[key],key
+                      for b,a in zip(before["Trials"],after["Trials"]):
+                          assert a["StartupProxyPass"]
+                          assert {k:v for k,v in b.items() if k!="StartupProxyPass"}=={k:v for k,v in a.items() if k!="StartupProxyPass"}
+                  print(platform,"R01 unchanged metrics verified; startup PASS; allocation remains exceeded")
+          PY
