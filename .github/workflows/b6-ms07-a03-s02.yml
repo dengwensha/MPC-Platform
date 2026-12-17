@@ -57,6 +57,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Instrumentation failed' }
           dotnet build (Join-Path $copy 'src/MPC.Application/MPC.Application.csproj') -c Release --warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Instrumented build failed' }
+          # Build paths differ between worktrees; use the exact unchanged dependency binaries.
+          # Only the instrumented Application assembly may differ at runtime.
+          $controlBin = Join-Path (Get-Location) 'src/MPC.Application/bin/Release/net8.0'
+          $profileBin = Join-Path $copy 'src/MPC.Application/bin/Release/net8.0'
+          Get-ChildItem $controlBin -File -Filter '*.dll' | Where-Object { $_.Name -ne 'MPC.Application.dll' } | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $profileBin $_.Name) -Force
+          }
+          foreach ($dll in Get-ChildItem $controlBin -File -Filter '*.dll') {
+            $other = Join-Path $profileBin $dll.Name
+            $same = (Get-FileHash $dll.FullName).Hash -eq (Get-FileHash $other).Hash
+            if ($dll.Name -eq 'MPC.Application.dll') {
+              if ($same) { throw 'Instrumented Application unexpectedly identical' }
+            } elseif (-not $same) { throw "Dependency hash mismatch: $($dll.Name)" }
+          }
           git diff --exit-code -- src tests
           if ($LASTEXITCODE -ne 0) { throw 'Tracked checkout changed' }
       - name: Run fresh process baseline
