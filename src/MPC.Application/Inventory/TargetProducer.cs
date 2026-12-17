@@ -45,6 +45,8 @@ internal static partial class TargetProducer
             string Signature, string Role, JsonElement Rule, string[] References);
         private readonly StepDataInventory? _inventory;
         private readonly Dictionary<string, Row> _rows = new(StringComparer.Ordinal);
+        private string? _activeId;
+        private Row? _activeRow;
         private readonly Dictionary<string, List<string>> _incoming = new(StringComparer.Ordinal);
         private readonly HashSet<string> _bad = new(StringComparer.Ordinal);
         private readonly List<TargetReason> _reasons = new();
@@ -67,8 +69,13 @@ internal static partial class TargetProducer
         }
         private static string Signature(Dictionary<string, StepTypedParameter> parts) => string.Join("|",
             parts.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + ":" + p.Value.Parameters.Count.ToString(CultureInfo.InvariantCulture)));
-        private IReadOnlyList<StepParameter>? P(string? id, string component) => id is not null
-            && _rows.TryGetValue(id, out var row) && row.Parts.TryGetValue(component, out var p) ? p.Parameters : null;
+        private IReadOnlyList<StepParameter>? P(string? id, string component)
+        {
+            if (id is null) return null;
+            Row? row = _activeRow is not null && string.Equals(id, _activeId, StringComparison.Ordinal)
+                ? _activeRow : _rows.GetValueOrDefault(id);
+            return row is not null && row.Parts.TryGetValue(component, out var p) ? p.Parameters : null;
+        }
         private static string? Ref(StepParameter? p) => (p as StepEntityReferenceParameter)?.EntityId;
         private static string[] ReadReferences(Dictionary<string, StepTypedParameter> parts)
         {
@@ -112,13 +119,13 @@ internal static partial class TargetProducer
                 string signature = Signature(parts);
                 bool known = Rules.TryGetValue(signature, out var rule);
                 string role = known ? rule.GetProperty("role").GetString()! : "Unclassified";
-                _rows.Add(id, new(record, parts, signature, role, rule, ReadReferences(parts)));
+                var references = ReadReferences(parts);
                 if (!known || role == "Unclassified") Invalid(id, "UnclassifiedSignature");
                 else if (!rule.GetProperty("admission").ValueEquals("conditional")) Invalid(id, "UnsupportedScope");
                 if (!known && parts.Keys.Any(k => k is "BREP_WITH_VOIDS" or "FACETED_BREP" or "MAPPED_ITEM"
                     or "REPRESENTATION_MAP" or "SHELL_BASED_SURFACE_MODEL" or "FACE_BASED_SURFACE_MODEL"
                     or "GEOMETRIC_CURVE_SET" or "GEOMETRIC_SET")) Invalid(id, "UnsupportedScope");
-                CompactParameters(parts);
+                _rows.Add(id, new(record, CompactParameters(parts), signature, role, rule, references));
             }
             // Include incomplete/unknown records in the reverse index as negative path evidence.
             foreach (var record in _inventory.Entities)
@@ -159,28 +166,33 @@ internal static partial class TargetProducer
             .SelectMany(s => s.Split('|')).Select(s => s[..s.IndexOf(':')]).Distinct(StringComparer.Ordinal)
             .ToDictionary(s => s, s => new StepTypedParameter(s + "()", s, []), StringComparer.Ordinal);
 
-        private static void CompactParameters(Dictionary<string, StepTypedParameter> parts)
+        private static Dictionary<string, StepTypedParameter> CompactParameters(Dictionary<string, StepTypedParameter> parts)
         {
+            var compact = new Dictionary<string, StepTypedParameter>(parts.Count, parts.Comparer);
             foreach (var (component, value) in parts)
-                if (!RetainParameters(component) && value.Parameters.Count != 0)
-                    parts[component] = EmptyPayloads.TryGetValue(component, out var empty) ? empty
-                        : new StepTypedParameter(component + "()", component, []);
+                compact.Add(component, RetainParameters(component) || value.Parameters.Count == 0 ? value
+                    : EmptyPayloads.TryGetValue(component, out var empty) ? empty
+                    : new StepTypedParameter(component + "()", component, []));
+            return compact;
         }
 
         private void ValidateTransientRow(string id, Row compact)
         {
             // Same immutable RawStatement; no file reread. All forward signatures
-            // exist before validation. Install just this row for existing P()/spline
-            // reads, then restore even on failure. No transient tree escapes Check.
+            // exist before validation. Keep the transient row outside the enumerated
+            // dictionary; P() resolves the current row, then falls back to the index.
+            // Clear transient state even on failure; no tree escapes Check.
             var active = compact with { Parts = StepEvidenceSyntax.Components(compact.Record.RawStatement) };
-            _rows[id] = active;
+            if (_activeRow is not null) throw new InvalidOperationException("Nested transient validation.");
+            _activeId = id;
+            _activeRow = active;
             try
             {
                 foreach (var field in Fields[active.Signature])
                     Validate(id, field.Component, [field.Index], active.Parts[field.Component].Parameters[field.Index], field.Profile);
                 Splines(id, active);
             }
-            finally { _rows[id] = compact; }
+            finally { _activeRow = null; _activeId = null; }
         }
 
         // Executes every named profile and every nested member, accumulating paths.
