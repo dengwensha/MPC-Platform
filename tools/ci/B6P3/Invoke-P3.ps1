@@ -36,7 +36,67 @@ function Attempt([string]$Exe,[string]$Key) {
         $p.Dispose()
     }
 }
+function Inspect-Recovery([string]$Exe,[string]$Key,[string]$Dir,[string]$Marker) {
+    $p=Launch $Exe @('inspect-recovery',$Key,$Dir,$Marker)
+    try {
+        if ((Wait-Exit $p 15000) -ne 0) { throw 'recovery inspection failed' }
+        return (Get-Content -LiteralPath (Join-Path $Dir $Marker) -Raw)
+    } finally {
+        if (!$p.HasExited) { $p.Kill(); $null=Wait-Exit $p 5000 }
+        $p.Dispose()
+    }
+}
 $trials=@()
+$recoveryTrials=@()
+foreach ($runtime in @('net48','net8')) {
+    $exe=if($runtime -eq 'net48'){$net48}else{$net8}
+    $other=if($runtime -eq 'net48'){$net8}else{$net48}
+    $key=[Guid]::NewGuid().ToString('N')
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('mpc-p3r-a04-'+$key)
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $owner=$null; $observer=$null; $worker=$null; $grandchild=$null
+    $row=[ordered]@{Host=$runtime;WhileOwned=$null;ActiveOldJob=$null;ActiveAdmission=$null;RepeatedAdmission=$null;EmptyOldJob=$null;EmptyAdmission=$null;AfterHandleRelease=$null;ReadmissionExit=$null;Outcome='FAIL';Error=$null}
+    try {
+        $owner=Launch $exe @('hold',$key,$dir,$net8)
+        $ids=(Wait-Marker $dir 'host-ready' $owner).Split('|')
+        $worker=[Diagnostics.Process]::GetProcessById([int]$ids[0]); $null=$worker.Handle
+        $grandchild=[Diagnostics.Process]::GetProcessById([int]$ids[1]); $null=$grandchild.Handle
+        $row.WhileOwned=Inspect-Recovery $other $key $dir 'owned-inspection'
+        if ($row.WhileOwned -ne 'BUSY|unknown') { throw 'inspection bypassed owner' }
+        $observer=Launch $net8 @('observer',$key,$dir)
+        $null=Wait-Marker $dir 'observer-ready' $observer
+        if ($owner.HasExited -or $worker.HasExited -or $grandchild.HasExited) { throw 'old tree not live' }
+        $owner.Kill()
+        if ((Wait-Exit $owner 10000) -eq 0) { throw 'owner crash absent' }
+        $row.ActiveOldJob=Inspect-Recovery $other $key $dir 'active-inspection'
+        $row.ActiveAdmission=Attempt $other $key
+        $row.RepeatedAdmission=Attempt $exe $key
+        if ($row.ActiveOldJob -ne 'RECOVERY_PENDING_ACTIVE|2' -or $row.ActiveAdmission -ne 11 -or $row.RepeatedAdmission -ne 11 -or $worker.HasExited -or $grandchild.HasExited) { throw 'active old job quarantine failed' }
+        # Explicit test-controller release of the synthetic children only.
+        # Keep observer job handle alive after both children finish.
+        [IO.File]::WriteAllText((Join-Path $dir 'release'),'ok')
+        if ((Wait-Exit $worker 15000) -ne 0 -or (Wait-Exit $grandchild 15000) -ne 0) { throw 'synthetic tree terminal proof failed' }
+        $row.EmptyOldJob=Inspect-Recovery $other $key $dir 'empty-inspection'
+        $row.EmptyAdmission=Attempt $other $key
+        if ($row.EmptyOldJob -ne 'RECOVERY_PENDING_EMPTY|0' -or $row.EmptyAdmission -ne 11) { throw 'empty old job incorrectly reused' }
+        $worker.Dispose(); $worker=$null
+        $grandchild.Dispose(); $grandchild=$null
+        [IO.File]::WriteAllText((Join-Path $dir 'observer-release'),'ok')
+        if ((Wait-Exit $observer 10000) -ne 0) { throw 'observer release failed' }
+        $row.AfterHandleRelease=Inspect-Recovery $other $key $dir 'absent-inspection'
+        if ($row.AfterHandleRelease -ne 'RECHECK_REQUIRED|unknown') { throw 'old job absence not proven' }
+        $row.ReadmissionExit=Attempt $other $key
+        if ($row.ReadmissionExit -ne 0) { throw 'fresh admission failed' }
+        $row.Outcome='PASS'
+    } catch { $row.Error=$_.Exception.Message }
+    finally {
+        foreach ($proc in @($observer,$owner,$worker,$grandchild)) {
+            if ($null -ne $proc) { if (!$proc.HasExited) { $proc.Kill(); $null=Wait-Exit $proc 5000 }; $proc.Dispose() }
+        }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+    $recoveryTrials += [pscustomobject]$row
+}
 $atomicTrials=@()
 $admissionTrials=@()
 $releaseTrials=@()
@@ -229,8 +289,8 @@ foreach ($case in @(
 }
 $hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
 $identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
-$pass=($releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
-$report=[ordered]@{Experiment='P3R-A03-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials}
+$pass=($recoveryTrials.Count -eq 2 -and @($recoveryTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
+$report=[ordered]@{Experiment='P3R-A04-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials;RecoveryTrials=$recoveryTrials}
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
 $report | ConvertTo-Json -Depth 8 | Write-Host
 if (!$pass) { throw 'P3 feasibility incomplete' }

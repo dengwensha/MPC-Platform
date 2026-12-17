@@ -48,7 +48,7 @@ namespace B6P3.Library
                 if (existing != IntPtr.Zero)
                 {
                     // Do not reuse an old job even if it happens to have no active process.
-                    Native.CloseHandle(existing);
+                    Native.Check(Native.CloseHandle(existing), "close previous job query");
                     result = "RECOVERY_PENDING";
                     return null;
                 }
@@ -80,6 +80,44 @@ namespace B6P3.Library
                 }
             }
         }
+        public static string InspectRecovery(string key, out uint? active)
+        {
+            active = null;
+            string name = Name(key);
+            lock (AdmissionLock)
+            {
+                if (!Admissions.Add(name)) return "BUSY";
+            }
+            MutexOwner? owner = null;
+            IntPtr previous = IntPtr.Zero;
+            try
+            {
+                owner = new MutexOwner(name + "-mutex");
+                if (!owner.Owned) return "BUSY";
+                previous = Native.OpenJobObject(4, false, name + "-job");
+                int error = Marshal.GetLastWin32Error();
+                if (previous == IntPtr.Zero)
+                {
+                    // Advisory only. TryAcquire must independently recheck under mutex.
+                    if (error == 2) return "RECHECK_REQUIRED";
+                    throw new Win32Exception(error, "recovery open");
+                }
+                Native.Check(Native.QueryAccounting(previous, 1, out var data,
+                    (uint)Marshal.SizeOf(typeof(Native.Accounting)), IntPtr.Zero), "recovery accounting");
+                active = data.Active;
+                return data.Active == 0 ? "RECOVERY_PENDING_EMPTY" : "RECOVERY_PENDING_ACTIVE";
+            }
+            finally
+            {
+                if (previous != IntPtr.Zero) Native.Check(Native.CloseHandle(previous), "close recovery query handle");
+                if (owner != null)
+                {
+                    owner.Release();
+                    lock (AdmissionLock) Admissions.Remove(name);
+                }
+            }
+        }
+
         // Single synthetic Worker per lease. Retain the exact process handle.
         // No AssignProcessToJobObject fallback on unsupported platforms.
         public int Start(string executable, string arguments, Action<int>? beforeResumeForTest = null,

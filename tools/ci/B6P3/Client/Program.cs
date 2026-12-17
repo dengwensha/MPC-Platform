@@ -69,6 +69,12 @@ internal static class Program
             return 0;
         }
         string key = args[1];
+        if (mode == "inspect-recovery")
+        {
+            string state = Lease.InspectRecovery(key, out uint? active);
+            Mark(args[2], args[3], state + "|" + (active.HasValue ? active.Value.ToString() : "unknown"));
+            return 0;
+        }
         if (mode == "local-admission")
         {
             string same, other = "", independent, after;
