@@ -21,28 +21,50 @@ if (args.Length == 2 && args[0] == "child")
     int count = 0, error = 0;
     bool denied = false, freed = true;
     var timer = Stopwatch.StartNew();
+    // Struct-only observations, preallocated storage. Sample immediately before
+    // and after VirtualAlloc, then after page touches, before freeing anything.
+    var before = new Native.Sample[MaxChunks];
+    var after = new Native.Sample[MaxChunks];
+    var touched = new Native.Sample[MaxChunks];
+    Native.Sample initial = Native.ReadSample();
+    Native.Sample terminal = default;
+    Native.Sample released = default;
+    int attempts = 0;
     try
     {
         for (int i = 0; i < pointers.Length; i++)
         {
+            before[i] = Native.ReadSample();
             IntPtr ptr = Native.VirtualAlloc(IntPtr.Zero, (UIntPtr)Chunk, 0x3000, 0x04);
+            int allocationError = ptr == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+            after[i] = Native.ReadSample();
+            attempts++;
             if (ptr == IntPtr.Zero)
             {
-                error = Marshal.GetLastWin32Error(); // capture immediately
+                error = allocationError;
                 denied = true;
                 break;
             }
             pointers[count++] = ptr;
             for (int offset = 0; offset < Chunk; offset += 4096)
                 Marshal.WriteByte(ptr, offset, 1);
+            touched[i] = Native.ReadSample();
         }
+        terminal = Native.ReadSample();
     }
     finally
     {
         for (int i = count - 1; i >= 0; i--)
             freed &= Native.VirtualFree(pointers[i], UIntPtr.Zero, 0x8000);
     }
+    released = Native.ReadSample();
     long finalGc = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+    var lastAttemptBefore = attempts > 0 ? before[attempts - 1] : default;
+    var lastAttemptAfter = attempts > 0 ? after[attempts - 1] : default;
+    var lastSuccessful = count > 0 ? touched[count - 1] : default;
+    bool samplesOk = initial.Valid && terminal.Valid && released.Valid;
+    for (int i = 0; i < attempts; i++)
+        samplesOk &= before[i].Valid && after[i].Valid && (i >= count || touched[i].Valid);
     File.WriteAllText(args[1], JsonSerializer.Serialize(new {
         Api = "VirtualAlloc MEM_RESERVE|MEM_COMMIT PAGE_READWRITE",
         Runtime = Environment.Version.ToString(), ServerGC = GCSettings.IsServerGC,
@@ -50,6 +72,11 @@ if (args.Length == 2 && args[0] == "child")
         ChunkBytes = Chunk, MaxChunks, SuccessfulChunks = count,
         SuccessfulPayloadBytes = (long)count * Chunk,
         Denied = denied, Win32Error = error, AllAllocationsFreed = freed,
+        SamplesOk = samplesOk, Attempts = attempts, Initial = initial,
+        LastSuccessful = lastSuccessful, LastAttemptBefore = lastAttemptBefore,
+        LastAttemptAfter = lastAttemptAfter, BeforeFree = terminal, AfterFree = released,
+        BeforeAttempts = before.Take(attempts), AfterAttempts = after.Take(attempts),
+        AfterPageTouches = touched.Take(count),
         Gen0 = GC.CollectionCount(0) - start0, Gen1 = GC.CollectionCount(1) - start1,
         Gen2 = GC.CollectionCount(2) - start2, ElapsedMs = timer.ElapsedMilliseconds
     }));
@@ -62,7 +89,7 @@ Directory.CreateDirectory(output);
 string temp = Path.Combine(Path.GetTempPath(), "mpc-p2b-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
 var trials = new List<object>();
-bool all = true;
+bool all = true, denialAll = true, sampleAll = true;
 try
 {
     foreach (int iteration in new[] { 1, 2 })
@@ -111,7 +138,7 @@ try
                 (stats.Basic.LimitFlags & 0x2000) != 0 && (!capped || stats.JobMemoryLimit.ToUInt64() == 512 * MiB);
             ulong peak = jobOk ? stats.PeakJobMemoryUsed.ToUInt64() : 0;
             bool observed = memOk && mem.PeakWorkingSetSize.ToUInt64() > 0 && jobOk && peak > 0 && limitOk;
-            bool expected = false;
+            bool expected = false, denialExpected = false, samplesOk = false;
             if (child is JsonElement c)
             {
                 int count = c.GetProperty("SuccessfulChunks").GetInt32();
@@ -123,13 +150,22 @@ try
                 // A nearby peak supports the controlled denial; it is not itself the oracle.
                 // Leave a two-chunk observation tolerance, not a new product threshold.
                 bool nearCap = peak >= 512 * MiB - 2 * (ulong)Chunk && peak <= 512 * MiB;
+                samplesOk = c.GetProperty("SamplesOk").GetBoolean();
+                denialExpected = coherent && (capped ?
+                    exitCode == DenialExit && denied && (error == 8 || error == 14 || error == 1455 || error == 1816) &&
+                    count > 0 && count < MaxChunks &&
+                    c.GetProperty("InitialAvailableBytes").GetInt64() == 384L * 1024 * 1024 :
+                    exitCode == 0 && !denied && error == 0 && count == MaxChunks);
+                // Original strict oracle remains intact; never accept a peak above cap.
                 expected = coherent && (capped ?
                     exitCode == DenialExit && denied && (error == 8 || error == 14 || error == 1455 || error == 1816) &&
                     count > 0 && count < MaxChunks && nearCap &&
                     c.GetProperty("InitialAvailableBytes").GetInt64() == 384L * 1024 * 1024 :
                     exitCode == 0 && !denied && error == 0 && count == MaxChunks && peak >= MaxChunks * (ulong)Chunk);
             }
-            all &= observed && expected;
+            all &= observed && expected && samplesOk;
+            denialAll &= observed && denialExpected;
+            sampleAll &= samplesOk;
             trials.Add(new { Iteration = iteration, Mode = mode, AssignedBeforeClr = assigned,
                 ExitCode = unchecked((int)exitCode), ElapsedMs = timer.ElapsedMilliseconds,
                 ResidentOk = memOk, ResidentError = memError,
@@ -137,11 +173,12 @@ try
                 JobOk = jobOk, JobError = jobError, JobLimitReadback = limitOk,
                 JobCommitPeakBytes = jobOk ? (ulong?)peak : null,
                 ProcessCommitPeakBytes = jobOk ? (ulong?)stats.PeakProcessMemoryUsed.ToUInt64() : null,
-                Child = child, ExpectedOutcomeObserved = expected, ObservationComplete = observed });
+                Child = child, DenialOrControlObserved = denialExpected, SamplesComplete = samplesOk,
+                StrictPeakCriterion = expected, ObservationComplete = observed });
         }
         catch (Exception e)
         {
-            all = false;
+            all = false; denialAll = false; sampleAll = false;
             trials.Add(new { Iteration = iteration, Mode = mode, AssignedBeforeClr = assigned,
                 ObservationComplete = false, ErrorType = e.GetType().Name, Error = e.Message });
         }
@@ -163,6 +200,7 @@ try
         Base = "f7f6432c55fbac1ca933c470bcf2915c37d65c47", Runtime = Environment.Version.ToString(), OS = Environment.OSVersion.VersionString,
         Architecture = RuntimeInformation.ProcessArchitecture.ToString(),
         Scope = "Synthetic VirtualAlloc native denial only. No product or real Worker acceptance. Suspended launch is experimental, not P3-R atomic launch.",
+        DenialControlsPassed = denialAll, PhaseSamplesComplete = sampleAll, StrictPeakCriterionPassed = all,
         Outcome = all ? "CONTROLLED_NATIVE_DENIAL_OBSERVED" : "INCONCLUSIVE", Trials = trials
     }, new JsonSerializerOptions { WriteIndented = true });
     File.WriteAllText(Path.Combine(output, "P2b.json"), report);
@@ -173,6 +211,25 @@ finally { Directory.Delete(temp, true); }
 
 internal static class Native
 {
+    // Null job handle queries the calling process's associated job.
+    // Parent retains its own job handle; child snapshots are compared to that
+    // independent readback rather than assumed to refer to the same job.
+    internal readonly record struct Sample(bool Valid, int ProcessError, int JobError,
+        ulong PrivateBytes, ulong WorkingSetBytes, ulong PeakWorkingSetBytes,
+        ulong PeakPagefileBytes, ulong JobPeakBytes, ulong JobLimitBytes, uint JobFlags);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+    internal static Sample ReadSample()
+    {
+        bool p = GetProcessMemoryInfo(GetCurrentProcess(), out var m, (uint)Marshal.SizeOf<MemoryCounters>());
+        int pe = p ? 0 : Marshal.GetLastWin32Error();
+        bool j = QueryInformationJobObject(IntPtr.Zero, 9, out var info,
+            (uint)Marshal.SizeOf<ExtendedLimit>(), IntPtr.Zero);
+        int je = j ? 0 : Marshal.GetLastWin32Error();
+        return new Sample(p && j, pe, je, m.PrivateUsage.ToUInt64(), m.WorkingSetSize.ToUInt64(),
+            m.PeakWorkingSetSize.ToUInt64(), m.PeakPagefileUsage.ToUInt64(),
+            info.PeakJobMemoryUsed.ToUInt64(), info.JobMemoryLimit.ToUInt64(), info.Basic.LimitFlags);
+    }
     [DllImport("kernel32.dll", SetLastError=true)]
     internal static extern IntPtr VirtualAlloc(IntPtr address, UIntPtr size, uint allocationType, uint protection);
     [DllImport("kernel32.dll", SetLastError=true)]
