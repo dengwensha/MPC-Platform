@@ -1,0 +1,2 @@
+# Preserve the received SR03 byte sequence; allow CR at end of line only.
+SR03-Received.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
