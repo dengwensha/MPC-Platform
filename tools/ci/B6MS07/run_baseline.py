@@ -54,10 +54,21 @@ try:
             record = {"InputName": name, "Trials": [], "Outcome": "FAIL"}
             report["Cases"].append(record)
             try:
-                candidates = list((root / "tests/MPC.Tests/TestData/Step/Golden").glob(name)) if name.startswith("T") else list(corpus.rglob(name))
-                if len(candidates) != 1 or digest(candidates[0]) != rows[name]["InputSha256"]:
+                if name.startswith("T"):
+                    # Read exact tracked bytes, not Windows checkout newline conversions.
+                    relative = "tests/MPC.Tests/TestData/Step/Golden/" + name
+                    source = temp / name
+                    source.write_bytes(subprocess.check_output(["git", "show", "HEAD:" + relative]))
+                    record["CheckoutSha256"] = digest(root / relative)
+                    record["TrackedBlobSha256"] = digest(source)
+                    record["CheckoutDiffersFromBlob"] = record["CheckoutSha256"] != record["TrackedBlobSha256"]
+                else:
+                    candidates = list(corpus.rglob(name))
+                    if len(candidates) != 1:
+                        raise RuntimeError("input-count")
+                    source = candidates[0]
+                if digest(source) != rows[name]["InputSha256"]:
                     raise RuntimeError("input-identity")
-                source = candidates[0]
                 expected = json.loads((history / (name + ".json")).read_text(encoding="utf-8"))
                 if expected["InputSha256"] != rows[name]["InputSha256"] or expected["RecordCount"] != rows[name]["RecordCount"]:
                     raise RuntimeError("historical-identity")
@@ -93,7 +104,7 @@ try:
                 if isinstance(exc, RuntimeError):
                     record["ErrorCode"] = str(exc)
                 ok = False
-            print(name, record["Outcome"], flush=True)
+            print(name, record["Outcome"], record.get("ErrorCode", ""), "checkout-differs=" + str(record.get("CheckoutDiffersFromBlob", "n/a")), flush=True)
     report["Outcome"] = "SCOPED_PASS" if ok and len(report["Cases"]) == 8 else "FAIL"
 finally:
     (output / "MS07.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
