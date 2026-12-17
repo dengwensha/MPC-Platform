@@ -36,6 +36,21 @@ public sealed class WorkerProcessRunner
         TextWriter error,
         CancellationToken cancellationToken = default)
     {
+        return await ObserveResourceFailureAsync(
+            () => RunCoreAsync(args, error, cancellationToken));
+    }
+
+    // No diagnostic allocation or serialization after resource exhaustion.
+    internal static async Task<int> ObserveResourceFailureAsync(Func<Task<int>> run)
+    {
+        try { return await run(); }
+        catch (OutOfMemoryException) { return ResourceFailure.MemoryExitCode; }
+        catch (InsufficientExecutionStackException) { return ResourceFailure.StackExitCode; }
+    }
+
+    private async Task<int> RunCoreAsync(string[]? args, TextWriter error,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(error);
 
         if (args is null
