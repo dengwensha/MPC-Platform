@@ -1,0 +1,22 @@
+name: B6 P1 Windows memory observability
+on:
+  push:
+    branches: [experiment/B6-03R03-MS03-P1-observability]
+permissions:
+  contents: read
+jobs:
+  p1:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Run synthetic P1 (no product output)
+        shell: pwsh
+        run: ./tools/ci/B6P1/Invoke-P1.ps1
+      - name: Preserve raw P1 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b6-p1-evidence
+          path: p1-evidence/P1.json
+          if-no-files-found: error
