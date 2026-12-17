@@ -39,6 +39,7 @@ internal static class Program
     private static int Run(string[] args)
     {
         string mode = args[0];
+        if (mode == "quick-worker") return 0;
         if (mode == "grandchild")
         {
             WaitMarker(args[1], "release");
@@ -69,6 +70,77 @@ internal static class Program
             return 0;
         }
         string key = args[1];
+        if (mode == "lifecycle-stress")
+        {
+            const int warmup = 5, cycles = 30;
+            using (var self = Process.GetCurrentProcess())
+            {
+                Action cycle = () =>
+                {
+                    using (var item = Lease.TryAcquire(key, out string d))
+                    {
+                        if (item == null || d != "ADMITTED") throw new InvalidOperationException("stress admission");
+                        item.Start(args[3], "quick-worker");
+                        if (item.WaitWorkerTerminal(10000) != 0) throw new InvalidOperationException("stress worker exit");
+                        item.WaitEmpty(5000);
+                    }
+                };
+                for (int i = 0; i < warmup; i++) cycle();
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                self.Refresh();
+                int handlesBefore = self.HandleCount, threadsBefore = self.Threads.Count;
+                long privateBefore = self.PrivateMemorySize64;
+                int maxHandles = handlesBefore, maxThreads = threadsBefore;
+                for (int i = 0; i < cycles; i++)
+                {
+                    cycle();
+                    self.Refresh();
+                    maxHandles = Math.Max(maxHandles, self.HandleCount);
+                    maxThreads = Math.Max(maxThreads, self.Threads.Count);
+                }
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                self.Refresh();
+                int handlesAfter = self.HandleCount, threadsAfter = self.Threads.Count;
+                long privateAfter = self.PrivateMemorySize64;
+                // Experimental screening thresholds, not a general leak proof.
+                Mark(args[2], "stress-proof", string.Join("|", new[] { cycles.ToString(),
+                    handlesBefore.ToString(), handlesAfter.ToString(), maxHandles.ToString(),
+                    threadsBefore.ToString(), threadsAfter.ToString(), maxThreads.ToString(),
+                    privateBefore.ToString(), privateAfter.ToString() }));
+                if (handlesAfter > handlesBefore + 4 || threadsAfter > threadsBefore + 2 ||
+                    privateAfter > privateBefore + 16L * 1024 * 1024)
+                    throw new InvalidOperationException("stress resource growth screen failed");
+            }
+            return 0;
+        }
+        if (mode == "cleanup-fault")
+        {
+            using (var item = Lease.TryAcquire(key, out string d))
+            {
+                if (item == null || d != "ADMITTED") throw new InvalidOperationException("fault admission");
+                string folder = args[2], exe = args[3];
+                int pid = item.Start(exe, "worker " + Quote(folder) + " " + Quote(exe));
+                var ids = WaitMarker(folder, "tree").Split('|');
+                if (pid != int.Parse(ids[0]) || item.ActiveProcesses != 2) throw new InvalidOperationException("fault tree missing");
+                item.InjectCleanupFailureOnceForTest();
+                bool failed = false;
+                try { item.Dispose(); }
+                catch (InvalidOperationException e) when (e.Message == "INJECTED_CLEANUP_PROOF_FAILURE") { failed = true; }
+                if (!failed || item.ActiveProcesses != 2) throw new InvalidOperationException("fault proof absent");
+                using (var second = Lease.TryAcquire(key, out string busy))
+                    if (second != null || busy != "BUSY") throw new InvalidOperationException("fault lost local reservation");
+                bool relaunchRejected = false;
+                try { item.Start(exe, "never-run"); }
+                catch (InvalidOperationException) { relaunchRejected = true; }
+                if (!relaunchRejected) throw new InvalidOperationException("fault lease relaunched");
+                Mark(folder, "fault-ready", ids[0] + "|" + ids[1]);
+                WaitMarker(folder, "fault-cleanup");
+                // Explicit test-controller retry, not automatic recovery.
+                item.Dispose();
+                Mark(folder, "fault-terminal", "confirmed");
+            }
+            return 0;
+        }
         if (mode == "inspect-recovery")
         {
             string state = Lease.InspectRecovery(key, out uint? active);

@@ -22,6 +22,8 @@ namespace B6P3.Library
         private IntPtr worker;
         private bool launchPoisoned;
         private bool disposed;
+        private bool cleanupStarted;
+        private bool failCleanupOnceForTest;
         private Lease(MutexOwner mutex, IntPtr job, string admissionName) { this.mutex = mutex; this.job = job; this.admissionName = admissionName; }
         private static string Name(string key) => @"Local\MPC-P3-" + Guid.ParseExact(key, "N").ToString("N");
 
@@ -130,7 +132,7 @@ namespace B6P3.Library
         }
         private int StartCore(string executable, string arguments, Action<int>? beforeResumeForTest, bool invalidJobAttributeForTest)
         {
-            if (disposed || launchPoisoned || worker != IntPtr.Zero) throw new InvalidOperationException("lease cannot launch");
+            if (disposed || cleanupStarted || launchPoisoned || worker != IntPtr.Zero) throw new InvalidOperationException("lease cannot launch");
             IntPtr attributes = IntPtr.Zero, jobList = IntPtr.Zero;
             bool initialized = false, resumed = false;
             Native.ProcessInfo pi = default;
@@ -230,6 +232,15 @@ namespace B6P3.Library
                 Thread.Sleep(20);
             }
         }
+        // Synthetic fault injection only; fail before any cleanup mutation.
+        public void InjectCleanupFailureOnceForTest()
+        {
+            lock (lifecycle)
+            {
+                if (disposed || cleanupStarted) throw new InvalidOperationException("cleanup already started");
+                failCleanupOnceForTest = true;
+            }
+        }
         public void Dispose()
         {
             lock (lifecycle) DisposeCore();
@@ -237,6 +248,12 @@ namespace B6P3.Library
         private void DisposeCore()
         {
             if (disposed) return;
+            cleanupStarted = true;
+            if (failCleanupOnceForTest)
+            {
+                failCleanupOnceForTest = false;
+                throw new InvalidOperationException("INJECTED_CLEANUP_PROOF_FAILURE");
+            }
             // A failed proof is not converted into admission release.
             if (ActiveProcesses != 0)
             {

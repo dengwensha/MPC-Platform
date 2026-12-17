@@ -47,6 +47,51 @@ function Inspect-Recovery([string]$Exe,[string]$Key,[string]$Dir,[string]$Marker
     }
 }
 $trials=@()
+$finalTrials=@()
+foreach ($runtime in @('net48','net8')) {
+    $exe=if($runtime -eq 'net48'){$net48}else{$net8}
+    $other=if($runtime -eq 'net48'){$net8}else{$net48}
+    foreach ($mode in @('lifecycle-stress','cleanup-fault')) {
+        $key=[Guid]::NewGuid().ToString('N')
+        $dir=Join-Path ([IO.Path]::GetTempPath()) ('mpc-p3r-a05-'+$key)
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $p=$null; $w=$null; $g=$null
+        $row=[ordered]@{Host=$runtime;Mode=$mode;Cycles=$null;HandlesBefore=$null;HandlesAfter=$null;MaxHandles=$null;ThreadsBefore=$null;ThreadsAfter=$null;MaxThreads=$null;PrivateBefore=$null;PrivateAfter=$null;FaultBusy=$null;TreeTerminal=$null;ReadmissionExit=$null;Outcome='FAIL';Error=$null}
+        try {
+            $p=Launch $exe @($mode,$key,$dir,$net8)
+            if ($mode -eq 'lifecycle-stress') {
+                $exit=Wait-Exit $p 120000
+                $v=(Get-Content -LiteralPath (Join-Path $dir 'stress-proof') -Raw).Split('|')
+                $row.Cycles=[int]$v[0]; $row.HandlesBefore=[int]$v[1]; $row.HandlesAfter=[int]$v[2]; $row.MaxHandles=[int]$v[3]
+                $row.ThreadsBefore=[int]$v[4]; $row.ThreadsAfter=[int]$v[5]; $row.MaxThreads=[int]$v[6]
+                $row.PrivateBefore=[long]$v[7]; $row.PrivateAfter=[long]$v[8]
+                if ($exit -ne 0 -or $row.Cycles -ne 30 -or $row.HandlesAfter -gt ($row.HandlesBefore+4) -or $row.ThreadsAfter -gt ($row.ThreadsBefore+2) -or $row.PrivateAfter -gt ($row.PrivateBefore+16MB)) { throw 'resource growth screen failed' }
+            } else {
+                $ids=(Wait-Marker $dir 'fault-ready' $p).Split('|')
+                $w=[Diagnostics.Process]::GetProcessById([int]$ids[0]); $null=$w.Handle
+                $g=[Diagnostics.Process]::GetProcessById([int]$ids[1]); $null=$g.Handle
+                $row.FaultBusy=Attempt $other $key
+                if ($row.FaultBusy -ne 10 -or $w.HasExited -or $g.HasExited) { throw 'failed cleanup did not preserve admission' }
+                [IO.File]::WriteAllText((Join-Path $dir 'fault-cleanup'),'ok')
+                if ((Wait-Exit $p 20000) -ne 0 -or !(Test-Path (Join-Path $dir 'fault-terminal'))) { throw 'explicit cleanup failed' }
+                $null=Wait-Exit $w 10000; $null=Wait-Exit $g 10000
+                if ((Test-Path (Join-Path $dir 'worker-completed')) -or (Test-Path (Join-Path $dir 'grandchild-completed')) -or (Test-Path (Join-Path $dir 'release'))) { throw 'unexpected normal completion' }
+                $row.TreeTerminal=$true
+                $w.Dispose(); $w=$null; $g.Dispose(); $g=$null
+            }
+            $row.ReadmissionExit=Attempt $other $key
+            if ($row.ReadmissionExit -ne 0) { throw 'final readmission failed' }
+            $row.Outcome='PASS'
+        } catch { $row.Error=$_.Exception.Message }
+        finally {
+            foreach ($proc in @($p,$w,$g)) {
+                if ($null -ne $proc) { if (!$proc.HasExited) { $proc.Kill(); $null=Wait-Exit $proc 5000 }; $proc.Dispose() }
+            }
+            Remove-Item -LiteralPath $dir -Recurse -Force
+        }
+        $finalTrials += [pscustomobject]$row
+    }
+}
 $recoveryTrials=@()
 foreach ($runtime in @('net48','net8')) {
     $exe=if($runtime -eq 'net48'){$net48}else{$net8}
@@ -289,8 +334,8 @@ foreach ($case in @(
 }
 $hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
 $identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
-$pass=($recoveryTrials.Count -eq 2 -and @($recoveryTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
-$report=[ordered]@{Experiment='P3R-A04-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials;RecoveryTrials=$recoveryTrials}
+$pass=($finalTrials.Count -eq 4 -and @($finalTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $trials.Count -eq 6 -and $recoveryTrials.Count -eq 2 -and @($recoveryTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
+$report=[ordered]@{Experiment='P3R-A05-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials;RecoveryTrials=$recoveryTrials;FinalTrials=$finalTrials}
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
 $report | ConvertTo-Json -Depth 8 | Write-Host
 if (!$pass) { throw 'P3 feasibility incomplete' }
