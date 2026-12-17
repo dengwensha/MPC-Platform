@@ -8,6 +8,21 @@ namespace MPC.Worker.Tests;
 public sealed class ResourceFailureTests
 {
     [Fact]
+    public void ResourceExits_DoNotCollideWithWorkerExitRegistry()
+    {
+        Assert.NotEqual(ResourceFailure.MemoryExitCode, ResourceFailure.StackExitCode);
+        foreach (var field in typeof(WorkerExitCodes).GetFields(
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+        {
+            if (field.FieldType != typeof(int) || !field.IsLiteral) continue;
+            int code = (int)field.GetRawConstantValue()!;
+            Assert.NotEqual(ResourceFailure.MemoryExitCode, code);
+            Assert.NotEqual(ResourceFailure.StackExitCode, code);
+            Assert.Null(ResourceFailure.CodeForExit(code));
+        }
+    }
+
+    [Fact]
     public async Task ManagedOomProducesDedicatedExit()
     {
         Assert.Equal(ResourceFailure.MemoryExitCode,
