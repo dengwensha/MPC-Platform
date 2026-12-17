@@ -1,0 +1,117 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Windows x64 required' }
+$base = Join-Path $PWD 'tools/ci/B6P3/Client/bin/Release'
+$net48 = (Resolve-Path (Join-Path $base 'net48/B6P3.Client.exe')).Path
+$net8 = (Resolve-Path (Join-Path $base 'net8.0/B6P3.Client.exe')).Path
+$out = Join-Path $PWD 'p3-evidence'
+New-Item -ItemType Directory -Path $out -Force | Out-Null
+function Launch([string]$Exe,[string[]]$Arguments) {
+    $si = [Diagnostics.ProcessStartInfo]::new($Exe)
+    $si.UseShellExecute = $false
+    foreach ($arg in $Arguments) { $si.ArgumentList.Add($arg) }
+    $p = [Diagnostics.Process]::Start($si)
+    if ($null -eq $p) { throw 'process start failed' }
+    $null = $p.Handle
+    return $p
+}
+function Wait-Exit($P,[int]$Milliseconds) {
+    if (!$P.WaitForExit($Milliseconds)) { throw "process exit not confirmed: $($P.Id)" }
+    return $P.ExitCode
+}
+function Wait-Marker([string]$Dir,[string]$Name,$Owner) {
+    $path=Join-Path $Dir $Name
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path -LiteralPath $path)) {
+        if ($Owner.HasExited -or $sw.Elapsed.TotalSeconds -gt 30) { throw "marker unavailable: $Name" }
+        Start-Sleep -Milliseconds 20
+    }
+    return (Get-Content -LiteralPath $path -Raw)
+}
+function Attempt([string]$Exe,[string]$Key) {
+    $p=Launch $Exe @('try',$Key)
+    try { return (Wait-Exit $p 15000) }
+    finally {
+        if (!$p.HasExited) { $p.Kill(); $null=Wait-Exit $p 5000 }
+        $p.Dispose()
+    }
+}
+$trials=@()
+foreach ($case in @(
+    @{Mode='normal';Host='net48'},
+    @{Mode='normal';Host='net8'},
+    @{Mode='crash';Host='net48'},
+    @{Mode='crash';Host='net8'},
+    @{Mode='held-handle-recovery';Host='net48'},
+    @{Mode='held-handle-recovery';Host='net8'}
+)) {
+    $key=[Guid]::NewGuid().ToString('N')
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('mpc-p3-'+$key)
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $hostExe=if($case.Host -eq 'net48'){$net48}else{$net8}
+    $otherExe=if($case.Host -eq 'net48'){$net8}else{$net48}
+    $owner=$null; $worker=$null; $grandchild=$null; $observer=$null
+    $row=[ordered]@{Mode=$case.Mode; Host=$case.Host; OtherRuntime=if($case.Host -eq 'net48'){'net8'}else{'net48'}; LibrarySha256=$null; Runtime=$null; ActiveBefore=$null; BreakawayError=$null; BusyExit=$null; RecoveryExit=$null; OldTreeAliveAtRecovery=$null; OwnerExit=$null; WorkerExit=$null; GrandchildExit=$null; ActiveAfterNormal=$null; ReadmissionExit=$null; Outcome='FAIL'; Error=$null}
+    try {
+        $owner=Launch $hostExe @('hold',$key,$dir,$net8)
+        $ready=(Wait-Marker $dir 'host-ready' $owner).Split('|')
+        $worker=[Diagnostics.Process]::GetProcessById([int]$ready[0])
+        $grandchild=[Diagnostics.Process]::GetProcessById([int]$ready[1])
+        $null=$worker.Handle; $null=$grandchild.Handle
+        $row.BreakawayError=[int]$ready[2]
+        $row.ActiveBefore=[int]$ready[3]
+        $row.LibrarySha256=$ready[4]; $row.Runtime=$ready[5]
+        $row.BusyExit=Attempt $otherExe $key
+        if ($row.BusyExit -ne 10 -or $row.ActiveBefore -ne 2 -or $row.BreakawayError -ne 5) { throw 'busy/tree/breakaway check failed' }
+        if ($case.Mode -eq 'normal') {
+            [IO.File]::WriteAllText((Join-Path $dir 'release'),'ok')
+            $row.OwnerExit=Wait-Exit $owner 20000
+            if ($row.OwnerExit -ne 0) { throw 'normal owner exit failed' }
+            $row.ActiveAfterNormal=[int](Get-Content -LiteralPath (Join-Path $dir 'job-empty') -Raw)
+            if ($row.ActiveAfterNormal -ne 0) { throw 'job active count is not zero' }
+        } else {
+            if ($case.Mode -eq 'held-handle-recovery') {
+                $observer=Launch $net8 @('observer',$key,$dir)
+                $null=Wait-Marker $dir 'observer-ready' $observer
+            }
+            # Terminate only the isolated synthetic client; not its children.
+            $owner.Kill()
+            $row.OwnerExit=Wait-Exit $owner 10000
+            if ($case.Mode -eq 'held-handle-recovery') {
+                $row.OldTreeAliveAtRecovery=(!$worker.HasExited -and !$grandchild.HasExited)
+                if (!$row.OldTreeAliveAtRecovery) { throw 'fault injection did not retain old tree' }
+                $row.RecoveryExit=Attempt $otherExe $key
+                if ($row.RecoveryExit -ne 11 -or $worker.HasExited -or $grandchild.HasExited) { throw 'old live job admitted or disappeared' }
+                [IO.File]::WriteAllText((Join-Path $dir 'observer-release'),'ok')
+                if ((Wait-Exit $observer 10000) -ne 0) { throw 'observer release failed' }
+            }
+        }
+        $row.WorkerExit=Wait-Exit $worker 15000
+        $row.GrandchildExit=Wait-Exit $grandchild 15000
+        if ($case.Mode -eq 'normal' -and ($row.WorkerExit -ne 0 -or $row.GrandchildExit -ne 0)) { throw 'normal child exit failed' }
+        if ($case.Mode -ne 'normal' -and ($row.WorkerExit -eq 0 -or $row.GrandchildExit -eq 0)) { throw 'unexpected normal child exit during crash' }
+        # Release our exact process handles before checking named-job destruction.
+        $worker.Dispose(); $worker=$null
+        $grandchild.Dispose(); $grandchild=$null
+        $row.ReadmissionExit=Attempt $otherExe $key
+        if ($row.ReadmissionExit -ne 0) { throw 'readmission after confirmed tree exit failed' }
+        $row.Outcome='PASS'
+    } catch { $row.Error=$_.Exception.Message }
+    finally {
+        foreach($p in @($observer,$owner,$worker,$grandchild)) {
+            if ($null -ne $p) {
+                if (!$p.HasExited) { $p.Kill(); $null=Wait-Exit $p 5000 }
+                $p.Dispose()
+            }
+        }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+    $trials += [pscustomobject]$row
+}
+$hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
+$identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
+$pass=($identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0)
+$report=[ordered]@{Experiment='P3-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, crash after successful assignment; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials}
+$report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
+$report | ConvertTo-Json -Depth 8 | Write-Host
+if (!$pass) { throw 'P3 feasibility incomplete' }
