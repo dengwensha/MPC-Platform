@@ -70,7 +70,8 @@ public sealed class StepImportApplicationService
                         exception.SourceEntityId)
                 });
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            and not InsufficientExecutionStackException)
         {
             return StepImportResult.Failure(
                 new[]

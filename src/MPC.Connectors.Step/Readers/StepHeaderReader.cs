@@ -49,7 +49,8 @@ public sealed class StepHeaderReader : IStepHeaderReader
                 filePath,
                 Encoding.UTF8);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            and not InsufficientExecutionStackException)
         {
             return Failure(
                 code: "STEP_FILE_READ_FAILED",
@@ -123,11 +124,12 @@ public sealed class StepHeaderReader : IStepHeaderReader
             return CadConnectorResult<StepHeaderInfo>
                 .Success(header);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            and not InsufficientExecutionStackException)
         {
             return Failure(
                 code: "STEP_HEADER_PARSE_FAILED",
-                message: exception.Message,
+                message: "STEP header could not be parsed. Check the required header fields.",
                 exceptionType: exception.GetType().Name);
         }
     }

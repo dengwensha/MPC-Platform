@@ -155,6 +155,15 @@ internal sealed class StepImportHostCommand
                     completionResult.FailureType);
             }
 
+            string? resourceCode = ResourceFailure.CodeForExit(completionResult.ExitCode);
+            if (resourceCode is not null)
+            {
+                return StepImportHostCommandResult.Failed(
+                    StepImportHostCommandStatus.WorkerFailed,
+                    ResourceFailure.EnglishMessage(resourceCode),
+                    failureType: resourceCode);
+            }
+
             WorkerOperationResult workerResult;
 
             try

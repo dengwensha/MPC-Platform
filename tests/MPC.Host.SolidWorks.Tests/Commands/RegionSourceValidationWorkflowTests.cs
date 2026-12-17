@@ -264,6 +264,27 @@ public sealed class RegionSourceValidationWorkflowTests
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
 
+    [Theory]
+    [InlineData(ResourceFailure.MemoryCode, "Bellek yetersiz")]
+    [InlineData(ResourceFailure.StackCode, "Model işleme kapasitesi aşıldı")]
+    public void ResourceFailure_ShowsClearTurkishErrorWithoutApproval(string code, string expected)
+    {
+        using (var file = new TempFile())
+        {
+            var interaction = new FakeInteraction { FilePath = file.Path };
+            new RegionSourceValidationWorkflow(interaction, _ =>
+                new RegionSourceValidationHostCommandResult(RegionSourceHostStatus.WorkerFailed, code)).Run();
+            Assert.True(Assert.Single(interaction.Errors));
+            string message = Assert.Single(interaction.Messages);
+            Assert.Equal("Kaynak yüz kontrolü onay üretmedi." + Environment.NewLine +
+                ResourceFailure.TurkishMessage(code), message);
+            Assert.Contains(expected, message);
+            Assert.Contains("Geçerli sonuç oluşturulmadı", message);
+            Assert.Contains(code, message);
+            Assert.DoesNotContain("STEP içe aktarma işlemi tamamlanamadı", message);
+        }
+    }
+
     private static string Worker()
     {
         DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);

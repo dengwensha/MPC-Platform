@@ -1,0 +1,9 @@
+# UX-ERR-01 / N03 bounded change
+
+Owner approved clear, actionable, CAD-independent error messages on 17 December 2026. Use short explanation, no usable result, safe user action and stable reference. Do not expose raw exception messages for these resource failures. Preserve existing English STEP and Turkish source-face interface language. No localization infrastructure or broader error redesign. Future TIME/BUSY/VERIFY codes are proposals only.
+
+N03 four catch boundaries exclude managed OOM and InsufficientExecutionStackException; header parse text sanitized. Worker catches these two exceptions and returns 20/21 without attempting failure-result serialization. Hosts classify only observed completed-process exit, before result read, with no attached result; existing result contracts unchanged. Exit signal is negative evidence only, not proof of a particular OS limit. Native allocation denial, StackOverflowException, process termination and other catch paths remain outside this slice. No retry or cap increase. No new enforcement.
+
+Pinned producer source hashes updated only after exact old normalized hashes verified; diagnostic code/severity inventory and unit precheck unchanged by these edits. Reader and Application changes require independent eligibility-impact review. Tests inject exceptions into Worker boundary rather than exhausting runner memory; Host tests reject even existing success payload on resource exit. No product acceptance, G4/G5 HOLD. Independent review before merge. GitHub only.
+
+SR03-05b clarification: exit 21 classifies an observed InsufficientExecutionStackException, not StackOverflowException. A real stack overflow may terminate the process without this code; no general stack-overflow classification or proactive stack check is introduced. SR03-05c: when a fixed job cap is implemented, revisit the suggestion to close other applications; it cannot raise that cap.

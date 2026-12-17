@@ -79,6 +79,14 @@ internal sealed class RegionSourceValidationHostCommand
                 return new RegionSourceValidationHostCommandResult(
                     RegionSourceHostStatus.ObservationFailed, completion.FailureMessage);
 
+            string? resourceCode = ResourceFailure.CodeForExit(completion.ExitCode);
+            if (resourceCode is not null)
+            {
+                evidence.FailureType = resourceCode;
+                return new RegionSourceValidationHostCommandResult(
+                    RegionSourceHostStatus.WorkerFailed, resourceCode);
+            }
+
             RegionSourceValidationResult result;
             try
             {

@@ -82,7 +82,8 @@ public sealed class StepDataEntityReader
                     filePath,
                     Encoding.UTF8);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            and not InsufficientExecutionStackException)
         {
             return Failure(
                 code:

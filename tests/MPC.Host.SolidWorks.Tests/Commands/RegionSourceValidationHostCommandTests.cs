@@ -412,6 +412,24 @@ public sealed class RegionSourceValidationHostCommandTests
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
 
+    [Theory]
+    [InlineData(ResourceFailure.MemoryExitCode, ResourceFailure.MemoryCode, false)]
+    [InlineData(ResourceFailure.MemoryExitCode, ResourceFailure.MemoryCode, true)]
+    [InlineData(ResourceFailure.StackExitCode, ResourceFailure.StackCode, false)]
+    [InlineData(ResourceFailure.StackExitCode, ResourceFailure.StackCode, true)]
+    public void ResourceExit_RejectsEvenMatchingReplyAndCleansTransport(int exit, string code, bool skipReply)
+    {
+        var launcher = new FakeLauncher { SkipReply = skipReply };
+        var result = Command(launcher, WorkerCompletionResult.Completed(exit))
+            .Execute("worker.exe", Request(), 30000);
+        Assert.Equal(RegionSourceHostStatus.WorkerFailed, result.Status);
+        Assert.Null(result.WorkerResult);
+        // This existing result type carries the stable reference in FailureMessage.
+        Assert.Equal(code, result.FailureMessage);
+        Assert.True(launcher.Execution.Disposed);
+        AssertCleaned(launcher);
+    }
+
     private static void AssertCleaned(FakeLauncher launcher) =>
         Assert.False(Directory.Exists(Path.GetDirectoryName(launcher.RequestPath!)!));
 

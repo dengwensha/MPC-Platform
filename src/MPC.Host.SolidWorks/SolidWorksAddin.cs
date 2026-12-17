@@ -269,6 +269,10 @@ public sealed class SolidWorksAddin :
     private static string CreateFailureMessage(
         StepImportHostCommandResult result)
     {
+        if (result.Status == StepImportHostCommandStatus.WorkerFailed &&
+            result.WorkerResult is null && ResourceFailure.IsKnownCode(result.FailureType))
+            return ResourceFailure.EnglishMessage(result.FailureType!);
+
         if (result.WorkerResult is not null &&
             result.WorkerResult.Diagnostics.Count > 0)
         {

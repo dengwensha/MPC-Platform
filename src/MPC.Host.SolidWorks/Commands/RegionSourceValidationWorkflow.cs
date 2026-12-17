@@ -101,6 +101,10 @@ internal sealed class RegionSourceValidationWorkflow
                 _ => "Yanıt doğrulanamadı."
             };
         }
+        if (result.Status == RegionSourceHostStatus.WorkerFailed &&
+            result.WorkerResult is null && ResourceFailure.IsKnownCode(result.FailureMessage))
+            return ResourceFailure.TurkishMessage(result.FailureMessage!);
+
         return result.Status switch
         {
             RegionSourceHostStatus.InvalidRequest => "Kontrol isteği geçersiz.",
