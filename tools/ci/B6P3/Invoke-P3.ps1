@@ -15,6 +15,18 @@ function Launch([string]$Exe,[string[]]$Arguments) {
     $null = $p.Handle
     return $p
 }
+# Publish control markers only after the writer has closed the temporary file.
+# Same-directory rename prevents readers from seeing a partially written marker.
+function Publish-ControlMarker([string]$Dir,[string]$Name) {
+    $destination=Join-Path $Dir $Name
+    $temporary=Join-Path $Dir ($Name+'.'+[Guid]::NewGuid().ToString('N')+'.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary,'ok')
+        [IO.File]::Move($temporary,$destination)
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    }
+}
 function Wait-Exit($P,[int]$Milliseconds) {
     if (!$P.WaitForExit($Milliseconds)) { throw "process exit not confirmed: $($P.Id)" }
     return $P.ExitCode
@@ -72,7 +84,7 @@ foreach ($runtime in @('net48','net8')) {
                 $g=[Diagnostics.Process]::GetProcessById([int]$ids[1]); $null=$g.Handle
                 $row.FaultBusy=Attempt $other $key
                 if ($row.FaultBusy -ne 10 -or $w.HasExited -or $g.HasExited) { throw 'failed cleanup did not preserve admission' }
-                [IO.File]::WriteAllText((Join-Path $dir 'fault-cleanup'),'ok')
+                Publish-ControlMarker $dir 'fault-cleanup'
                 if ((Wait-Exit $p 20000) -ne 0 -or !(Test-Path (Join-Path $dir 'fault-terminal'))) { throw 'explicit cleanup failed' }
                 $null=Wait-Exit $w 10000; $null=Wait-Exit $g 10000
                 if ((Test-Path (Join-Path $dir 'worker-completed')) -or (Test-Path (Join-Path $dir 'grandchild-completed')) -or (Test-Path (Join-Path $dir 'release'))) { throw 'unexpected normal completion' }
@@ -119,14 +131,14 @@ foreach ($runtime in @('net48','net8')) {
         if ($row.ActiveOldJob -ne 'RECOVERY_PENDING_ACTIVE|2' -or $row.ActiveAdmission -ne 11 -or $row.RepeatedAdmission -ne 11 -or $worker.HasExited -or $grandchild.HasExited) { throw 'active old job quarantine failed' }
         # Explicit test-controller release of the synthetic children only.
         # Keep observer job handle alive after both children finish.
-        [IO.File]::WriteAllText((Join-Path $dir 'release'),'ok')
+        Publish-ControlMarker $dir 'release'
         if ((Wait-Exit $worker 15000) -ne 0 -or (Wait-Exit $grandchild 15000) -ne 0) { throw 'synthetic tree terminal proof failed' }
         $row.EmptyOldJob=Inspect-Recovery $other $key $dir 'empty-inspection'
         $row.EmptyAdmission=Attempt $other $key
         if ($row.EmptyOldJob -ne 'RECOVERY_PENDING_EMPTY|0' -or $row.EmptyAdmission -ne 11) { throw 'empty old job incorrectly reused' }
         $worker.Dispose(); $worker=$null
         $grandchild.Dispose(); $grandchild=$null
-        [IO.File]::WriteAllText((Join-Path $dir 'observer-release'),'ok')
+        Publish-ControlMarker $dir 'observer-release'
         if ((Wait-Exit $observer 10000) -ne 0) { throw 'observer release failed' }
         $row.AfterHandleRelease=Inspect-Recovery $other $key $dir 'absent-inspection'
         if ($row.AfterHandleRelease -ne 'RECHECK_REQUIRED|unknown') { throw 'old job absence not proven' }
@@ -160,7 +172,7 @@ foreach ($runtime in @('net48','net8')) {
         $g=[Diagnostics.Process]::GetProcessById([int]$ids[1]); $null=$g.Handle
         $row.BusyAfterAcquiringThreadExit=Attempt $other $key
         if ($row.BusyAfterAcquiringThreadExit -ne 10) { throw 'mutex ownership lost when caller thread exited' }
-        [IO.File]::WriteAllText((Join-Path $dir 'cross-dispose'),'ok')
+        Publish-ControlMarker $dir 'cross-dispose'
         if ((Wait-Exit $p 30000) -ne 0 -or !(Test-Path (Join-Path $dir 'cross-terminal'))) { throw 'concurrent dispose proof missing' }
         $row.ConcurrentDisposeConfirmed=$true
         $null=Wait-Exit $w 10000; $null=Wait-Exit $g 10000
@@ -229,7 +241,7 @@ foreach ($hostRuntime in @('net48','net8')) {
                     $ready=(Wait-Marker $dir 'host-ready' $owner).Split('|')
                     $grandchild=[Diagnostics.Process]::GetProcessById([int]$ready[1]); $null=$grandchild.Handle
                     # Separate control marker: do not allow child normal completion.
-                    [IO.File]::WriteAllText((Join-Path $dir 'force-owner'),'ok')
+                    Publish-ControlMarker $dir 'force-owner'
                     if ((Wait-Exit $owner 20000) -ne 0 -or !(Test-Path (Join-Path $dir 'forced-terminal'))) { throw 'retained forced proof missing' }
                     $null=Wait-Exit $worker 10000; $null=Wait-Exit $grandchild 10000
                     if ((Test-Path (Join-Path $dir 'worker-completed')) -or (Test-Path (Join-Path $dir 'grandchild-completed'))) { throw 'unexpected normal completion' }
@@ -278,7 +290,7 @@ foreach ($case in @(
         $row.BusyExit=Attempt $otherExe $key
         if ($row.BusyExit -ne 10 -or $row.ActiveBefore -ne 2 -or $row.BreakawayError -ne 5) { throw 'busy/tree/breakaway check failed' }
         if ($case.Mode -eq 'normal') {
-            [IO.File]::WriteAllText((Join-Path $dir 'release'),'ok')
+            Publish-ControlMarker $dir 'release'
             $row.OwnerExit=Wait-Exit $owner 20000
             if ($row.OwnerExit -ne 0) { throw 'normal owner exit failed' }
             $row.ActiveAfterNormal=[int](Get-Content -LiteralPath (Join-Path $dir 'job-empty') -Raw)
@@ -297,7 +309,7 @@ foreach ($case in @(
                 if (!$row.OldTreeAliveAtRecovery) { throw 'fault injection did not retain old tree' }
                 $row.RecoveryExit=Attempt $otherExe $key
                 if ($row.RecoveryExit -ne 11 -or $worker.HasExited -or $grandchild.HasExited) { throw 'old live job admitted or disappeared' }
-                [IO.File]::WriteAllText((Join-Path $dir 'observer-release'),'ok')
+                Publish-ControlMarker $dir 'observer-release'
                 if ((Wait-Exit $observer 10000) -ne 0) { throw 'observer release failed' }
             }
         }
