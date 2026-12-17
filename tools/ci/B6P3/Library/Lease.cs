@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -10,22 +11,33 @@ namespace B6P3.Library
     // Experiment only: cooperative clients in one Windows session, synchronous mutex owner.
     public sealed class Lease : IDisposable
     {
+        // Process-local non-reentrant reservation, keyed by the canonical
+        // Job identity. The named mutex still arbitrates across processes.
+        private static readonly object AdmissionLock = new object();
+        private static readonly HashSet<string> Admissions = new HashSet<string>(StringComparer.Ordinal);
+        private readonly string admissionName;
         private readonly Mutex mutex;
         private IntPtr job;
         private IntPtr worker;
         private bool launchPoisoned;
         private bool disposed;
-        private Lease(Mutex mutex, IntPtr job) { this.mutex = mutex; this.job = job; }
+        private Lease(Mutex mutex, IntPtr job, string admissionName) { this.mutex = mutex; this.job = job; this.admissionName = admissionName; }
         private static string Name(string key) => @"Local\MPC-P3-" + Guid.ParseExact(key, "N").ToString("N");
 
         public static Lease? TryAcquire(string key, out string result)
         {
-            var mutex = new Mutex(false, Name(key) + "-mutex");
+            string name = Name(key);
+            lock (AdmissionLock)
+            {
+                if (!Admissions.Add(name)) { result = "BUSY"; return null; }
+            }
+            Mutex? mutex = null;
             bool owned = false;
             IntPtr job = IntPtr.Zero;
             bool transferred = false;
             try
             {
+                mutex = new Mutex(false, name + "-mutex");
                 try { owned = mutex.WaitOne(0); }
                 catch (AbandonedMutexException) { owned = true; }
                 if (!owned) { result = "BUSY"; return null; }
@@ -50,7 +62,7 @@ namespace B6P3.Library
                 Native.Check(Native.QueryLimits(job, 9, out var read, (uint)Marshal.SizeOf(typeof(Native.ExtendedLimit)), IntPtr.Zero), "query limits");
                 if ((read.Basic.Flags & 0x2000) == 0 || (read.Basic.Flags & 0x1800) != 0)
                     throw new InvalidOperationException("unexpected job flags");
-                var lease = new Lease(mutex, job);
+                var lease = new Lease(mutex, job, name);
                 transferred = true;
                 result = "ADMITTED";
                 return lease;
@@ -59,9 +71,11 @@ namespace B6P3.Library
             {
                 if (!transferred)
                 {
-                    if (job != IntPtr.Zero) Native.CloseHandle(job);
-                    if (owned) mutex.ReleaseMutex();
-                    mutex.Dispose();
+                    // Failed cleanup must not release the local reservation.
+                    if (job != IntPtr.Zero) Native.Check(Native.CloseHandle(job), "close rejected job");
+                    if (owned) mutex!.ReleaseMutex();
+                    mutex?.Dispose();
+                    lock (AdmissionLock) Admissions.Remove(name);
                 }
             }
         }
@@ -173,6 +187,7 @@ namespace B6P3.Library
             mutex.ReleaseMutex();
             mutex.Dispose();
             disposed = true;
+            lock (AdmissionLock) Admissions.Remove(admissionName);
         }
         // Explicit fault injection: only the external experiment observer uses this handle.
         public static IDisposable HoldOldJobForTest(string key)

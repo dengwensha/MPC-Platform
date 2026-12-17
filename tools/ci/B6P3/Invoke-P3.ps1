@@ -38,6 +38,28 @@ function Attempt([string]$Exe,[string]$Key) {
 }
 $trials=@()
 $atomicTrials=@()
+$admissionTrials=@()
+foreach ($runtime in @('net48','net8')) {
+    $exe=if($runtime -eq 'net48'){$net48}else{$net8}
+    $key=[Guid]::NewGuid().ToString('N')
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('mpc-p3r-a02-'+$key)
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $p=$null
+    $row=[ordered]@{Host=$runtime;SameThread=$null;OtherThread=$null;DifferentKey=$null;AfterRelease=$null;Outcome='FAIL';Error=$null}
+    try {
+        $p=Launch $exe @('local-admission',$key,$dir)
+        if ((Wait-Exit $p 20000) -ne 0) { throw 'local admission test failed' }
+        $values=(Get-Content -LiteralPath (Join-Path $dir 'admission-proof') -Raw).Split('|')
+        $row.SameThread=$values[0]; $row.OtherThread=$values[1]; $row.DifferentKey=$values[2]; $row.AfterRelease=$values[3]
+        if ($row.SameThread -ne 'BUSY' -or $row.OtherThread -ne 'BUSY' -or $row.DifferentKey -ne 'ADMITTED' -or $row.AfterRelease -ne 'ADMITTED') { throw 'admission proof mismatch' }
+        $row.Outcome='PASS'
+    } catch { $row.Error=$_.Exception.Message }
+    finally {
+        if ($null -ne $p) { if (!$p.HasExited) { $p.Kill(); $null=Wait-Exit $p 5000 }; $p.Dispose() }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+    $admissionTrials += [pscustomobject]$row
+}
 foreach ($hostRuntime in @('net48','net8')) {
     $hostExe=if($hostRuntime -eq 'net48'){$net48}else{$net8}
     $otherExe=if($hostRuntime -eq 'net48'){$net8}else{$net48}
@@ -172,8 +194,8 @@ foreach ($case in @(
 }
 $hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
 $identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
-$pass=($identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
-$report=[ordered]@{Experiment='P3R-A01-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; same-thread owner only; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials}
+$pass=($admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
+$report=[ordered]@{Experiment='P3R-A02-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; same-thread owner only; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials}
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
 $report | ConvertTo-Json -Depth 8 | Write-Host
 if (!$pass) { throw 'P3 feasibility incomplete' }

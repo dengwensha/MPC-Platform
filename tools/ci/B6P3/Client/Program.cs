@@ -69,6 +69,35 @@ internal static class Program
             return 0;
         }
         string key = args[1];
+        if (mode == "local-admission")
+        {
+            string same, other = "", independent, after;
+            Exception? threadError = null;
+            using (var first = Lease.TryAcquire(key, out string initial))
+            {
+                if (first == null || initial != "ADMITTED") throw new InvalidOperationException("initial admission failed");
+                using (var duplicate = Lease.TryAcquire(key.ToUpperInvariant(), out same))
+                    if (duplicate != null || same != "BUSY") throw new InvalidOperationException("same-thread duplicate admitted");
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        using (var duplicate = Lease.TryAcquire(key, out other))
+                            if (duplicate != null || other != "BUSY") throw new InvalidOperationException("cross-thread duplicate admitted");
+                    }
+                    catch (Exception e) { threadError = e; }
+                }) { IsBackground = true };
+                thread.Start();
+                if (!thread.Join(5000)) throw new TimeoutException("admission must not queue");
+                if (threadError != null) throw new InvalidOperationException("cross-thread admission", threadError);
+                using (var distinct = Lease.TryAcquire(Guid.NewGuid().ToString("N"), out independent))
+                    if (distinct == null || independent != "ADMITTED") throw new InvalidOperationException("distinct key wrongly blocked");
+            }
+            using (var again = Lease.TryAcquire(key, out after))
+                if (again == null || after != "ADMITTED") throw new InvalidOperationException("local reservation not released");
+            Mark(args[2], "admission-proof", string.Join("|", new[] { same, other, independent, after }));
+            return 0;
+        }
         var lease = Lease.TryAcquire(key, out string decision);
         Console.WriteLine(decision);
         if (lease == null) return decision == "BUSY" ? 10 : 11;
