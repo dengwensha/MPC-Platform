@@ -1,0 +1,62 @@
+name: B6 MS07 A02 S02 isolated T3 baseline
+on:
+  push:
+    branches: [experiment/B6-03R03-MS07-S02-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Verify isolated scope
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '79eef5e81cc926bd409406a2db688df850606a9e'
+          $allowed = @('.github/workflows/b6-ms07-s02.yml','tools/ci/B6MS07/B6MS07.csproj','tools/ci/B6MS07/Program.cs','tools/ci/B6MS07/run_baseline.py')
+          $changed = @(git diff --name-only $base HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Scope comparison failed' }
+          if ($changed.Count -ne $allowed.Count -or @($changed | Where-Object { $_ -cnotin $allowed }).Count -ne 0) { throw 'Unexpected change scope' }
+          git diff --exit-code $base HEAD -- src tests
+          if ($LASTEXITCODE -ne 0) { throw 'Product or test source changed' }
+      - name: Prepare pinned corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'ms07-input'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          gh release download ci-inputs-v1 --repo $env:GITHUB_REPOSITORY --pattern p01-real-parts.zip --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Corpus download failed' }
+          $zip = Join-Path $dir 'p01-real-parts.zip'
+          if ((Get-FileHash $zip).Hash -ne '497D4FC9B7DF2D2B5FF93B89FA7AD2B78FD53BA5DDD26DDB85898EF2DBC516DA') { throw 'Corpus hash mismatch' }
+          Expand-Archive $zip (Join-Path $dir 'corpus')
+      - name: Build unchanged Application and isolated probe
+        run: |
+          dotnet build src/MPC.Application/MPC.Application.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Application build failed' }
+          dotnet build tools/ci/B6MS07/B6MS07.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Probe build failed' }
+      - name: Run fresh process baseline
+        run: |
+          Get-ChildItem Env: | Where-Object { $_.Name -match '^(DOTNET_GC|COMPlus_GC|DOTNET_STARTUP_HOOKS)' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+          python tools/ci/B6MS07/run_baseline.py src/MPC.Application/bin/Release/net8.0 tools/ci/B6MS07/bin/Release/net8.0/B6MS07.dll (Join-Path $env:RUNNER_TEMP 'ms07-input/corpus') (Join-Path $env:RUNNER_TEMP 'ms07-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'MS07 baseline incomplete or semantic mismatch' }
+      - name: Preserve summary only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ms07-s02-baseline
+          path: ${{ runner.temp }}/ms07-evidence/MS07.json
+          if-no-files-found: warn
