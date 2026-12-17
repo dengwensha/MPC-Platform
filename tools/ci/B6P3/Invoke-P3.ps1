@@ -39,6 +39,41 @@ function Attempt([string]$Exe,[string]$Key) {
 $trials=@()
 $atomicTrials=@()
 $admissionTrials=@()
+$releaseTrials=@()
+foreach ($runtime in @('net48','net8')) {
+    $exe=if($runtime -eq 'net48'){$net48}else{$net8}
+    $other=if($runtime -eq 'net48'){$net8}else{$net48}
+    $key=[Guid]::NewGuid().ToString('N')
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('mpc-p3r-a03-'+$key)
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $p=$null; $w=$null; $g=$null
+    $row=[ordered]@{Host=$runtime;BusyAfterAcquiringThreadExit=$null;ConcurrentDisposeConfirmed=$false;TreeTerminal=$false;ReadmissionExit=$null;Outcome='FAIL';Error=$null}
+    try {
+        $p=Launch $exe @('cross-thread-release',$key,$dir,$net8)
+        $ids=(Wait-Marker $dir 'cross-ready' $p).Split('|')
+        $w=[Diagnostics.Process]::GetProcessById([int]$ids[0]); $null=$w.Handle
+        $g=[Diagnostics.Process]::GetProcessById([int]$ids[1]); $null=$g.Handle
+        $row.BusyAfterAcquiringThreadExit=Attempt $other $key
+        if ($row.BusyAfterAcquiringThreadExit -ne 10) { throw 'mutex ownership lost when caller thread exited' }
+        [IO.File]::WriteAllText((Join-Path $dir 'cross-dispose'),'ok')
+        if ((Wait-Exit $p 30000) -ne 0 -or !(Test-Path (Join-Path $dir 'cross-terminal'))) { throw 'concurrent dispose proof missing' }
+        $row.ConcurrentDisposeConfirmed=$true
+        $null=Wait-Exit $w 10000; $null=Wait-Exit $g 10000
+        if ((Test-Path (Join-Path $dir 'worker-completed')) -or (Test-Path (Join-Path $dir 'grandchild-completed')) -or (Test-Path (Join-Path $dir 'release'))) { throw 'unexpected normal completion' }
+        $row.TreeTerminal=$true
+        $w.Dispose(); $w=$null; $g.Dispose(); $g=$null
+        $row.ReadmissionExit=Attempt $other $key
+        if ($row.ReadmissionExit -ne 0) { throw 'readmission failed' }
+        $row.Outcome='PASS'
+    } catch { $row.Error=$_.Exception.Message }
+    finally {
+        foreach ($proc in @($p,$w,$g)) {
+            if ($null -ne $proc) { if (!$proc.HasExited) { $proc.Kill(); $null=Wait-Exit $proc 5000 }; $proc.Dispose() }
+        }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+    $releaseTrials += [pscustomobject]$row
+}
 foreach ($runtime in @('net48','net8')) {
     $exe=if($runtime -eq 'net48'){$net48}else{$net8}
     $key=[Guid]::NewGuid().ToString('N')
@@ -194,8 +229,8 @@ foreach ($case in @(
 }
 $hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
 $identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
-$pass=($admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
-$report=[ordered]@{Experiment='P3R-A02-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; same-thread owner only; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials}
+$pass=($releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
+$report=[ordered]@{Experiment='P3R-A03-SYNTHETIC';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net8 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials}
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
 $report | ConvertTo-Json -Depth 8 | Write-Host
 if (!$pass) { throw 'P3 feasibility incomplete' }

@@ -98,6 +98,41 @@ internal static class Program
             Mark(args[2], "admission-proof", string.Join("|", new[] { same, other, independent, after }));
             return 0;
         }
+        if (mode == "cross-thread-release")
+        {
+            Lease? acquired = null;
+            Exception? acquisitionError = null;
+            var acquiring = new Thread(() =>
+            {
+                try
+                {
+                    acquired = Lease.TryAcquire(key, out string d);
+                    if (acquired == null || d != "ADMITTED") throw new InvalidOperationException("admission failed");
+                }
+                catch (Exception e) { acquisitionError = e; }
+            }) { IsBackground = true };
+            acquiring.Start();
+            if (!acquiring.Join(10000) || acquisitionError != null || acquired == null)
+                throw new InvalidOperationException("acquisition thread failed", acquisitionError);
+            using (var held = acquired)
+            {
+                string folder = args[2], exe = args[3];
+                int pid = held.Start(exe, "worker " + Quote(folder) + " " + Quote(exe));
+                var treeIds = WaitMarker(folder, "tree").Split('|');
+                if (pid != int.Parse(treeIds[0]) || held.ActiveProcesses != 2 ||
+                    !held.Contains(int.Parse(treeIds[1]))) throw new InvalidOperationException("tree proof missing");
+                Mark(folder, "cross-ready", treeIds[0] + "|" + treeIds[1]);
+                WaitMarker(folder, "cross-dispose");
+                Exception? firstError = null, secondError = null;
+                var first = new Thread(() => { try { held.Dispose(); } catch (Exception e) { firstError = e; } }) { IsBackground = true };
+                var second = new Thread(() => { try { held.Dispose(); } catch (Exception e) { secondError = e; } }) { IsBackground = true };
+                first.Start(); second.Start();
+                if (!first.Join(15000) || !second.Join(15000) || firstError != null || secondError != null)
+                    throw new InvalidOperationException("cross-thread cleanup failed", firstError ?? secondError);
+                Mark(folder, "cross-terminal", "confirmed");
+            }
+            return 0;
+        }
         var lease = Lease.TryAcquire(key, out string decision);
         Console.WriteLine(decision);
         if (lease == null) return decision == "BUSY" ? 10 : 11;

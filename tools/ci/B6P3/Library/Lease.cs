@@ -8,7 +8,7 @@ using System.Threading;
 
 namespace B6P3.Library
 {
-    // Experiment only: cooperative clients in one Windows session, synchronous mutex owner.
+    // Experiment only: cooperative clients in one Windows session, dedicated mutex owner.
     public sealed class Lease : IDisposable
     {
         // Process-local non-reentrant reservation, keyed by the canonical
@@ -16,12 +16,13 @@ namespace B6P3.Library
         private static readonly object AdmissionLock = new object();
         private static readonly HashSet<string> Admissions = new HashSet<string>(StringComparer.Ordinal);
         private readonly string admissionName;
-        private readonly Mutex mutex;
+        private readonly MutexOwner mutex;
+        private readonly object lifecycle = new object();
         private IntPtr job;
         private IntPtr worker;
         private bool launchPoisoned;
         private bool disposed;
-        private Lease(Mutex mutex, IntPtr job, string admissionName) { this.mutex = mutex; this.job = job; this.admissionName = admissionName; }
+        private Lease(MutexOwner mutex, IntPtr job, string admissionName) { this.mutex = mutex; this.job = job; this.admissionName = admissionName; }
         private static string Name(string key) => @"Local\MPC-P3-" + Guid.ParseExact(key, "N").ToString("N");
 
         public static Lease? TryAcquire(string key, out string result)
@@ -31,15 +32,16 @@ namespace B6P3.Library
             {
                 if (!Admissions.Add(name)) { result = "BUSY"; return null; }
             }
-            Mutex? mutex = null;
+            MutexOwner? mutex = null;
             bool owned = false;
             IntPtr job = IntPtr.Zero;
             bool transferred = false;
+            bool ownerCreated = false;
             try
             {
-                mutex = new Mutex(false, name + "-mutex");
-                try { owned = mutex.WaitOne(0); }
-                catch (AbandonedMutexException) { owned = true; }
+                mutex = new MutexOwner(name + "-mutex");
+                ownerCreated = true;
+                owned = mutex.Owned;
                 if (!owned) { result = "BUSY"; return null; }
                 IntPtr existing = Native.OpenJobObject(4, false, Name(key) + "-job");
                 int openError = Marshal.GetLastWin32Error();
@@ -73,9 +75,8 @@ namespace B6P3.Library
                 {
                     // Failed cleanup must not release the local reservation.
                     if (job != IntPtr.Zero) Native.Check(Native.CloseHandle(job), "close rejected job");
-                    if (owned) mutex!.ReleaseMutex();
-                    mutex?.Dispose();
-                    lock (AdmissionLock) Admissions.Remove(name);
+                    mutex?.Release();
+                    if (ownerCreated) lock (AdmissionLock) Admissions.Remove(name);
                 }
             }
         }
@@ -83,6 +84,13 @@ namespace B6P3.Library
         // No AssignProcessToJobObject fallback on unsupported platforms.
         public int Start(string executable, string arguments, Action<int>? beforeResumeForTest = null,
             bool invalidJobAttributeForTest = false)
+        {
+            lock (lifecycle)
+            {
+                return StartCore(executable, arguments, beforeResumeForTest, invalidJobAttributeForTest);
+            }
+        }
+        private int StartCore(string executable, string arguments, Action<int>? beforeResumeForTest, bool invalidJobAttributeForTest)
         {
             if (disposed || launchPoisoned || worker != IntPtr.Zero) throw new InvalidOperationException("lease cannot launch");
             IntPtr attributes = IntPtr.Zero, jobList = IntPtr.Zero;
@@ -137,6 +145,10 @@ namespace B6P3.Library
         }
         public uint WaitWorkerTerminal(int milliseconds)
         {
+            lock (lifecycle) return WaitWorkerTerminalCore(milliseconds);
+        }
+        private uint WaitWorkerTerminalCore(int milliseconds)
+        {
             if (worker == IntPtr.Zero || milliseconds < 0) throw new InvalidOperationException("missing retained worker");
             uint wait = Native.WaitForSingleObject(worker, checked((uint)milliseconds));
             if (wait != 0) throw new InvalidOperationException("worker terminal proof absent: " + wait);
@@ -147,18 +159,31 @@ namespace B6P3.Library
         {
             get
             {
-                Native.Check(Native.QueryAccounting(job, 1, out var data, (uint)Marshal.SizeOf(typeof(Native.Accounting)), IntPtr.Zero), "query active");
-                return data.Active;
+                lock (lifecycle)
+                {
+                    if (disposed || job == IntPtr.Zero) throw new ObjectDisposedException(nameof(Lease));
+                    Native.Check(Native.QueryAccounting(job, 1, out var data, (uint)Marshal.SizeOf(typeof(Native.Accounting)), IntPtr.Zero), "query active");
+                    return data.Active;
+                }
             }
         }
         public bool Contains(int pid)
         {
+            lock (lifecycle) return ContainsCore(pid);
+        }
+        private bool ContainsCore(int pid)
+        {
+            if (disposed || job == IntPtr.Zero) throw new ObjectDisposedException(nameof(Lease));
             IntPtr handle = Native.OpenProcess(0x1000, false, checked((uint)pid));
             Native.Check(handle != IntPtr.Zero, "open process for membership");
             try { Native.Check(Native.IsProcessInJob(handle, job, out bool member), "membership"); return member; }
             finally { Native.CloseHandle(handle); }
         }
         public void WaitEmpty(int milliseconds)
+        {
+            lock (lifecycle) WaitEmptyCore(milliseconds);
+        }
+        private void WaitEmptyCore(int milliseconds)
         {
             var watch = Stopwatch.StartNew();
             while (ActiveProcesses != 0)
@@ -168,6 +193,10 @@ namespace B6P3.Library
             }
         }
         public void Dispose()
+        {
+            lock (lifecycle) DisposeCore();
+        }
+        private void DisposeCore()
         {
             if (disposed) return;
             // A failed proof is not converted into admission release.
@@ -184,10 +213,57 @@ namespace B6P3.Library
             }
             Native.Check(Native.CloseHandle(job), "close job");
             job = IntPtr.Zero;
-            mutex.ReleaseMutex();
-            mutex.Dispose();
+            mutex.Release();
             disposed = true;
             lock (AdmissionLock) Admissions.Remove(admissionName);
+        }
+        // Dedicated owner retains named mutex until terminal cleanup is proven.
+        private sealed class MutexOwner
+        {
+            private readonly ManualResetEventSlim ready = new ManualResetEventSlim(false);
+            private readonly ManualResetEventSlim release = new ManualResetEventSlim(false);
+            private readonly Thread thread;
+            private Exception? error;
+            private bool owned;
+            internal bool Owned => owned;
+            internal MutexOwner(string name)
+            {
+                thread = new Thread(() =>
+                {
+                    try
+                    {
+                        using (var m = new Mutex(false, name))
+                        {
+                            try { owned = m.WaitOne(0); }
+                            catch (AbandonedMutexException) { owned = true; }
+                            ready.Set();
+                            if (owned)
+                            {
+                                release.Wait();
+                                m.ReleaseMutex();
+                            }
+                        }
+                    }
+                    catch (Exception e) { error = e; }
+                    finally { ready.Set(); }
+                }) { IsBackground = true, Name = "MPC-P3-MutexOwner" };
+                thread.Start();
+                if (!ready.Wait(5000))
+                    throw new TimeoutException("mutex owner startup unconfirmed");
+                if (error != null)
+                {
+                    thread.Join();
+                    ready.Dispose(); release.Dispose();
+                    throw new InvalidOperationException("mutex owner startup failed", error);
+                }
+            }
+            internal void Release()
+            {
+                release.Set();
+                if (!thread.Join(5000)) throw new TimeoutException("mutex release unconfirmed");
+                if (error != null) throw new InvalidOperationException("mutex release failed", error);
+                ready.Dispose(); release.Dispose();
+            }
         }
         // Explicit fault injection: only the external experiment observer uses this handle.
         public static IDisposable HoldOldJobForTest(string key)
