@@ -155,6 +155,21 @@ public sealed class StepImportHostCommandTests
         AssertTransportDeleted(launcher);
     }
 
+    [Theory]
+    [InlineData(ResourceFailure.MemoryExitCode, ResourceFailure.MemoryCode)]
+    [InlineData(ResourceFailure.StackExitCode, ResourceFailure.StackCode)]
+    public void Execute_ResourceExitRejectsEvenExistingSuccessPayload(int exit, string code)
+    {
+        var launcher = CreateStartedLauncher(writeSuccessfulResult: true);
+        var result = CreateCommand(launcher, WorkerCompletionResult.Completed(exit)).Execute(CreateRequest());
+        Assert.Equal(StepImportHostCommandStatus.WorkerFailed, result.Status);
+        Assert.False(result.IsSuccessful);
+        Assert.Null(result.WorkerResult);
+        Assert.Equal(code, result.FailureType);
+        Assert.Equal(ResourceFailure.EnglishMessage(code), result.FailureMessage);
+        AssertTransportDeleted(launcher);
+    }
+
     private static StepImportHostCommand CreateCommand(
         FakeLauncher launcher,
         WorkerCompletionResult completionResult)
