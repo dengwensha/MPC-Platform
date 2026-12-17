@@ -44,10 +44,16 @@ try:
                 for i in range(5):
                     control,_=run(app,i,"control")
                     profile,phases=run(profile_app,i,"profile")
-                    equal=semantic(control)==semantic(profile)==semantic(historical)
-                    equal &= control["ReaderAssemblySha256"]==profile["ReaderAssemblySha256"] and control["ApplicationAssemblySha256"]!=profile["ApplicationAssemblySha256"]
-                    equal &= control["InputSha256"]==expected["InputSha256"] and control["RecordCount"]==expected["RecordCount"]
-                    case["Trials"].append({"Iteration":i+1,"Equivalent":equal,"Control":control["Measurement"],"Profile":profile["Measurement"],"Phases":phases,"TargetStatus":control["TargetStatus"]})
+                    c,p,h=semantic(control),semantic(profile),semantic(historical)
+                    def differences(a,b):
+                        return sorted(k for k in a.keys()|b.keys() if k not in a or k not in b or a[k]!=b[k])
+                    checks={"ControlVsProfileFields":differences(c,p),"ControlVsHistoryFields":differences(c,h),
+                        "ReaderBinaryEqual":control["ReaderAssemblySha256"]==profile["ReaderAssemblySha256"],
+                        "ApplicationBinaryDifferent":control["ApplicationAssemblySha256"]!=profile["ApplicationAssemblySha256"],
+                        "InputAndCountEqual":control["InputSha256"]==expected["InputSha256"] and control["RecordCount"]==expected["RecordCount"]}
+                    equal=not checks["ControlVsProfileFields"] and not checks["ControlVsHistoryFields"] and all(checks[k] for k in ("ReaderBinaryEqual","ApplicationBinaryDifferent","InputAndCountEqual"))
+                    if not equal:print("EQUIVALENCE",name,i+1,json.dumps(checks,sort_keys=True),flush=True)
+                    case["Trials"].append({"Iteration":i+1,"Equivalent":equal,"Checks":checks,"Control":control["Measurement"],"Profile":profile["Measurement"],"Phases":phases,"TargetStatus":control["TargetStatus"]})
                 case_ok=all(x["Equivalent"] for x in case["Trials"]) and digest(source)==expected["InputSha256"]
                 case["Outcome"]="PASS" if case_ok else "FAIL"
                 ok &= case_ok
