@@ -1,0 +1,43 @@
+name: B6 MS07 A02 S01 measurement infrastructure
+on:
+  push:
+    branches: [experiment/B6-03R03-MS07-T3-optimization]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Verify isolated scope
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '324b1981edac7a2cfd007787499b4ea39980ac46'
+          $allowed = @('.github/workflows/b6-ms07-s01.yml','tools/ci/B6P2R/Hook/Hook.csproj','tools/ci/B6P2R/Hook/StartupHook.cs','tools/ci/B6P2R/Runner/Program.cs','tools/ci/B6P2R/Runner/Runner.csproj')
+          $changed = @(git diff --name-only $base HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Scope comparison failed' }
+          if ($changed.Count -ne $allowed.Count -or @($changed | Where-Object { $_ -cnotin $allowed }).Count -ne 0) { throw 'Unexpected change scope' }
+          git diff --exit-code $base HEAD -- src tests
+          if ($LASTEXITCODE -ne 0) { throw 'Product or test source changed' }
+      - name: Build unchanged Worker and imported tools
+        run: |
+          dotnet build src/MPC.Worker/MPC.Worker.csproj -c Release -p:Platform=x64 --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+          dotnet build tools/ci/B6P2R/Runner/Runner.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Runner build failed' }
+          dotnet build tools/ci/B6P2R/Hook/Hook.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Hook build failed' }
+      - name: Scope result
+        run: |
+          Write-Host 'MS07-A02-S01 BUILD_ONLY; no T3 measurement or product acceptance'
