@@ -1,0 +1,41 @@
+# B6-ADR-R01-004 — Integrity Gate Architecture (C4)
+Date: 2026-12-17 Europe/Istanbul. R00 PROPOSED; owner and independent Senior acceptance pending. DOCS ONLY.
+Start 3f989cf6ad70ce9e63a8fcb98502bb946b3a5ce3; main 3dc27076e226f02edf8e44ffab9de879bd965d2e.
+Sources: ER01/TM01 ER-08; MD01; Senior F06; #141; ADR-R01-001/002/003 (proposed).
+
+## Verified baseline
+Pinned main source/blob identities:
+- src/MPC.Application/Inventory/InventoryPolicy.cs f0842f42bfaff2c3dac384c7896a3a5a2eec6772: InventoryDecision private constructor, nested InventoryEvidenceGate sole issuer by design; neutral policy returns data. Same-session ownership checked.
+- src/MPC.Application/Inventory/TargetObservation.cs 3fc78aacea7b783ed4cc5cdb723bcffa479959a2: TargetDecision private constructor and nested TargetEvidenceGate; revision, owner, inventory, binding and compatibility checks. TargetBoundOnly is explicitly not combined eligibility.
+- src/MPC.Host.SolidWorks/MPC.Host.SolidWorks.csproj 191ec66bb668c0edec782f2c78b709ddad4ea4b4: net48 x64, SOLIDWORKS interop, project reference Contracts only.
+- src/MPC.Worker/MPC.Worker.csproj d07e41eb55d2f8388521b11a75461647548ef667: net8 x64 executable, Application and Contracts references.
+- src/MPC.Contracts/MPC.Contracts.csproj dbf6f254d5fe8508df53e7fb58c94a64b63f1e11: netstandard2.0, no project references.
+- src/MPC.Application/MPC.Application.csproj 29722111b72ab64245d66f599727d6a081851afd: net8; Connectors, Connectors.Step, Geometry, Mapping, Mapping.Step, Topology; no Host or Contracts project reference.
+- docs/reviews/Tooling/M2-Coverage-Header-Unit-Gate-Design.md bc58bf68d7ca861a5a7681a21ea8654d17679a4c: proposed single Application issuer, same-session proofs, revision binding, consumer enforcement; not implementation approval.
+No IntegrityGate search hits on default branch; not proof of absence in all history. Existing RegionSourceGate provenance only, not manufacturing readiness. Existing private constructors are application invariants, not a security sandbox; full issuer path audit remains required.
+
+## Proposed placement: two authorities, one final guarded publication boundary
+1. Domain eligibility remains in MPC.Application inside Worker: authentic same-session evidence and existing restricted issuers; future combined gate only when separately approved with complete required inventory/header/unit/target/coverage and evaluator-specific policy. Preserve all independent reasons, severity, revisions, direct A1 and domain C1 restrictions. No caller flags, JSON-rehydrated proof, reflection/test bypass or public minting path. TargetBoundOnly/InventoryClear/SourceLinkMatched do not imply Ready. Do not introduce an actual combined evaluator or authorize manufacturing in this slice.
+2. Resource supervision and final Integrity Gate (guarded capture publication) outside Worker, in CAD-independent runtime/supervisor boundary: own admission, containment, observed exit, resource evidence, transport identity and atomic terminal disposition. Candidate result from Worker is data, not final authorization. Gate combines affirmative resource/termination proof and valid domain result for the explicitly requested operation. No accepted result until all conditions pass. C1 resident and commit criteria independently assessed if approved; C2/C3 failure and lifecycle rules mandatory if approved.
+3. Contracts stays neutral wire DTO/version definitions, no OS handles, SOLIDWORKS, proof issuer or trusted approval boolean. Worker projects do not reference Host or supervisor; core does not depend on OS adapter. Host and future standalone client use same runtime boundary via versioned IPC candidate; net48 must not directly reference net8 assembly. Proposed logical MPC.Runtime supervisor (net8 out-of-process candidate) and Windows adapter behind interface; no project creation, package, TFM or IPC schema locked until small feasibility slice and approval. Compare shared netstandard2.0 library alternative only if identical admission/security/lifecycle semantics and compatibility can be proven; do not copy supervisor into each client.
+4. One authoritative publication capability in runtime, restricted creation path, scoped to request ID, operation, policy/contract revision, captured source identity, Worker/build provenance and exact candidate bytes/digest; no replay or cross-session promotion. Consumers receive only validated published output for guarded operation. A DTO/digest alone is not authentication or proof; define trusted local IPC endpoint/process identity, access controls, isolated transport, result size bound and anti-replay protocol in later design. Threat scope cooperating supported clients; no claim hostile same-user/admin/reflection resistance. Untrusted client or unsupported direct execution cannot be an authorized product path; audit all supported entry points and guard against legacy routing downgrade. Existing unrelated legacy operations unchanged; no assertion that all existing public core APIs are inaccessible.
+5. Runtime authority owns admission through safe cleanup per C3; do not publish from Worker, Host UI, test helpers, external probes or a second supervisor. If publication and cleanup are separate, terminal status immutable and permit held until safe. Failure or missing proof blocks; no retry/fallback/cap increase. Host may render accepted DTO only; no local override.
+6. Minimum intervention: first source/architecture guard tests and non-enforcing measurement instrumentation in separately scoped slices; then feasibility for Windows containment/denial detection, cross-client admission/crash recovery, final peak evidence, net48 IPC and restricted publication. No limit-enforcing product code before four design gaps accepted and feasibility blockers resolved. Preserve historical artifacts and #147 draft.
+
+## Draft verification candidates (all NOT RUN)
+VM-C4-01 project/effective assembly dependency scan: SOLIDWORKS confined to host; no Host/OS adapter dependency in canonical core; no circular dependency.
+VM-C4-02 net48 Host and net8 standalone use one runtime authority, compatible transport; no net48->net8 direct assembly ref.
+VM-C4-03 all guarded consumer paths require runtime publication; direct Worker output, legacy routing, forged flags and diagnostic/probe outputs rejected.
+VM-C4-04 domain private issuer/return-path/reflection guard including all Application wrappers and neutral policy; no public minting or new friend bypass.
+VM-C4-05 same-session ownership and revision/target/evaluator binding; cross-session same-hash and stale proof rejected; preserve C1/A1 semantics.
+VM-C4-06 valid domain result + missing/failed resource proof => reject; valid resource proof + blocked/missing domain => reject.
+VM-C4-07 request/operation/policy/build/candidate identity mismatch, replay and malformed/oversized candidate => reject.
+VM-C4-08 trusted IPC/process identity, transport ACL/isolation and unsupported peer/routing failure; no claim security beyond explicit threat model.
+VM-C4-09 cancel/timeout/late result/duplicate publication race => immutable one terminal decision; cleanup/admission ownership preserved.
+VM-C4-10 legacy AnalyzeModel/ValidateRegionSource compatibility, unchanged enum values; TargetBoundOnly and SourceLinkMatched never upgraded to manufacturing readiness.
+VM-C4-11 Linux/Windows platform abstraction and unsupported containment fail closed; no silent fallback; Windows actual Worker verification separately required.
+VM-C4-12 complete affirmative proofs for declared operation => one published result only; no blanket M2/CAM/NC approval.
+IDs provisional; exact procedure and expected evidence to be finalized in VM register. No implementation or execution.
+
+## Disposition
+F06 proposed resolution, not CLOSED. C1–C4 drafts now available, owner/Senior decisions pending; proposed runtime placement and IPC are not approved implementation. Open blockers: metric/enforcement feasibility, denial detection, admission scope/crash recovery, deadlines, trust/transport protocol and exhaustive issuer/consumer path audit. F01/F02/F07 and T3 remain open. Physical NOT RUN; #147 DO NOT MERGE; M2/production NO-GO. No source/test/workflow/main changes, no local/build/CI execution. Next: consolidated decision register, verification matrix and gate criteria, then independent review.
