@@ -1,0 +1,58 @@
+name: B6 P2-R current Worker baseline (experiment)
+on:
+  push:
+    branches: [experiment/B6-03R03-P2R-worker-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Prepare pinned corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'p2r-input'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          gh release download ci-inputs-v1 --repo $env:GITHUB_REPOSITORY --pattern p01-real-parts.zip --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Corpus download failed' }
+          $zip = Join-Path $dir 'p01-real-parts.zip'
+          if ((Get-FileHash $zip).Hash -ne '497D4FC9B7DF2D2B5FF93B89FA7AD2B78FD53BA5DDD26DDB85898EF2DBC516DA') { throw 'Corpus hash mismatch' }
+          Expand-Archive $zip (Join-Path $dir 'corpus')
+          $input = @(Get-ChildItem (Join-Path $dir 'corpus') -Recurse -File -Filter 'P01-R03-CurvedSurfaces.STEP')
+          if ($input.Count -ne 1 -or (Get-FileHash $input[0].FullName).Hash -ne '319DD894747CAF95AC1100C6283B55C014D40AEAC4ECCC00EF54648ADF9AEA12') { throw 'R03 identity mismatch' }
+          "P2R_INPUT=$($input[0].FullName)" | Add-Content $env:GITHUB_ENV
+      - name: Build unchanged Worker and isolated measurement tools
+        run: |
+          dotnet build src/MPC.Worker/MPC.Worker.csproj -c Release -p:Platform=x64 --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+          dotnet build tools/ci/B6P2R/Runner/Runner.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Runner build failed' }
+          dotnet build tools/ci/B6P2R/Hook/Hook.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Hook build failed' }
+      - name: Measure eight fresh Worker processes
+        run: |
+          $worker = (Resolve-Path 'src/MPC.Worker/bin/x64/Release/net8.0/MPC.Worker.exe').Path
+          $hook = (Resolve-Path 'tools/ci/B6P2R/Hook/bin/Release/net8.0/Hook.dll').Path
+          $runner = (Resolve-Path 'tools/ci/B6P2R/Runner/bin/Release/net8.0/Runner.exe').Path
+          & $runner $worker $env:P2R_INPUT $hook (Join-Path $env:RUNNER_TEMP 'p2r-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'P2R baseline incomplete or different result' }
+      - name: Preserve measurement summary only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p2r-worker-baseline-${{ github.run_id }}
+          path: ${{ runner.temp }}/p2r-evidence/P2R.json
+          if-no-files-found: warn
