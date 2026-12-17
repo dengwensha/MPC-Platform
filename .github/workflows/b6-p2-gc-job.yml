@@ -1,0 +1,29 @@
+name: B6 P2 Windows Job GC interaction
+on:
+  push:
+    branches: [experiment/B6-03R03-MS03-P2-gc-job]
+permissions:
+  contents: read
+jobs:
+  p2:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build isolated net8 probe
+        run: dotnet build tools/ci/B6P2/B6P2.csproj -c Release --warnaserror
+      - name: Run P2 synthetic comparison
+        shell: pwsh
+        run: |
+          & ./tools/ci/B6P2/bin/Release/net8.0/B6P2.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve P2 raw evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b6-p2-evidence
+          path: p2-evidence/
+          if-no-files-found: error
