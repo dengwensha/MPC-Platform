@@ -42,6 +42,7 @@ internal static class Program
         if (mode == "grandchild")
         {
             WaitMarker(args[1], "release");
+            Mark(args[1], "grandchild-completed", "normal");
             return 0;
         }
         if (mode == "worker")
@@ -54,6 +55,7 @@ internal static class Program
                 Mark(dir, "tree", Process.GetCurrentProcess().Id + "|" + child.Id + "|" + breakawayError);
                 WaitMarker(dir, "release");
                 if (!child.WaitForExit(10000) || child.ExitCode != 0) throw new InvalidOperationException("grandchild exit failed");
+                Mark(dir, "worker-completed", "normal");
             }
             return 0;
         }

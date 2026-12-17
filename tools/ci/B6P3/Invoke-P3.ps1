@@ -51,7 +51,7 @@ foreach ($case in @(
     $hostExe=if($case.Host -eq 'net48'){$net48}else{$net8}
     $otherExe=if($case.Host -eq 'net48'){$net8}else{$net48}
     $owner=$null; $worker=$null; $grandchild=$null; $observer=$null
-    $row=[ordered]@{Mode=$case.Mode; Host=$case.Host; OtherRuntime=if($case.Host -eq 'net48'){'net8'}else{'net48'}; LibrarySha256=$null; Runtime=$null; ActiveBefore=$null; BreakawayError=$null; BusyExit=$null; RecoveryExit=$null; OldTreeAliveAtRecovery=$null; OwnerExit=$null; WorkerExit=$null; GrandchildExit=$null; ActiveAfterNormal=$null; ReadmissionExit=$null; Outcome='FAIL'; Error=$null}
+    $row=[ordered]@{Mode=$case.Mode; Host=$case.Host; OtherRuntime=if($case.Host -eq 'net48'){'net8'}else{'net48'}; LibrarySha256=$null; Runtime=$null; ActiveBefore=$null; BreakawayError=$null; BusyExit=$null; RecoveryExit=$null; OldTreeAliveAtRecovery=$null; OwnerExit=$null; WorkerExit=$null; GrandchildExit=$null; ActiveAfterNormal=$null; ReadmissionExit=$null; WorkerCompleted=$null; GrandchildCompleted=$null; ReleaseIssued=$null; Outcome='FAIL'; Error=$null}
     try {
         $owner=Launch $hostExe @('hold',$key,$dir,$net8)
         $ready=(Wait-Marker $dir 'host-ready' $owner).Split('|')
@@ -75,6 +75,7 @@ foreach ($case in @(
                 $null=Wait-Marker $dir 'observer-ready' $observer
             }
             # Terminate only the isolated synthetic client; not its children.
+            if ($owner.HasExited -or $worker.HasExited -or $grandchild.HasExited) { throw 'tree not live immediately before forced owner exit' }
             $owner.Kill()
             $row.OwnerExit=Wait-Exit $owner 10000
             if ($case.Mode -eq 'held-handle-recovery') {
@@ -88,8 +89,17 @@ foreach ($case in @(
         }
         $row.WorkerExit=Wait-Exit $worker 15000
         $row.GrandchildExit=Wait-Exit $grandchild 15000
-        if ($case.Mode -eq 'normal' -and ($row.WorkerExit -ne 0 -or $row.GrandchildExit -ne 0)) { throw 'normal child exit failed' }
-        if ($case.Mode -ne 'normal' -and ($row.WorkerExit -eq 0 -or $row.GrandchildExit -eq 0)) { throw 'unexpected normal child exit during crash' }
+        $row.WorkerCompleted=Test-Path -LiteralPath (Join-Path $dir 'worker-completed')
+        $row.GrandchildCompleted=Test-Path -LiteralPath (Join-Path $dir 'grandchild-completed')
+        $row.ReleaseIssued=Test-Path -LiteralPath (Join-Path $dir 'release')
+        if ($case.Mode -eq 'normal') {
+            if ($row.WorkerExit -ne 0 -or $row.GrandchildExit -ne 0 -or !$row.WorkerCompleted -or !$row.GrandchildCompleted -or !$row.ReleaseIssued) { throw 'normal completion proof missing' }
+        } else {
+            # Kill-on-close does not promise nonzero exit codes. Exact retained handles
+            # must signal, the controller must never issue release, and neither
+            # child may reach its explicit normal-completion marker.
+            if ($row.OwnerExit -eq 0 -or $row.ReleaseIssued -or $row.WorkerCompleted -or $row.GrandchildCompleted) { throw 'unexpected normal completion during crash' }
+        }
         # Release our exact process handles before checking named-job destruction.
         $worker.Dispose(); $worker=$null
         $grandchild.Dispose(); $grandchild=$null
