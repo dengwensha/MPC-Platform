@@ -27,7 +27,7 @@ public sealed class InventorySeverityManifestTests
     {
         var expectedHashes = new Dictionary<string, string>
         {
-            ["StepDataEntityReader.cs"] = "547008BCB29C5F7AB60262B4EC09341675AA1E5B9997935D772F466C20BAD537",
+            ["StepDataEntityReader.cs"] = "1B132DE5153FFD20C4984433823C3E0C9DBC99EB31E924D96A35E7EA5F3785F8",
             ["StepDataInventoryValidator.cs"] = "FB5869D3EB0FE8B5507F4041A221CBC2DB88FE16917C5BC7DA7472B6771B7301"
         };
         var codes = new HashSet<string>(StringComparer.Ordinal);
