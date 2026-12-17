@@ -1,0 +1,27 @@
+name: B6 P3-R A01 atomic launch (experiment)
+on:
+  push:
+    branches: [experiment/B6-03R03-P3R-A01-atomic-launch]
+permissions:
+  contents: read
+jobs:
+  p3:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build common library and both client runtimes
+        run: dotnet build tools/ci/B6P3/Client/B6P3.Client.csproj -c Release --warnaserror
+      - name: Run P3 isolated process tree trials
+        shell: pwsh
+        run: ./tools/ci/B6P3/Invoke-P3.ps1
+      - name: Preserve P3 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: b6-p3-evidence
+          path: p3-evidence/
+          if-no-files-found: error
