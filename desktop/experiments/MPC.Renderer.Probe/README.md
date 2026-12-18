@@ -69,3 +69,76 @@ This is a color-presence and disappearance test, not a golden pixel equality
 test, full geometry verification, or proof of physical hardware acceleration.
 The 30-second timeout bounds both frame and image verification. Manual
 interactive mode remains unchanged; only automatic CI hides the cube.
+
+## A04 — Renderer adoption gate (VERIFY / evidence hardening)
+
+Reviewed start: `10665376bf3d094d772964adcc0cbad874021f65`.
+A03 exact-head CI 50250789922, artifact 17205368013: Release and locked
+all-package audit PASS, WARP / Level_11_0, 5 frames, 12 source/reported
+triangles, 884 x 561 images, 63,228 positive blue pixels versus 411 hidden
+(central 61,285 versus 0). This is feasibility evidence, not GPU or product
+acceptance. The PR diff remains confined to this probe and its workflow.
+
+### Package and lifecycle gate
+
+The fixed graph contains 22 packages. Nine explicitly declare MIT, five carry
+an embedded license file (HelixToolkit family), six SharpDX 4.2.0 packages and
+two Microsoft legacy packages (NETStandard.Library 1.6.1 and
+Microsoft.NETCore.Platforms 1.1.0) declare only a license URL.
+SharpDX upstream is MIT and development/maintenance ended in March 2019:
+- https://github.com/sharpdx/SharpDX/blob/master/LICENSE
+- https://github.com/sharpdx/SharpDX/blob/master/README.md
+- https://www.nuget.org/packages/HelixToolkit.Wpf.SharpDX/3.1.2
+- https://www.nuget.org/packages/NETStandard.Library/1.6.1
+- https://www.nuget.org/packages/Microsoft.NETCore.Platforms/1.1.0
+- https://github.com/dotnet/core/blob/main/license-information.md
+- https://github.com/dotnet/core/issues/9658 (reported historical license URL ambiguity; not authoritative license terms)
+
+Source repository terms alone do not establish all package-version or binary
+redistribution terms. In particular, do not silently relabel the two legacy
+Microsoft packages as MIT. New inventory fields record discovered package
+license/notice files (relative path, SHA-256, byte count, text up to 256 KiB)
+and selected compile/runtime/native/build asset groups from project.assets.json.
+Missing evidence and file sizes over the limit require follow-up. Selected
+assets are not a final publish manifest. Before product distribution, reconcile
+all 22 exact package versions with actual publish assets, exact terms and
+required notices; obtain explicit acceptance of maintenance and distribution
+risks. NuGet audit success is not a promise of future security maintenance.
+
+### Conditional design recommendation (not product authorization)
+
+Retain Helix as a replaceable experiment candidate. A future renderer-neutral
+mesh and viewport contract must not expose Helix, SharpDX, WPF, DirectX or
+GPU-specific objects; Core owns canonical B-Rep, not render state. Only the
+adapter may depend on graphics libraries. Product adoption remains HOLD until
+license/package review, lifecycle risk acceptance and physical GPU verification
+pass. No product package references, lock changes, Core changes or merging of
+this experiment are authorized by this record.
+
+### Deferred physical GPU verification protocol
+
+Run on the reviewed commit with the exact nested SDK and Windows desktop
+runtime, on a real interactive Windows graphics session (not headless CI):
+```powershell
+dotnet --version
+dotnet restore MPC.Renderer.Probe.csproj --source https://api.nuget.org/v3/index.json --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+dotnet build MPC.Renderer.Probe.csproj -c Release --no-restore --warnaserror
+$env:MPC_RENDER_EVIDENCE_DIR = Join-Path $env:TEMP ("mpc-render-evidence-" + [guid]::NewGuid())
+New-Item -ItemType Directory $env:MPC_RENDER_EVIDENCE_DIR | Out-Null
+dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --ci |
+    Tee-Object -FilePath (Join-Path $env:MPC_RENDER_EVIDENCE_DIR "render.log")
+$LASTEXITCODE
+```
+Stop after any failing command. Capture reviewed commit, SDK, OS, GPU model,
+driver version, adapter identity and driver type, feature level, both PNGs and
+render log. Require exit 0, both render/pixel gates, graphics adapter evidence
+consistent with actual hardware (not WARP/software), and feature level 11.0
+or higher. If hardware identity cannot be tied to the active renderer, HOLD.
+Separately run interactive mode and observe cube rotation, zoom, window resizing,
+and clean closure; repeat open/close three times and record errors or visible
+artefacts. This is a smoke protocol, not a capacity or performance baseline.
+Do not execute on the owner's machine until the owner schedules that test.
+
+A04 CI verifies the enhanced evidence collector and repeats the unchanged
+probe gates. Physical acceptance, exact distribution review and final product
+decision remain explicitly pending even if CI is green.

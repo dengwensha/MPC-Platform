@@ -44,6 +44,53 @@ $rows = @(
             $licenseFilePresent = if ($licenseType -eq 'file') {
                 Test-Path -LiteralPath (Join-Path $packageRoot $licenseValue) -PathType Leaf
             } else { $null }
+            # Preserve exact package notice evidence, not an inferred license.
+            $noticeFiles = @(
+                foreach ($relative in $library.Value.files) {
+                    $name = [System.IO.Path]::GetFileName($relative)
+                    if ($relative -ne $licenseValue -and $name -notmatch '^(license|licence|copying|copyright|notice|third[-_. ]?party[-_. ]?notices?)([._-].*)?$') {
+                        continue
+                    }
+                    $root = [System.IO.Path]::GetFullPath($packageRoot).TrimEnd([char[]]@('\', '/')) + [System.IO.Path]::DirectorySeparatorChar
+                    $path = [System.IO.Path]::GetFullPath((Join-Path $root $relative))
+                    if (-not $path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        throw "Notice path escapes restored package: $id/$version"
+                    }
+                    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                        throw "Listed notice file missing: $id/$version/$relative"
+                    }
+                    $fileInfo = Get-Item -LiteralPath $path
+                    [ordered]@{
+                        path = $relative
+                        sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+                        bytes = $fileInfo.Length
+                        text = if ($fileInfo.Length -le 262144) { Get-Content -LiteralPath $path -Raw } else { $null }
+                    }
+                }
+            )
+            if ($licenseType -eq 'file' -and (-not $licenseFilePresent -or
+                @($noticeFiles | Where-Object { $_.path -eq $licenseValue }).Count -ne 1)) {
+                throw "Declared license file lacks inventory evidence: $id/$version"
+            }
+            $assetsTarget = $assets.targets.PSObject.Properties[$target.Name]
+            if ($null -eq $assetsTarget) {
+                throw "Missing restored target: $($target.Name)"
+            }
+            $assetPackage = $assetsTarget.Value.PSObject.Properties["$id/$version"]
+            if ($null -eq $assetPackage) {
+                throw "Missing resolved target package: $id/$version"
+            }
+            $assetGroups = [ordered]@{}
+            foreach ($kind in @('compile', 'runtime', 'native', 'runtimeTargets', 'build', 'buildTransitive')) {
+                $group = $assetPackage.Value.PSObject.Properties[$kind]
+                $assetGroups[$kind] = @(
+                    if ($null -ne $group) {
+                        foreach ($asset in $group.Value.PSObject.Properties) {
+                            if ($asset.Name -notmatch '(^|/)_\._$') { $asset.Name }
+                        }
+                    }
+                )
+            }
             [ordered]@{
                 target = $target.Name
                 package = $id
@@ -52,11 +99,13 @@ $rows = @(
                 licenseType = $licenseType
                 license = $licenseValue
                 licenseFilePresent = $licenseFilePresent
+                noticeFiles = $noticeFiles
+                selectedAssets = $assetGroups
                 legacyLicenseUrl = if ($null -ne $legacyUrl) { $legacyUrl.InnerText } else { $null }
             }
         }
     }
 )
 
-$rows | ConvertTo-Json -Depth 5 -AsArray | Set-Content -LiteralPath $OutputPath -Encoding utf8
-Write-Host "Recorded $($rows.Count) package license metadata rows; legal and product approval remain open."
+$rows | ConvertTo-Json -Depth 9 -AsArray | Set-Content -LiteralPath $OutputPath -Encoding utf8
+Write-Host "Recorded $($rows.Count) package license metadata/notice/asset rows; legal and product approval remain open."
