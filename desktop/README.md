@@ -19,6 +19,32 @@ Root commands continue to select the unchanged root SDK.
 
 The separate Desktop Foundation CI builds the WPF application and verifies
 that its output and dependency manifest exist without MPC runtime dependencies.
-A CI build does not prove that a window opens on physical hardware. Actual
-window interaction, MVVM, viewport, application contracts, and Core integration
+A CI build does not prove that a window opens on physical hardware. Actual physical window interaction, MVVM, viewport, application contracts, and Core integration
 remain follow-up gates. No product acceptance is claimed.
+
+## S02 — First working Desktop window
+
+The separate Windows CI publishes a framework-dependent x64 candidate and
+launches that exact executable. The smoke test observes an MPC-titled
+responding main window within 30 seconds, captures process working set and
+private memory, requests a normal window close, and requires exit code zero
+within 10 seconds. Forced cleanup is never considered a PASS.
+
+The startup value is time to observed responding window (100 ms polling);
+the memory readings are single process snapshots, not peak/resident budget
+acceptance or a physical GPU benchmark. The 30/10 second limits are smoke
+timeouts, not product performance targets. Evidence records the reviewed head
+and checkout commit separately. A noninteractive runner may block window
+observation; such a failure must not be reported as a verified startup.
+
+For a later physical smoke test, download the successful workflow artifact
+`mpc-desktop-win-x64-framework-dependent`, extract all its files to a folder,
+and run `MPC.Desktop.exe` on Windows x64 with the .NET 10 Windows Desktop
+Runtime installed. No SDK is needed for the published application. This is
+an unsigned development candidate, not an installer or production release.
+Open, resize, minimize/restore and close the window normally; record observed
+behavior, runtime version and machine configuration. Do not bypass Windows
+security warnings. Physical acceptance remains pending until observed.
+
+The `mpc-desktop-window-evidence` artifact contains the smoke result.
+No geometry, MVVM, renderer or Core changes are included in S02.
