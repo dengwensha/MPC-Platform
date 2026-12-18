@@ -7,6 +7,7 @@ on:
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
+      - 'desktop/experiments/MPC.StepMesh.Probe.Tests/**'
       - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
@@ -229,7 +230,10 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           global-json-file: global.json
-      - name: Build and run Application regression including guarded T001 mesh
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and run isolated Application regression
         run: |
           $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
           $actual = (dotnet --version).Trim()
@@ -239,10 +243,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Application test restore failed." }
           dotnet build $project -c Release --no-restore --warnaserror
           if ($LASTEXITCODE -ne 0) { throw "Application test build failed." }
+          dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal" --logger "trx;LogFileName=application-isolated.trx" --results-directory $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
+          [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "application-isolated.trx") -Raw
+          $c = $trx.TestRun.ResultSummary.Counters
+          if ($c.total -ne "548" -or $c.executed -ne "548" -or $c.passed -ne "548") { throw "Expected 548 isolated Application cases." }
+          $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
+          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
+          $csproj = Get-Content $project -Raw
+          if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
+          Write-Host "APPLICATION_TEST_ISOLATION_PASS 548/548"
+      - name: Build and run separate net10 STEP mesh proof
+        run: |
           $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
           $env:MPC_STEP_MESH_EVIDENCE_DIR = $evidence
-          dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal"
-          if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
+          Push-Location desktop/experiments/MPC.StepMesh.Probe.Tests
+          try {
+            $expected = (Get-Content ../../global.json -Raw | ConvertFrom-Json).sdk.version
+            $actual = (dotnet --version).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected experimental SDK: $actual" }
+            $project = "MPC.StepMesh.Probe.Tests.csproj"
+            dotnet restore $project
+            if ($LASTEXITCODE -ne 0) { throw "Mesh test restore failed." }
+            dotnet build $project -c Release --no-restore --warnaserror
+            if ($LASTEXITCODE -ne 0) { throw "Mesh test build failed." }
+            dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal" --logger "trx;LogFileName=step-mesh-isolated.trx" --results-directory $env:RUNNER_TEMP
+            if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
+            [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
+            $c = $trx.TestRun.ResultSummary.Counters
+            if ($c.total -ne "2" -or $c.executed -ne "2" -or $c.passed -ne "2") { throw "Expected exactly two isolated mesh cases." }
+            $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
+            foreach ($name in @("MPC.Application.Tests", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
+              if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 2/2"
+          } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
           $fixture = "tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
@@ -358,10 +393,14 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
       - name: Verify guarded geometry equivalence for LF and CRLF
+        working-directory: desktop/experiments/MPC.StepMesh.Probe.Tests
         run: |
           set -euo pipefail
-          project=tests/MPC.Application.Tests/MPC.Application.Tests.csproj
+          project=MPC.StepMesh.Probe.Tests.csproj
           dotnet restore "$project"
           dotnet build "$project" -c Release --no-restore --warnaserror
           dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"

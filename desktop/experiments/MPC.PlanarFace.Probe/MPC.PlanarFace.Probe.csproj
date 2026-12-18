@@ -10,4 +10,7 @@
     <ProjectReference Include="../../../src/MPC.Topology/MPC.Topology.csproj" />
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MPC.StepMesh.Probe.Tests" />
+  </ItemGroup>
 </Project>

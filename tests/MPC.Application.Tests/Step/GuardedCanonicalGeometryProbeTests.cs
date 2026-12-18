@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using MPC.Application.Step;
 using MPC.Connectors.Results;
 using MPC.Connectors.Step.Parsing;
@@ -11,9 +10,6 @@ using MPC.Connectors.Step.Validation;
 using MPC.Geometry.Primitives;
 using MPC.Mapping;
 using MPC.Mapping.Step;
-using MPC.Mesh.Contract;
-using MPC.PlanarFace.Probe;
-using MPC.Topology;
 using MPC.Topology.Primitives;
 
 namespace MPC.Application.Tests.Step;
@@ -147,139 +143,11 @@ public sealed class GuardedCanonicalGeometryProbeTests
         Assert.Throws<InvalidDataException>(() => Extract(Encoding.UTF8.GetBytes("not a STEP document")));
     }
 
-    [Fact]
-    public void T001_GuardedCanonicalSolidProducesMillimetreRenderMesh()
-    {
-        byte[] bytes = File.ReadAllBytes(GoldenPath);
-        ProbeResult result = Extract(bytes); // actual same-capture guard and assembly
-        var produced = PlanarSolidTessellator.Create(result.Assembly.Solid, Guid.NewGuid());
-        MeshSnapshot raw = produced.Mesh;
-        Assert.Equal(MeshLengthUnit.UnitlessSynthetic, raw.Unit);
-        // The synthetic algorithm did not change coordinates. Only this
-        // fixture test, after the actual mm/rad admission guard, binds mm
-        // metadata to the validated source. No general unit converter.
-        var mesh = new MeshSnapshot(raw.Revision, MeshLengthUnit.Millimetre, raw.Frame,
-            raw.Positions.ToArray(), raw.TriangleIndices.ToArray(),
-            raw.Normals.ToArray(), raw.FaceIndices.ToArray());
-        Assert.Equal(MeshCoordinateFrame.RightHandedZUp, mesh.Frame);
-        Assert.Equal(24, mesh.Positions.Count);
-        Assert.Equal(24, mesh.Normals.Count);
-        Assert.Equal(12, mesh.TriangleCount);
-        Assert.Equal(36, mesh.TriangleIndices.Count);
-        Assert.Equal(12, mesh.FaceIndices.Count);
-        Assert.Equal(6, produced.CanonicalFaceIds.Count);
-        Assert.Equal(-50d, mesh.Bounds.Minimum.X, 9);
-        Assert.Equal(-40d, mesh.Bounds.Minimum.Y, 9);
-        Assert.Equal(0d, mesh.Bounds.Minimum.Z, 9);
-        Assert.Equal(50d, mesh.Bounds.Maximum.X, 9);
-        Assert.Equal(40d, mesh.Bounds.Maximum.Y, 9);
-        Assert.Equal(20d, mesh.Bounds.Maximum.Z, 9);
-
-        var identities = produced.CanonicalFaceIds.Select((id, ordinal) =>
-        {
-            var link = Assert.Single(result.SourceFaces, pair => pair.Value.Id == id);
-            return new { Ordinal = ordinal, CanonicalFaceId = id, SourceFaceId = link.Key };
-        }).ToArray();
-        Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal),
-            identities.Select(row => row.SourceFaceId).OrderBy(id => id, StringComparer.Ordinal));
-        foreach (var row in identities)
-            Assert.Equal(2, mesh.FaceIndices.Count(i => i == row.Ordinal));
-
-        double area = 0, volume = 0;
-        var anchor = mesh.Positions[0];
-        for (int i = 0; i < mesh.TriangleCount; i++)
-        {
-            int ai = mesh.TriangleIndices[3*i], bi = mesh.TriangleIndices[3*i+1], ci = mesh.TriangleIndices[3*i+2];
-            var a = mesh.Positions[ai]; var b = mesh.Positions[bi]; var c = mesh.Positions[ci];
-            var associatedFace = result.SourceFaces[identities[mesh.FaceIndices[i]].SourceFaceId];
-            var faceVertices = associatedFace.OuterLoop.EdgeUses.Select(use => use.StartVertex.Position)
-                .Select(point => new MeshPoint(point.X, point.Y, point.Z)).ToHashSet();
-            Assert.Contains(a, faceVertices);
-            Assert.Contains(b, faceVertices);
-            Assert.Contains(c, faceVertices);
-            var cross = Cross(Subtract(b, a), Subtract(c, a));
-            var plane = Assert.IsType<Plane3D>(associatedFace.Surface);
-            double sign = associatedFace.Orientation == FaceOrientation.Forward ? 1 : -1;
-            var expectedNormal = new MeshPoint(sign*plane.Normal.X, sign*plane.Normal.Y, sign*plane.Normal.Z);
-            Assert.Equal(expectedNormal, mesh.Normals[ai]);
-            Assert.Equal(expectedNormal, mesh.Normals[bi]);
-            Assert.Equal(expectedNormal, mesh.Normals[ci]);
-            Assert.True(Dot(cross, expectedNormal) > 0);
-            Assert.True(Dot(expectedNormal, Subtract(a, new MeshPoint(0,0,10))) > 0);
-            area += Math.Sqrt(Dot(cross, cross)) / 2;
-            volume += Dot(Subtract(a,anchor), Cross(Subtract(b,anchor), Subtract(c,anchor))) / 6;
-        }
-        Assert.Equal(23200d, area, 7);
-        Assert.Equal(160000d, volume, 7);
-
-        // Optional CI-owned output, never the production import result or
-        // a trusted public transfer format. Write only after every assertion.
-        string? directory = Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-            var evidence = new
-            {
-                SchemaVersion = 1, mesh.Revision, SourceSha256 = result.Fingerprint,
-                SourceRoot = result.Root, LengthUnit = mesh.Unit.ToString(), Frame = mesh.Frame.ToString(),
-                mesh.Positions, mesh.TriangleIndices, mesh.Normals, mesh.FaceIndices,
-                Faces = identities, mesh.Bounds, Area = area, SignedVolume = volume
-            };
-            string json = JsonSerializer.Serialize(evidence, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(Path.Combine(directory, "t001-step-mesh.json"), json);
-        }
-    }
-
-    [Fact]
-    public void T001_LineEndingsPreserveGuardedGeometry()
-    {
-        // Latin-1 is a byte-preserving view, not a STEP encoding assumption.
-        // Change only line-ending bytes, never normalize the admitted source hash.
-        string lf = Encoding.Latin1.GetString(File.ReadAllBytes(GoldenPath))
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.DoesNotContain('\r', lf);
-        byte[] lfBytes = Encoding.Latin1.GetBytes(lf);
-        byte[] crlfBytes = Encoding.Latin1.GetBytes(lf.Replace("\n", "\r\n", StringComparison.Ordinal));
-        ProbeResult a = Extract(lfBytes);
-        ProbeResult b = Extract(crlfBytes);
-        Assert.Equal(Convert.ToHexString(SHA256.HashData(lfBytes)), a.Fingerprint);
-        Assert.Equal(Convert.ToHexString(SHA256.HashData(crlfBytes)), b.Fingerprint);
-        Assert.NotEqual(a.Fingerprint, b.Fingerprint);
-        Assert.Equal("#63", a.Root);
-        Assert.Equal(a.Root, b.Root);
-        Assert.Equal(6, a.Assembly.Topology.Faces.Count);
-        Assert.Equal(a.Assembly.Topology.Faces.Count, b.Assembly.Topology.Faces.Count);
-        Assert.Equal(12, a.Assembly.Topology.Edges.Count);
-        Assert.Equal(a.Assembly.Topology.Edges.Count, b.Assembly.Topology.Edges.Count);
-        Assert.Equal(8, a.Assembly.Topology.Vertices.Count);
-        Assert.Equal(a.Assembly.Topology.Vertices.Count, b.Assembly.Topology.Vertices.Count);
-        Assert.Equal(a.Assembly.Topology.Loops.Count, b.Assembly.Topology.Loops.Count);
-
-        var ma = PlanarSolidTessellator.Create(a.Assembly.Solid, Guid.NewGuid());
-        var mb = PlanarSolidTessellator.Create(b.Assembly.Solid, Guid.NewGuid());
-        Assert.Equal(12, ma.Mesh.TriangleCount);
-        Assert.Equal(ma.Mesh.TriangleCount, mb.Mesh.TriangleCount);
-        Assert.Equal(ma.Mesh.Positions.ToArray(), mb.Mesh.Positions.ToArray());
-        Assert.Equal(ma.Mesh.TriangleIndices.ToArray(), mb.Mesh.TriangleIndices.ToArray());
-        Assert.Equal(ma.Mesh.Normals.ToArray(), mb.Mesh.Normals.ToArray());
-        Assert.Equal(ma.Mesh.FaceIndices.ToArray(), mb.Mesh.FaceIndices.ToArray());
-        string[] SourceIds(ProbeResult result, SolidMeshResult mesh) =>
-            mesh.CanonicalFaceIds.Select(id =>
-                Assert.Single(result.SourceFaces, pair => pair.Value.Id == id).Key).ToArray();
-        string[] ids = SourceIds(a, ma);
-        Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal), ids.OrderBy(id => id, StringComparer.Ordinal));
-        Assert.Equal(ids, SourceIds(b, mb));
-    }
-
-    private static MeshPoint Subtract(MeshPoint a, MeshPoint b) => new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
-    private static MeshPoint Cross(MeshPoint a, MeshPoint b) =>
-        new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);
-    private static double Dot(MeshPoint a, MeshPoint b) => a.X*b.X+a.Y*b.Y+a.Z*b.Z;
-
-    private sealed record ProbeResult(string Fingerprint, string Root,
+    // Test-assembly-only access for the isolated net10 mesh proof.
+    internal sealed record ProbeResult(string Fingerprint, string Root,
         CanonicalTopologyAssemblyResult Assembly, IReadOnlyDictionary<string, Face> SourceFaces);
 
-    private static ProbeResult Extract(byte[] captured)
+    internal static ProbeResult Extract(byte[] captured)
     {
         // Fixture-only byte bound, not a product memory policy. Both header
         // and inventory use this same private capture, not a mutable path.
