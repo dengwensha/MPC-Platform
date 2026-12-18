@@ -75,6 +75,7 @@ sw.Stop();
 Console.WriteLine($"PLANAR_FACE_OBSERVATION repetitions=1000 elapsed_ms={sw.Elapsed.TotalMilliseconds:F3}");
 Console.WriteLine($"MPC_PLANAR_FACE_PASS {passed}/28");
 Require(passed == 28);
+SolidProbeCases.Run();
 
 void Check(string name, Action test)
 {
