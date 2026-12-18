@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Numerics;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HelixToolkit;
 using HelixToolkit.Geometry;
@@ -33,6 +35,15 @@ internal static class Program
 
     private static int Run(bool automatic)
     {
+        var evidenceDirectory = automatic
+            ? Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR")
+                ?? throw new InvalidOperationException("Missing MPC_RENDER_EVIDENCE_DIR for automatic image verification.")
+            : null;
+        if (evidenceDirectory is not null)
+        {
+            Directory.CreateDirectory(evidenceDirectory);
+        }
+
         var app = new Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -85,6 +96,9 @@ internal static class Program
         var frames = 0;
         Exception? renderError = null;
         var observed = false;
+        var imageVerified = false;
+        PixelEvidence? cubeImage = null;
+        var hiddenAtFrame = 0;
         viewport.OnRendered += (_, _) => Interlocked.Increment(ref frames);
         viewport.RenderExceptionOccurred += (_, e) =>
         {
@@ -120,15 +134,48 @@ internal static class Program
                     featureLevel = effects.Device?.FeatureLevel.ToString(),
                     elapsedMs = elapsed.ElapsedMilliseconds
                 }));
-                if (automatic)
+                if (automatic && evidenceDirectory is not null)
                 {
-                    timer.Stop();
-                    window.Close();
+                    try
+                    {
+                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, "cube.png"));
+                        hiddenAtFrame = Volatile.Read(ref frames);
+                        cube.IsRendering = false;
+                        viewport.RenderHost?.InvalidateRender();
+                    }
+                    catch (Exception captureError)
+                    {
+                        Interlocked.CompareExchange(ref renderError, captureError, null);
+                    }
                 }
             }
-            else if (!observed && automatic && elapsed.ElapsedMilliseconds >= 30000)
+            else if (automatic && evidenceDirectory is not null && cubeImage is not null &&
+                !imageVerified && Volatile.Read(ref frames) > hiddenAtFrame && !cube.SceneNode.Visible)
             {
-                Console.Error.WriteLine("No attached, renderable cube frame observed within 30 seconds.");
+                try
+                {
+                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, "empty.png"));
+                    VerifyImages(cubeImage, emptyImage);
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        result = "PIXEL_SMOKE_PASS",
+                        cube = cubeImage,
+                        empty = emptyImage
+                    }));
+                    imageVerified = true;
+                }
+                catch (Exception captureError)
+                {
+                    Console.Error.WriteLine(captureError);
+                    Interlocked.CompareExchange(ref renderError, captureError, null);
+                }
+
+                timer.Stop();
+                window.Close();
+            }
+            else if (automatic && elapsed.ElapsedMilliseconds >= 30000)
+            {
+                Console.Error.WriteLine("Reference frame or image control not verified within 30 seconds.");
                 timer.Stop();
                 window.Close();
             }
@@ -136,11 +183,79 @@ internal static class Program
         window.Closed += (_, _) => timer.Stop();
         timer.Start();
         app.Run(window);
-        if (Volatile.Read(ref renderError) is not null || (automatic && !observed))
+        if (Volatile.Read(ref renderError) is not null || (automatic && (!observed || !imageVerified)))
         {
             return 1;
         }
 
         return 0;
     }
+
+    private static PixelEvidence Capture(Viewport3DX viewport, string path)
+    {
+        var bitmap = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(viewport)
+            ?? throw new InvalidOperationException("DirectX back-buffer capture returned no bitmap.");
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using (var stream = File.Create(path))
+        {
+            encoder.Save(stream);
+        }
+
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        var width = converted.PixelWidth;
+        var height = converted.PixelHeight;
+        if (width < 100 || height < 100)
+        {
+            throw new InvalidOperationException("Captured viewport is unexpectedly small.");
+        }
+
+        var stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        converted.CopyPixels(pixels, stride, 0);
+        var bluePixels = 0;
+        var centerBluePixels = 0;
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var offset = y * stride + x * 4;
+                var blue = pixels[offset];
+                var green = pixels[offset + 1];
+                var red = pixels[offset + 2];
+                if (blue < 45 || blue <= red + 30 || blue <= green + 30)
+                {
+                    continue;
+                }
+
+                bluePixels++;
+                if (x >= width / 4 && x < 3 * width / 4 && y >= height / 4 && y < 3 * height / 4)
+                {
+                    centerBluePixels++;
+                }
+            }
+        }
+
+        return new PixelEvidence(width, height, bluePixels, centerBluePixels);
+    }
+
+    private static void VerifyImages(PixelEvidence cube, PixelEvidence empty)
+    {
+        if (cube.Width != empty.Width || cube.Height != empty.Height)
+        {
+            throw new InvalidOperationException("Positive and negative captures have different dimensions.");
+        }
+
+        var totalPixels = (long)cube.Width * cube.Height;
+        if (cube.BluePixels < totalPixels / 100 || cube.CenterBluePixels < totalPixels / 200)
+        {
+            throw new InvalidOperationException($"Reference cube has insufficient central blue pixels: {cube}.");
+        }
+        if (empty.BluePixels > totalPixels / 1000 || cube.BluePixels <= 10L * empty.BluePixels)
+        {
+            throw new InvalidOperationException($"Hidden-cube control still contains unexpected blue pixels: {empty}.");
+        }
+    }
+
+    private sealed record PixelEvidence(int Width, int Height, int BluePixels, int CenterBluePixels);
 }

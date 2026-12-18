@@ -48,3 +48,24 @@ or legacy license information requires review; a metadata inventory is
 not a legal opinion or distribution approval. The A01 build and frame
 gate are unchanged. Physical hardware, image/pixel verification, license
 review and product adoption are still open.
+
+## A03 — Back-buffer image smoke and hidden-cube control
+
+A02 exact head `40d968a91678ab610667ad382c27852015dcd2c7` passed CI
+50247514680, with 22/22 license rows captured (9 MIT expressions, 5 license
+files, 8 legacy URL-only metadata entries). Distribution review remains open.
+The locked graph and application code outside the probe are unchanged.
+
+The automatic test now captures the actual Helix DirectX back buffer into
+`cube.png` after the existing frame gate. It hides only the blue cube, waits
+for a subsequent frame, then captures `empty.png` with identical camera,
+lighting and background. A bounded BGRA32 pixel smoke requires the blue cube
+to occupy at least 1% of image pixels, including central pixels numbering at
+least 0.5% of the image. The hidden-cube image must have no more than 0.1%
+blue pixels and over tenfold reduction relative to the positive image.
+Both PNGs and measured counts are emitted as CI evidence.
+
+This is a color-presence and disappearance test, not a golden pixel equality
+test, full geometry verification, or proof of physical hardware acceleration.
+The 30-second timeout bounds both frame and image verification. Manual
+interactive mode remains unchanged; only automatic CI hides the cube.
