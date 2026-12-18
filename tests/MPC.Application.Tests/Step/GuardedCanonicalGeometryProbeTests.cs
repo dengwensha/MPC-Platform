@@ -230,6 +230,47 @@ public sealed class GuardedCanonicalGeometryProbeTests
         }
     }
 
+    [Fact]
+    public void T001_LineEndingsPreserveGuardedGeometry()
+    {
+        // Latin-1 is a byte-preserving view, not a STEP encoding assumption.
+        // Change only line-ending bytes, never normalize the admitted source hash.
+        string lf = Encoding.Latin1.GetString(File.ReadAllBytes(GoldenPath))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', lf);
+        byte[] lfBytes = Encoding.Latin1.GetBytes(lf);
+        byte[] crlfBytes = Encoding.Latin1.GetBytes(lf.Replace("\n", "\r\n", StringComparison.Ordinal));
+        ProbeResult a = Extract(lfBytes);
+        ProbeResult b = Extract(crlfBytes);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(lfBytes)), a.Fingerprint);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(crlfBytes)), b.Fingerprint);
+        Assert.NotEqual(a.Fingerprint, b.Fingerprint);
+        Assert.Equal("#63", a.Root);
+        Assert.Equal(a.Root, b.Root);
+        Assert.Equal(6, a.Assembly.Topology.Faces.Count);
+        Assert.Equal(a.Assembly.Topology.Faces.Count, b.Assembly.Topology.Faces.Count);
+        Assert.Equal(12, a.Assembly.Topology.Edges.Count);
+        Assert.Equal(a.Assembly.Topology.Edges.Count, b.Assembly.Topology.Edges.Count);
+        Assert.Equal(8, a.Assembly.Topology.Vertices.Count);
+        Assert.Equal(a.Assembly.Topology.Vertices.Count, b.Assembly.Topology.Vertices.Count);
+        Assert.Equal(a.Assembly.Topology.Loops.Count, b.Assembly.Topology.Loops.Count);
+
+        var ma = PlanarSolidTessellator.Create(a.Assembly.Solid, Guid.NewGuid());
+        var mb = PlanarSolidTessellator.Create(b.Assembly.Solid, Guid.NewGuid());
+        Assert.Equal(12, ma.Mesh.TriangleCount);
+        Assert.Equal(ma.Mesh.TriangleCount, mb.Mesh.TriangleCount);
+        Assert.Equal(ma.Mesh.Positions.ToArray(), mb.Mesh.Positions.ToArray());
+        Assert.Equal(ma.Mesh.TriangleIndices.ToArray(), mb.Mesh.TriangleIndices.ToArray());
+        Assert.Equal(ma.Mesh.Normals.ToArray(), mb.Mesh.Normals.ToArray());
+        Assert.Equal(ma.Mesh.FaceIndices.ToArray(), mb.Mesh.FaceIndices.ToArray());
+        string[] SourceIds(ProbeResult result, SolidMeshResult mesh) =>
+            mesh.CanonicalFaceIds.Select(id =>
+                Assert.Single(result.SourceFaces, pair => pair.Value.Id == id).Key).ToArray();
+        string[] ids = SourceIds(a, ma);
+        Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal), ids.OrderBy(id => id, StringComparer.Ordinal));
+        Assert.Equal(ids, SourceIds(b, mb));
+    }
+
     private static MeshPoint Subtract(MeshPoint a, MeshPoint b) => new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
     private static MeshPoint Cross(MeshPoint a, MeshPoint b) =>
         new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);

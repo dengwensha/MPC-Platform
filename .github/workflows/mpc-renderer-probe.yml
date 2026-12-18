@@ -244,3 +244,116 @@ jobs:
           path: ${{ runner.temp }}/step-mesh-evidence/
           if-no-files-found: error
           retention-days: 30
+
+  source-fingerprint-audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Audit exact Git blob and checkout bytes without changing fixture policy
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          def git(*args, data=None):
+              return subprocess.check_output(["git", *args], input=data)
+
+          fixture = "tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          blob_id = git("rev-parse", "HEAD:" + fixture).decode().strip()
+          blob = git("cat-file", "blob", blob_id)
+          if git("hash-object", "--stdin", data=blob).decode().strip() != blob_id:
+              raise SystemExit("Git blob identity mismatch.")
+          if blob_id != "5eed707292c78111daed517613eec98eb7bcfff0":
+              raise SystemExit("Reviewed T001 blob changed.")
+          lf = blob.replace(b"\r\n", b"\n")
+          if b"\r" in lf or blob != lf or not lf.count(b"\n"):
+              raise SystemExit("Expected reviewed LF-only STEP blob.")
+          crlf = lf.replace(b"\n", b"\r\n")
+          working = pathlib.Path(fixture).read_bytes()
+          if working not in (lf, crlf):
+              raise SystemExit("Checkout differs beyond line endings.")
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest().upper()
+
+          renderer = pathlib.Path("desktop/experiments/MPC.Renderer.Probe/StepMeshEvidence.cs").read_text(encoding="utf-8")
+          pin = re.search(r'SourceFingerprint = "([0-9A-F]{64})";', renderer)
+          if not pin or pin.group(1) != sha(crlf) or pin.group(1) == sha(blob):
+              raise SystemExit("UI-F01 hypothesis not reproduced; inspect before changing any pin.")
+          fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
+                           if p.lower().endswith((".step", ".stp"))]
+          references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
+                                      capture_output=True, check=False)
+          if references.returncode not in (0, 1):
+              raise SystemExit("Cannot inventory fixture references.")
+          config = subprocess.run(["git", "config", "--get", "core.autocrlf"], capture_output=True, check=False)
+          evidence = {
+              "runner": os.environ["RUNNER_OS"],
+              "checkout_commit": git("rev-parse", "HEAD").decode().strip(),
+              "pull_request_head": os.environ["MPC_AUDIT_HEAD"],
+              "fixture": fixture, "git_blob_id": blob_id,
+              "blob_bytes": len(blob), "blob_sha256": sha(blob),
+              "lf_sha256": sha(lf), "crlf_sha256": sha(crlf),
+              "checkout_sha256": sha(working),
+              "checkout_eol": "LF" if working == lf else "CRLF",
+              "renderer_pin": pin.group(1),
+              "core_autocrlf": config.stdout.decode().strip() or "unset",
+              "attributes": git("check-attr", "text", "eol", "--", fixture).decode().splitlines(),
+              "tracked_step_paths": fixture_paths,
+              "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
+          }
+          output = pathlib.Path(os.environ["RUNNER_TEMP"], "step-source-audit")
+          output.mkdir(exist_ok=True)
+          (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
+          print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; historical pin matches CRLF only")
+          PY
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+        env:
+          MPC_AUDIT_HEAD: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Verify guarded geometry equivalence for LF and CRLF
+        run: |
+          set -euo pipefail
+          project=tests/MPC.Application.Tests/MPC.Application.Tests.csproj
+          dotnet restore "$project"
+          dotnet build "$project" -c Release --no-restore --warnaserror
+          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
+          python - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"], "source-audit.trx")).getroot()
+          counters = root.find(".//{*}Counters")
+          if counters is None or any(counters.get(key) != "1" for key in ("total", "executed", "passed")):
+              raise SystemExit("Expected exactly one executed and passed equivalence test.")
+          print("STEP_EOL_EQUIVALENCE_TEST_PASS 1/1")
+          PY
+          git diff --check
+          test -z "$(git status --porcelain)"
+      - name: Preserve source audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-step-source-audit-${{ matrix.os }}
+          path: ${{ runner.temp }}/step-source-audit/
+          if-no-files-found: error
+          retention-days: 30
