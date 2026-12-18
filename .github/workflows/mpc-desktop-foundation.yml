@@ -1,0 +1,86 @@
+name: MPC Desktop Foundation
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/mpc-desktop-foundation.yml'
+      - 'Directory.Build.props'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/mpc-desktop-foundation.yml'
+      - 'Directory.Build.props'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop-build:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Verify independent SDK
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Desktop SDK mismatch: $actual vs $expected" }
+          Write-Host "Desktop SDK: $actual"
+      - name: Build isolated Release application
+        run: |
+          dotnet build MPC.Desktop.sln -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Desktop Release build failed." }
+      - name: Verify application artifact and isolation
+        run: |
+          $output = "MPC.Desktop/bin/Release/net10.0-windows"
+          foreach ($name in @("MPC.Desktop.exe", "MPC.Desktop.dll", "MPC.Desktop.deps.json", "MPC.Desktop.runtimeconfig.json")) {
+            if (-not (Test-Path (Join-Path $output $name) -PathType Leaf)) { throw "Missing artifact: $name" }
+          }
+          $deps = Get-Content (Join-Path $output "MPC.Desktop.deps.json") -Raw | ConvertFrom-Json
+          $unexpected = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -notlike 'MPC.Desktop/*' })
+          if ($unexpected.Count -ne 0) { throw "Unexpected dependencies: $unexpected" }
+          Write-Host "PASS: standalone Desktop artifacts and dependency manifest."
+      - name: Verify minimum MVVM notification and actual WPF binding
+        run: |
+          dotnet build tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "MVVM smoke harness build failed." }
+          dotnet run --project tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { throw "MVVM smoke checks failed." }
+      - name: Publish Windows x64 physical-test candidate
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "mpc-desktop-win-x64"
+          dotnet publish MPC.Desktop/MPC.Desktop.csproj -c Release -r win-x64 --self-contained false -o $output --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed." }
+          foreach ($name in @("MPC.Desktop.exe", "MPC.Desktop.dll", "MPC.Desktop.deps.json", "MPC.Desktop.runtimeconfig.json")) {
+            if (-not (Test-Path (Join-Path $output $name) -PathType Leaf)) { throw "Missing published artifact: $name" }
+          }
+      - name: Observe window startup, memory and normal shutdown
+        env:
+          MPC_DESKTOP_REVIEW_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          ./tools/Test-DesktopWindow.ps1 -ExecutablePath (Join-Path $env:RUNNER_TEMP "mpc-desktop-win-x64/MPC.Desktop.exe") -EvidencePath (Join-Path $env:RUNNER_TEMP "mpc-desktop-evidence/window-smoke.json")
+      - name: Preserve window smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-desktop-window-evidence
+          path: ${{ runner.temp }}/mpc-desktop-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Preserve tested Windows x64 candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-desktop-win-x64-framework-dependent
+          path: ${{ runner.temp }}/mpc-desktop-win-x64/
+          if-no-files-found: error
+          retention-days: 30

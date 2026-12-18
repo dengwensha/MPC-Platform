@@ -1,0 +1,475 @@
+name: MPC Renderer Probe
+on:
+  pull_request:
+    branches: [feature/MPC-UI-01-A02-desktop-foundation]
+    paths:
+      - 'desktop/experiments/MPC.Renderer.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Contract/**'
+      - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
+      - 'desktop/experiments/MPC.PlanarFace.Probe/**'
+      - 'desktop/experiments/MPC.StepMesh.Probe.Tests/**'
+      - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
+      - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
+      - '.github/workflows/mpc-renderer-probe.yml'
+      - '.gitattributes'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
+permissions:
+  contents: read
+jobs:
+  renderer-probe:
+    needs: [step-mesh, source-fingerprint-audit]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments/MPC.Renderer.Probe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Restore and audit all public package dependencies
+        run: |
+          $expected = (Get-Content ../../global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          dotnet restore MPC.Renderer.Probe.csproj --source https://api.nuget.org/v3/index.json --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          if ($LASTEXITCODE -ne 0) { throw "Renderer dependency restore or audit failed." }
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          git diff --exit-code -- packages.lock.json
+          if ($LASTEXITCODE -ne 0) { throw "Restore changed the reviewed package lock." }
+          Copy-Item packages.lock.json $evidence
+          ./Get-PackageLicenseInventory.ps1 -OutputPath (Join-Path $evidence "licenses.json")
+          dotnet package list --project MPC.Renderer.Probe.csproj --include-transitive --format json --no-restore | Set-Content (Join-Path $evidence "packages.json")
+          if ($LASTEXITCODE -ne 0) { throw "Dependency inventory failed." }
+      - name: Build isolated renderer
+        run: |
+          dotnet build MPC.Renderer.Probe.csproj -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Renderer build failed." }
+      - name: Audit actual framework-dependent publish output
+        env:
+          MPC_AUDIT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $publish = Join-Path $env:RUNNER_TEMP "renderer-publish"
+          if (Test-Path $publish) { throw "Expected clean publish destination." }
+          dotnet publish MPC.Renderer.Probe.csproj -c Release --no-restore --self-contained false -p:UseAppHost=false --warnaserror -o $publish
+          if ($LASTEXITCODE -ne 0) { throw "Framework-dependent publish failed." }
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $env:MPC_AUDIT_CHECKOUT = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Cannot identify audited checkout." }
+          dotnet (Join-Path $publish "MPC.Renderer.Probe.dll") --publish-audit | Tee-Object -FilePath (Join-Path $evidence "publish-audit.log")
+          if ($LASTEXITCODE -ne 0) { throw "Publish dependency audit failed." }
+          $reportPath = Join-Path $evidence "publish-dependency-audit.json"
+          if (-not (Test-Path $reportPath -PathType Leaf)) { throw "Missing publish dependency report." }
+          $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+          if ($report.architecture -cne "X64" -or $report.fileCount -le 0 -or
+              $report.pullRequestHead -cne $env:MPC_AUDIT_HEAD -or $report.checkoutCommit -cne $env:MPC_AUDIT_CHECKOUT) {
+            throw "Publish report identity or architecture mismatch."
+          }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Publish changed reviewed tracked files." }
+      - name: Reconcile reviewed license evidence and actual publish ownership
+        run: |
+          python ./Verify-ReviewedLicenseEvidence.py
+          if ($LASTEXITCODE -ne 0) { throw "License evidence or published asset ownership drifted." }
+      - name: Observe actual reference cube frame
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
+          if ($LASTEXITCODE -ne 0) { throw "Renderer frame or image control failed; inspect evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
+          foreach ($name in @("cube.png", "empty.png")) {
+            if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
+          }
+      - name: Download same-run guarded STEP mesh
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mpc-step-mesh-evidence
+          path: ${{ runner.temp }}/step-mesh-input
+      - name: Observe actual T001 STEP mesh frame
+        run: |
+          $inputDir = Join-Path $env:RUNNER_TEMP "step-mesh-input"
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $source = Join-Path $inputDir "t001-step-mesh.json"
+          $hash = (Get-FileHash $source -Algorithm SHA256).Hash
+          $expected = (Get-Content (Join-Path $inputDir "t001-step-mesh.sha256") -Raw).Trim()
+          if ($hash -cne $expected) { throw "Downloaded STEP mesh hash mismatch." }
+          $data = Get-Content $source -Raw | ConvertFrom-Json
+          $fixture = "../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          if ($data.SourceSha256 -cne (Get-FileHash $fixture -Algorithm SHA256).Hash) { throw "STEP source hash mismatch." }
+          Copy-Item $source $evidence
+          Copy-Item (Join-Path $inputDir "t001-step-mesh.sha256") $evidence
+          $env:MPC_STEP_MESH_INPUT_DIR = $inputDir
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --step-ci | Tee-Object -FilePath (Join-Path $evidence "step-render.log")
+          if ($LASTEXITCODE -ne 0) { throw "STEP frame or image control failed." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
+          foreach ($name in @("step-prism.png", "step-empty.png")) {
+            if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
+          }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
+      - name: Render a real rotated STEP negative control
+        run: |
+          $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --step-rotated-ci | Tee-Object -FilePath (Join-Path $evidence "step-rotated-render.log")
+          if ($LASTEXITCODE -ne 0) { throw "Rotated geometry negative control failed." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
+          foreach ($name in @("step-rotated.png", "step-rotated-empty.png")) {
+            if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
+          }
+          if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "STEP_GEOMETRY_NEGATIVE_CONTROL_PASS" -Quiet)) { throw "Missing rotated geometry rejection evidence." }
+      - name: Compare disposable Roslyn-free publish against the baseline
+        run: |
+          python ./Compare-RoslynFreePublish.py
+          if ($LASTEXITCODE -ne 0) { throw "Roslyn-free publish experiment did not pass; baseline unchanged." }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Experiment changed reviewed tracked files." }
+      - name: Preserve probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-renderer-probe-evidence
+          path: ${{ runner.temp }}/renderer-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+  mesh-contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/experiments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and test neutral mesh without GPU
+        run: |
+          set -euo pipefail
+          expected=$(python3 -c 'import json; print(json.load(open("../global.json"))["sdk"]["version"])')
+          test "$(dotnet --version)" = "$expected"
+          project=MPC.Mesh.Contract.Tests/MPC.Mesh.Contract.Tests.csproj
+          dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
+          dotnet build "$project" -c Release --no-restore --warnaserror
+          dotnet run --project "$project" -c Release --no-build --no-restore | tee "$RUNNER_TEMP/mesh-contract.log"
+          test "$(grep -Fxc 'MESH_CONTRACT PASS 23/23' "$RUNNER_TEMP/mesh-contract.log")" = 1
+          negative="$RUNNER_TEMP/mesh-missing-case.log"
+          if dotnet run --project "$project" -c Release --no-build --no-restore -- --verify-missing-case > "$negative" 2>&1; then
+            cat "$negative"
+            echo "Missing-case control unexpectedly succeeded." >&2
+            exit 1
+          else
+            status=$?
+          fi
+          cat "$negative"
+          test "$status" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=23 actual=22' "$negative")" = 1
+          if grep -Fq 'MESH_CONTRACT PASS' "$negative"; then exit 1; fi
+          echo "MESH_CASE_COUNT_NEGATIVE_CONTROL_PASS"
+          git diff --exit-code
+      - name: Verify resolved dependency isolation
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          contract = "MPC.Mesh.Contract"
+          harness = "MPC.Mesh.Contract.Tests"
+          for name, expected_projects in [(contract, set()), (harness, {contract})]:
+              data = json.loads(Path(name, "obj/project.assets.json").read_text())
+              libraries = data["libraries"]
+              actual = {key.split("/")[0] for key, lib in libraries.items() if lib["type"] == "project"}
+              if any(lib["type"] != "project" for lib in libraries.values()) or actual != expected_projects:
+                  raise SystemExit(f"Unexpected restored dependencies for {name}: {libraries}")
+              frameworks = data["project"]["frameworks"]
+              if list(frameworks) != ["net10.0"] or set(frameworks["net10.0"].get("frameworkReferences", {})) != {"Microsoft.NETCore.App"}:
+                  raise SystemExit(f"Unexpected framework references for {name}: {frameworks}")
+          manifest = json.loads(Path(harness, "bin/Release/net10.0", harness + ".deps.json").read_text())
+          libraries = manifest["libraries"]
+          actual = {key.split("/")[0] for key in libraries}
+          if actual != {contract, harness} or any(value["type"] != "project" for value in libraries.values()):
+              raise SystemExit(f"Unexpected runtime dependency manifest: {libraries}")
+          print("MESH_DEPENDENCY_ISOLATION PASS: BCL + contract only; no package, Core or graphics references")
+          PY
+  planar-face:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/experiments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Prove SDK and build compatibility
+        run: |
+          set -euo pipefail
+          expected=$(python3 -c 'import json; print(json.load(open("../global.json"))["sdk"]["version"])')
+          test "$(dotnet --version)" = "$expected"
+          expected_core=$(python3 -c 'import json; print(json.load(open("../../global.json"))["sdk"]["version"])')
+          test "$(cd ../.. && dotnet --version)" = "$expected_core"
+          project=MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj
+          dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
+          dotnet build "$project" -c Release --no-restore --warnaserror
+      - name: Prove producer dependency isolation
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          name = "MPC.PlanarFace.Probe"
+          expected = {"MPC.Geometry", "MPC.Topology", "MPC.Mesh.Contract"}
+          data = json.loads(Path(name, "obj/project.assets.json").read_text())
+          libraries = data["libraries"]
+          if {key.split("/")[0] for key in libraries} != expected or any(lib["type"] != "project" for lib in libraries.values()):
+              raise SystemExit(f"Unexpected restored producer dependencies: {libraries}")
+          frameworks = data["project"]["frameworks"]
+          if list(frameworks) != ["net10.0"] or set(frameworks["net10.0"].get("frameworkReferences", {})) != {"Microsoft.NETCore.App"}:
+              raise SystemExit(f"Unexpected producer frameworks: {frameworks}")
+          for project, refs in [("MPC.Geometry", set()), ("MPC.Topology", {"MPC.Geometry"})]:
+              assets = json.loads(Path("../../src", project, "obj/project.assets.json").read_text())
+              libs = assets["libraries"]
+              if {key.split("/")[0] for key in libs} != refs or any(lib["type"] != "project" for lib in libs.values()):
+                  raise SystemExit(f"Unexpected Core dependencies: {project}: {libs}")
+              if list(assets["project"]["frameworks"]) != ["net8.0"]:
+                  raise SystemExit(f"Core target changed: {project}")
+          manifest = json.loads(Path(name, "bin/Release/net10.0", name + ".deps.json").read_text())
+          libraries = manifest["libraries"]
+          if {key.split("/")[0] for key in libraries} != expected | {name} or any(lib["type"] != "project" for lib in libraries.values()):
+              raise SystemExit(f"Unexpected runtime dependencies: {libraries}")
+          print("PLANAR_DEPENDENCY_ISOLATION PASS: net10 consumer, net8 canonical types, neutral mesh; no packages")
+          PY
+      - name: Test bounded planar face conversion
+        run: |
+          set -euo pipefail
+          dotnet run --project MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj -c Release --no-build --no-restore | tee "$RUNNER_TEMP/planar-probe.log"
+          test "$(grep -Fxc 'MPC_PLANAR_FACE_PASS 28/28' "$RUNNER_TEMP/planar-probe.log")" = 1
+          test "$(grep -Fxc 'MPC_PLANAR_SOLID_PASS 14/14' "$RUNNER_TEMP/planar-probe.log")" = 1
+          git diff --check
+          test -z "$(git status --porcelain)"
+  step-mesh:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and run isolated Application regression
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          $project = "tests/MPC.Application.Tests/MPC.Application.Tests.csproj"
+          dotnet restore $project
+          if ($LASTEXITCODE -ne 0) { throw "Application test restore failed." }
+          dotnet build $project -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Application test build failed." }
+          dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal" --logger "trx;LogFileName=application-isolated.trx" --results-directory $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
+          [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "application-isolated.trx") -Raw
+          $c = $trx.TestRun.ResultSummary.Counters
+          if ($c.total -ne "548" -or $c.executed -ne "548" -or $c.passed -ne "548") { throw "Expected 548 isolated Application cases." }
+          $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
+          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
+          $csproj = Get-Content $project -Raw
+          if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
+          Write-Host "APPLICATION_TEST_ISOLATION_PASS 548/548"
+      - name: Build and run separate net10 STEP mesh proof
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
+          $env:MPC_STEP_MESH_EVIDENCE_DIR = $evidence
+          Push-Location desktop/experiments/MPC.StepMesh.Probe.Tests
+          try {
+            $expected = (Get-Content ../../global.json -Raw | ConvertFrom-Json).sdk.version
+            $actual = (dotnet --version).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected experimental SDK: $actual" }
+            $project = "MPC.StepMesh.Probe.Tests.csproj"
+            dotnet restore $project
+            if ($LASTEXITCODE -ne 0) { throw "Mesh test restore failed." }
+            dotnet build $project -c Release --no-restore --warnaserror
+            if ($LASTEXITCODE -ne 0) { throw "Mesh test build failed." }
+            dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal" --logger "trx;LogFileName=step-mesh-isolated.trx" --results-directory $env:RUNNER_TEMP
+            if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
+            [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
+            $c = $trx.TestRun.ResultSummary.Counters
+            if ($c.total -ne "2" -or $c.executed -ne "2" -or $c.passed -ne "2") { throw "Expected exactly two isolated mesh cases." }
+            $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
+            foreach ($name in @("MPC.Application.Tests", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
+              if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 2/2"
+          } finally { Pop-Location }
+          $mesh = Join-Path $evidence "t001-step-mesh.json"
+          if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
+          $fixture = "tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          $hash = (Get-FileHash $fixture -Algorithm SHA256).Hash
+          $data = Get-Content $mesh -Raw | ConvertFrom-Json
+          if ($data.SourceSha256 -cne $hash -or $data.SourceRoot -cne "#63" -or
+              $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
+              $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
+          (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
+          Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Build changed reviewed tracked files." }
+      - name: Preserve guarded STEP mesh evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-step-mesh-evidence
+          path: ${{ runner.temp }}/step-mesh-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  source-fingerprint-audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Enforce exact reviewed Git blob and checkout bytes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          def git(*args, data=None):
+              return subprocess.check_output(["git", *args], input=data)
+
+          fixture = "tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          blob_id = git("rev-parse", "HEAD:" + fixture).decode().strip()
+          blob = git("cat-file", "blob", blob_id)
+          if git("hash-object", "--stdin", data=blob).decode().strip() != blob_id:
+              raise SystemExit("Git blob identity mismatch.")
+          if blob_id != "5eed707292c78111daed517613eec98eb7bcfff0":
+              raise SystemExit("Reviewed T001 blob changed.")
+          lf = blob.replace(b"\r\n", b"\n")
+          if b"\r" in lf or blob != lf or not lf.count(b"\n"):
+              raise SystemExit("Expected reviewed LF-only STEP blob.")
+          crlf = lf.replace(b"\n", b"\r\n")
+          working = pathlib.Path(fixture).read_bytes()
+          if working != blob:
+              raise SystemExit("T001 checkout must be byte-identical to the reviewed Git blob.")
+          attrs = git("check-attr", "text", "eol", "--", fixture).decode().splitlines()
+          if attrs != [fixture + ": text: unset", fixture + ": eol: unspecified"]:
+              raise SystemExit(f"Unexpected T001 attribute policy: {attrs}")
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest().upper()
+
+          renderer = pathlib.Path("desktop/experiments/MPC.Renderer.Probe/StepMeshEvidence.cs").read_text(encoding="utf-8")
+          pin = re.search(r'SourceFingerprint = "([0-9A-F]{64})";', renderer)
+          if not pin or pin.group(1) != sha(blob) or pin.group(1) == sha(crlf):
+              raise SystemExit("Renderer pin must bind only the reviewed raw blob, not CRLF.")
+          fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
+                           if p.lower().endswith((".step", ".stp"))]
+          # Scope guard: no other tracked STEP fixture may acquire a text/EOL override.
+          for path in fixture_paths:
+              if path == fixture:
+                  continue
+              other = git("check-attr", "text", "eol", "--", path).decode().splitlines()
+              if other != [path + ": text: unspecified", path + ": eol: unspecified"]:
+                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {other}")
+          references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
+                                      capture_output=True, check=False)
+          if references.returncode not in (0, 1):
+              raise SystemExit("Cannot inventory fixture references.")
+          config = subprocess.run(["git", "config", "--get", "core.autocrlf"], capture_output=True, check=False)
+          evidence = {
+              "runner": os.environ["RUNNER_OS"],
+              "checkout_commit": git("rev-parse", "HEAD").decode().strip(),
+              "pull_request_head": os.environ["MPC_AUDIT_HEAD"],
+              "fixture": fixture, "git_blob_id": blob_id,
+              "blob_bytes": len(blob), "blob_sha256": sha(blob),
+              "lf_sha256": sha(lf), "crlf_sha256": sha(crlf),
+              "checkout_sha256": sha(working),
+              "checkout_eol": "LF" if working == lf else "CRLF",
+              "renderer_pin": pin.group(1),
+              "core_autocrlf": config.stdout.decode().strip() or "unset",
+              "attributes": attrs,
+              "tracked_step_paths": fixture_paths,
+              "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
+          }
+          output = pathlib.Path(os.environ["RUNNER_TEMP"], "step-source-audit")
+          output.mkdir(exist_ok=True)
+          (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
+          print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; reviewed raw blob = checkout = renderer pin; CRLF rejected")
+          PY
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+        env:
+          MPC_AUDIT_HEAD: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Verify guarded geometry equivalence for LF and CRLF
+        working-directory: desktop/experiments/MPC.StepMesh.Probe.Tests
+        run: |
+          set -euo pipefail
+          project=MPC.StepMesh.Probe.Tests.csproj
+          dotnet restore "$project"
+          dotnet build "$project" -c Release --no-restore --warnaserror
+          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
+          python - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          root = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"], "source-audit.trx")).getroot()
+          counters = root.find(".//{*}Counters")
+          if counters is None or any(counters.get(key) != "1" for key in ("total", "executed", "passed")):
+              raise SystemExit("Expected exactly one executed and passed equivalence test.")
+          print("STEP_EOL_EQUIVALENCE_TEST_PASS 1/1")
+          PY
+          git diff --check
+          test -z "$(git status --porcelain)"
+      - name: Preserve source audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-step-source-audit-${{ matrix.os }}
+          path: ${{ runner.temp }}/step-source-audit/
+          if-no-files-found: error
+          retention-days: 30
