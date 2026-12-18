@@ -1,0 +1,53 @@
+name: MPC Renderer Probe
+on:
+  pull_request:
+    branches: [feature/MPC-UI-01-A02-desktop-foundation]
+    paths:
+      - 'desktop/experiments/MPC.Renderer.Probe/**'
+      - '.github/workflows/mpc-renderer-probe.yml'
+permissions:
+  contents: read
+jobs:
+  renderer-probe:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments/MPC.Renderer.Probe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Restore and audit all public package dependencies
+        run: |
+          $expected = (Get-Content ../../global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          dotnet restore MPC.Renderer.Probe.csproj --source https://api.nuget.org/v3/index.json --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          if ($LASTEXITCODE -ne 0) { throw "Renderer dependency restore or audit failed." }
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          Copy-Item packages.lock.json $evidence
+          dotnet package list --project MPC.Renderer.Probe.csproj --include-transitive --format json --no-restore | Set-Content (Join-Path $evidence "packages.json")
+          if ($LASTEXITCODE -ne 0) { throw "Dependency inventory failed." }
+      - name: Build isolated renderer
+        run: |
+          dotnet build MPC.Renderer.Probe.csproj -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Renderer build failed." }
+      - name: Observe actual reference cube frame
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
+          if ($LASTEXITCODE -ne 0) { throw "Renderer frame probe failed; inspect driver and runtime evidence." }
+      - name: Preserve probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-renderer-probe-evidence
+          path: ${{ runner.temp }}/renderer-evidence/
+          if-no-files-found: warn
+          retention-days: 30
