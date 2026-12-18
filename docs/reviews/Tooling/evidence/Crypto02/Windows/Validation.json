@@ -1,0 +1,14 @@
+{
+  "measuredCodeHead": "bd99979382dc52193e1a0a68633fc543182307c4",
+  "workflowRun": 46843068020,
+  "artifactId": 15585183221,
+  "artifactZipSha256": "2e7d41533ecc776745bbb59c31f7a9186b33e95b90d5506199f35d13ded1d82f",
+  "vectors": 235,
+  "mismatches": 0,
+  "contractConformance": false,
+  "files": {
+    "comparison.csv": "a6f3e6e9676da9c3c4d1f2bfebbf3226cb4debedc42f2fc874866b2a3b314dac",
+    "summary.json": "d4c8c182c107dd344b21cf5f0c5dfea698c045a803558f09780b8f828e81db45",
+    "negative-controls.json": "73899b9018e727ceab1997e522503a62fcf8c74c3912a2ab9167bc0bf4b7f071"
+  }
+}
