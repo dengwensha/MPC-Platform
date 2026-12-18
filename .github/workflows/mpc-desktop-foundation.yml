@@ -1,5 +1,11 @@
 name: MPC Desktop Foundation
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/mpc-desktop-foundation.yml'
+      - 'Directory.Build.props'
   pull_request:
     branches: [main]
     paths:

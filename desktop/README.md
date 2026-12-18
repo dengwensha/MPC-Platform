@@ -68,3 +68,17 @@ dotnet run --project tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj 
 The existing external executable lifecycle check, packaging and full Core
 regression remain required. No commands are added until there is a real user
 action to implement; no model import, viewport or rendering behavior is implied.
+
+## S04 — Independent Desktop CI gate
+
+The Desktop workflow runs on relevant pull requests targeting main, relevant
+pushes to main after integration, and manual dispatch when available on the
+default branch. Both automatic triggers use the same scope: desktop files,
+the Desktop workflow itself, and the inherited root Directory.Build.props.
+The job uses the nested SDK, builds and checks the shell and MVVM harness,
+publishes a Windows x64 candidate, and verifies its actual window lifecycle.
+
+Core CI remains separate and must also pass for a Desktop delivery. Desktop
+success does not establish Core or physical hardware acceptance. The main-push
+trigger will be observable only after the workflow reaches main; PR runs verify
+the Desktop job in advance. Do not merge solely to test the trigger.
