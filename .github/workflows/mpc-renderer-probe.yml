@@ -7,6 +7,8 @@ on:
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
+      - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
+      - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
 permissions:
   contents: read
@@ -170,3 +172,49 @@ jobs:
           dotnet run --project MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj -c Release --no-build --no-restore
           git diff --check
           test -z "$(git status --porcelain)"
+  step-mesh:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - name: Build and run Application regression including guarded T001 mesh
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          $project = "tests/MPC.Application.Tests/MPC.Application.Tests.csproj"
+          dotnet restore $project
+          if ($LASTEXITCODE -ne 0) { throw "Application test restore failed." }
+          dotnet build $project -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Application test build failed." }
+          $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
+          $env:MPC_STEP_MESH_EVIDENCE_DIR = $evidence
+          dotnet test $project -c Release --no-build --no-restore --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
+          $mesh = Join-Path $evidence "t001-step-mesh.json"
+          if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
+          $fixture = "tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          $hash = (Get-FileHash $fixture -Algorithm SHA256).Hash
+          $data = Get-Content $mesh -Raw | ConvertFrom-Json
+          if ($data.SourceSha256 -cne $hash -or $data.SourceRoot -cne "#63" -or
+              $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
+              $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
+          (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
+          Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Build changed reviewed tracked files." }
+      - name: Preserve guarded STEP mesh evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-step-mesh-evidence
+          path: ${{ runner.temp }}/step-mesh-evidence/
+          if-no-files-found: error
+          retention-days: 30

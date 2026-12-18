@@ -66,4 +66,11 @@
     <None Include="..\..\src\MPC.Connectors.Step\Parsing\StepParameterParser.cs"
           Link="HeaderUnitAudit\StepParameterParser.cs.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Experiment-only source links; the net8 test assembly consumes the
+       exact probe implementation without a net10 project reference. -->
+  <ItemGroup>
+    <Compile Include="../../desktop/experiments/MPC.Mesh.Contract/MeshSnapshot.cs" Link="ExperimentalMesh/MeshSnapshot.cs" />
+    <Compile Include="../../desktop/experiments/MPC.PlanarFace.Probe/PlanarFaceTessellator.cs" Link="ExperimentalMesh/PlanarFaceTessellator.cs" />
+    <Compile Include="../../desktop/experiments/MPC.PlanarFace.Probe/PlanarSolidTessellator.cs" Link="ExperimentalMesh/PlanarSolidTessellator.cs" />
+  </ItemGroup>
 </Project>
