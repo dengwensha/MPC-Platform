@@ -10,11 +10,13 @@ on:
       - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
+      - '.gitattributes'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
 permissions:
   contents: read
 jobs:
   renderer-probe:
-    needs: step-mesh
+    needs: [step-mesh, source-fingerprint-audit]
     runs-on: windows-2022
     timeout-minutes: 15
     defaults:
@@ -259,7 +261,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Audit exact Git blob and checkout bytes without changing fixture policy
+      - name: Enforce exact reviewed Git blob and checkout bytes
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -285,18 +287,28 @@ jobs:
               raise SystemExit("Expected reviewed LF-only STEP blob.")
           crlf = lf.replace(b"\n", b"\r\n")
           working = pathlib.Path(fixture).read_bytes()
-          if working not in (lf, crlf):
-              raise SystemExit("Checkout differs beyond line endings.")
+          if working != blob:
+              raise SystemExit("T001 checkout must be byte-identical to the reviewed Git blob.")
+          attrs = git("check-attr", "text", "eol", "--", fixture).decode().splitlines()
+          if attrs != [fixture + ": text: unset", fixture + ": eol: unspecified"]:
+              raise SystemExit(f"Unexpected T001 attribute policy: {attrs}")
 
           def sha(data):
               return hashlib.sha256(data).hexdigest().upper()
 
           renderer = pathlib.Path("desktop/experiments/MPC.Renderer.Probe/StepMeshEvidence.cs").read_text(encoding="utf-8")
           pin = re.search(r'SourceFingerprint = "([0-9A-F]{64})";', renderer)
-          if not pin or pin.group(1) != sha(crlf) or pin.group(1) == sha(blob):
-              raise SystemExit("UI-F01 hypothesis not reproduced; inspect before changing any pin.")
+          if not pin or pin.group(1) != sha(blob) or pin.group(1) == sha(crlf):
+              raise SystemExit("Renderer pin must bind only the reviewed raw blob, not CRLF.")
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
+          # Scope guard: no other tracked STEP fixture may acquire a text/EOL override.
+          for path in fixture_paths:
+              if path == fixture:
+                  continue
+              other = git("check-attr", "text", "eol", "--", path).decode().splitlines()
+              if other != [path + ": text: unspecified", path + ": eol: unspecified"]:
+                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {other}")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -313,7 +325,7 @@ jobs:
               "checkout_eol": "LF" if working == lf else "CRLF",
               "renderer_pin": pin.group(1),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
-              "attributes": git("check-attr", "text", "eol", "--", fixture).decode().splitlines(),
+              "attributes": attrs,
               "tracked_step_paths": fixture_paths,
               "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
           }
@@ -321,7 +333,7 @@ jobs:
           output.mkdir(exist_ok=True)
           (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
           print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
-          print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; historical pin matches CRLF only")
+          print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; reviewed raw blob = checkout = renderer pin; CRLF rejected")
           PY
           git diff --exit-code
           test -z "$(git status --porcelain)"

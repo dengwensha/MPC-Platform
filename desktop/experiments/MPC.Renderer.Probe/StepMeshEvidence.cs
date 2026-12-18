@@ -12,7 +12,7 @@ namespace MPC.Renderer.Probe;
 // Fixture-specific CI evidence consumer, NOT a general STEP or public mesh importer.
 internal sealed class StepMeshEvidence
 {
-    internal const string SourceFingerprint = "A7270A9C6A1ACFB9769BF6AFCF6C1EA527E0FA80610C11931F68884498E76716";
+    internal const string SourceFingerprint = "31F929F53E53A321399BDF0E6691A0DA34B8DF12F55BC73AB6EFBA458555751B";
     internal MeshSnapshot Snapshot { get; }
     internal string MeshSha256 { get; }
     internal string SourceSha256 => SourceFingerprint;
@@ -129,6 +129,11 @@ internal sealed class StepMeshEvidence
     private static void VerifyRejections(byte[] bytes, string hash)
     {
         Expect(() => Parse(bytes, new string('0',64)), "STEP_EVIDENCE_HASH");
+        // A recomputed transport hash must not admit the previously observed
+        // Windows CRLF source identity after the canonical-byte policy.
+        var oldSource = JsonNode.Parse(bytes)!.AsObject();
+        oldSource["SourceSha256"] = "A7270A9C6A1ACFB9769BF6AFCF6C1EA527E0FA80610C11931F68884498E76716";
+        ExpectChanged(oldSource, "STEP_EVIDENCE_METADATA");
         var metadata = JsonNode.Parse(bytes)!.AsObject();
         metadata["LengthUnit"] = "Metre";
         ExpectChanged(metadata, "STEP_EVIDENCE_METADATA");
@@ -140,7 +145,7 @@ internal sealed class StepMeshEvidence
         ExpectChanged(metric, "STEP_EVIDENCE_METRICS");
         // Verify the original still passes after negative controls.
         _ = Parse(bytes, hash);
-        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 4/4");
+        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 5/5");
     }
     private static void ExpectChanged(JsonObject root, string code)
     {
