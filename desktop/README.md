@@ -48,3 +48,23 @@ security warnings. Physical acceptance remains pending until observed.
 
 The `mpc-desktop-window-evidence` artifact contains the smoke result.
 No geometry, MVVM, renderer or Core changes are included in S02.
+
+## S03 — Minimum MVVM foundation
+
+The shell owns a dependency-free `MainWindowViewModel`, created once by its
+window and consumed through WPF DataContext and one-way status binding. The
+initial status is "No model loaded". The view model uses standard
+`INotifyPropertyChanged` with duplicate-value suppression and has no WPF,
+Core or renderer dependencies. No package or shared abstraction is needed.
+
+The separate package-free Windows smoke harness verifies initial state,
+the correct change event, duplicate notification suppression, actual window
+DataContext and initial/updated WPF binding values. Run from this directory:
+
+```powershell
+dotnet run --project tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj -c Release
+```
+
+The existing external executable lifecycle check, packaging and full Core
+regression remain required. No commands are added until there is a real user
+action to implement; no model import, viewport or rendering behavior is implied.

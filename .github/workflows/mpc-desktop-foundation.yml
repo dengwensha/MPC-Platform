@@ -44,6 +44,12 @@ jobs:
           $unexpected = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -notlike 'MPC.Desktop/*' })
           if ($unexpected.Count -ne 0) { throw "Unexpected dependencies: $unexpected" }
           Write-Host "PASS: standalone Desktop artifacts and dependency manifest."
+      - name: Verify minimum MVVM notification and actual WPF binding
+        run: |
+          dotnet build tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "MVVM smoke harness build failed." }
+          dotnet run --project tests/MPC.Desktop.SmokeTests/MPC.Desktop.SmokeTests.csproj -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { throw "MVVM smoke checks failed." }
       - name: Publish Windows x64 physical-test candidate
         run: |
           $output = Join-Path $env:RUNNER_TEMP "mpc-desktop-win-x64"

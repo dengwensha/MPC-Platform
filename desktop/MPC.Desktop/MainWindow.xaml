@@ -5,11 +5,18 @@
         MinWidth="480" MinHeight="320"
         WindowStartupLocation="CenterScreen">
     <Grid Background="#F4F6F9">
-        <TextBlock Text="MPC"
-                   FontSize="28"
-                   FontWeight="SemiBold"
-                   Foreground="#24354A"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center" />
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock Text="MPC"
+                       FontSize="28"
+                       FontWeight="SemiBold"
+                       Foreground="#24354A"
+                       HorizontalAlignment="Center" />
+            <TextBlock x:Name="StatusTextBlock"
+                       Text="{Binding StatusText, Mode=OneWay}"
+                       FontSize="14"
+                       Foreground="#526174"
+                       Margin="0,8,0,0"
+                       HorizontalAlignment="Center" />
+        </StackPanel>
     </Grid>
 </Window>
