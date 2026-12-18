@@ -9,6 +9,27 @@ $ErrorActionPreference = 'Stop'
 
 $lock = Get-Content -LiteralPath packages.lock.json -Raw | ConvertFrom-Json
 $assets = Get-Content -LiteralPath obj/project.assets.json -Raw | ConvertFrom-Json
+# This probe restores one framework and no runtime identifier. NuGet can use
+# different target labels in its lock and assets files. Bind only when the
+# entire resolved package identity/version set matches, never by a guessed label.
+$lockTargets = @($lock.dependencies.PSObject.Properties)
+$assetTargets = @($assets.targets.PSObject.Properties)
+if ($lockTargets.Count -ne 1 -or $assetTargets.Count -ne 1) {
+    throw "Expected one lock target and one assets target; lock=$($lockTargets.Name -join ', '); assets=$($assetTargets.Name -join ', ')"
+}
+$assetsTarget = $assetTargets[0]
+$lockedKeys = @(
+    foreach ($package in $lockTargets[0].Value.PSObject.Properties) {
+        "$($package.Name)/$($package.Value.resolved)"
+    }
+)
+$restoredKeys = @($assetsTarget.Value.PSObject.Properties.Name)
+$graphDifference = @(Compare-Object -ReferenceObject $lockedKeys -DifferenceObject $restoredKeys)
+if ($graphDifference.Count -ne 0) {
+    throw "Restored target package graph differs from lock: $($graphDifference | ConvertTo-Json -Compress)"
+}
+Write-Host "Matched lock target '$($lockTargets[0].Name)' to assets target '$($assetsTarget.Name)' by all $($lockedKeys.Count) package identities and versions."
+
 $rows = @(
     foreach ($target in $lock.dependencies.PSObject.Properties) {
         foreach ($package in $target.Value.PSObject.Properties) {
@@ -72,10 +93,6 @@ $rows = @(
                 @($noticeFiles | Where-Object { $_.path -eq $licenseValue }).Count -ne 1)) {
                 throw "Declared license file lacks inventory evidence: $id/$version"
             }
-            $assetsTarget = $assets.targets.PSObject.Properties[$target.Name]
-            if ($null -eq $assetsTarget) {
-                throw "Missing restored target: $($target.Name)"
-            }
             $assetPackage = $assetsTarget.Value.PSObject.Properties["$id/$version"]
             if ($null -eq $assetPackage) {
                 throw "Missing resolved target package: $id/$version"
@@ -93,6 +110,7 @@ $rows = @(
             }
             [ordered]@{
                 target = $target.Name
+                assetsTarget = $assetsTarget.Name
                 package = $id
                 version = $version
                 dependencyType = $package.Value.type
