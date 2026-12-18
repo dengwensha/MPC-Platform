@@ -23,12 +23,21 @@ internal static class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--publish-audit")
+            {
+                PublishDependencyAudit.Record();
+                return 0;
+            }
+
             bool step = Array.Exists(args, static arg => arg == "--step-ci");
             bool cube = Array.Exists(args, static arg => arg == "--ci");
             bool rotated = Array.Exists(args, static arg => arg == "--step-rotated-ci");
             if ((step ? 1 : 0) + (cube ? 1 : 0) + (rotated ? 1 : 0) > 1)
                 throw new InvalidOperationException("Select one render mode.");
-            return Run(step || cube || rotated, step || rotated, rotated);
+            int status = Run(step || cube || rotated, step || rotated, rotated);
+            if (status == 0 && (step || cube || rotated))
+                PublishDependencyAudit.RecordLoadedAssemblies(rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE");
+            return status;
         }
         catch (Exception error)
         {

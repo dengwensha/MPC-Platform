@@ -50,12 +50,37 @@ jobs:
         run: |
           dotnet build MPC.Renderer.Probe.csproj -c Release --no-restore --warnaserror
           if ($LASTEXITCODE -ne 0) { throw "Renderer build failed." }
+      - name: Audit actual framework-dependent publish output
+        env:
+          MPC_AUDIT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $publish = Join-Path $env:RUNNER_TEMP "renderer-publish"
+          if (Test-Path $publish) { throw "Expected clean publish destination." }
+          dotnet publish MPC.Renderer.Probe.csproj -c Release --no-restore --self-contained false -p:UseAppHost=false --warnaserror -o $publish
+          if ($LASTEXITCODE -ne 0) { throw "Framework-dependent publish failed." }
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $env:MPC_AUDIT_CHECKOUT = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Cannot identify audited checkout." }
+          dotnet (Join-Path $publish "MPC.Renderer.Probe.dll") --publish-audit | Tee-Object -FilePath (Join-Path $evidence "publish-audit.log")
+          if ($LASTEXITCODE -ne 0) { throw "Publish dependency audit failed." }
+          $reportPath = Join-Path $evidence "publish-dependency-audit.json"
+          if (-not (Test-Path $reportPath -PathType Leaf)) { throw "Missing publish dependency report." }
+          $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+          if ($report.architecture -cne "X64" -or $report.fileCount -le 0 -or
+              $report.pullRequestHead -cne $env:MPC_AUDIT_HEAD -or $report.checkoutCommit -cne $env:MPC_AUDIT_CHECKOUT) {
+            throw "Publish report identity or architecture mismatch."
+          }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Publish changed reviewed tracked files." }
       - name: Observe actual reference cube frame
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
           $env:MPC_RENDER_EVIDENCE_DIR = $evidence
-          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
           if ($LASTEXITCODE -ne 0) { throw "Renderer frame or image control failed; inspect evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
           }
@@ -79,8 +104,9 @@ jobs:
           Copy-Item (Join-Path $inputDir "t001-step-mesh.sha256") $evidence
           $env:MPC_STEP_MESH_INPUT_DIR = $inputDir
           $env:MPC_RENDER_EVIDENCE_DIR = $evidence
-          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --step-ci | Tee-Object -FilePath (Join-Path $evidence "step-render.log")
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --step-ci | Tee-Object -FilePath (Join-Path $evidence "step-render.log")
           if ($LASTEXITCODE -ne 0) { throw "STEP frame or image control failed." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
@@ -90,8 +116,9 @@ jobs:
           $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
           $env:MPC_RENDER_EVIDENCE_DIR = $evidence
-          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --step-rotated-ci | Tee-Object -FilePath (Join-Path $evidence "step-rotated-render.log")
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --step-rotated-ci | Tee-Object -FilePath (Join-Path $evidence "step-rotated-render.log")
           if ($LASTEXITCODE -ne 0) { throw "Rotated geometry negative control failed." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-rotated.png", "step-rotated-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
           }
