@@ -6,6 +6,7 @@ on:
       - 'desktop/experiments/MPC.Renderer.Probe/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
+      - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - '.github/workflows/mpc-renderer-probe.yml'
 permissions:
   contents: read
@@ -108,3 +109,64 @@ jobs:
               raise SystemExit(f"Unexpected runtime dependency manifest: {libraries}")
           print("MESH_DEPENDENCY_ISOLATION PASS: BCL + contract only; no package, Core or graphics references")
           PY
+  planar-face:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/experiments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Prove SDK and build compatibility
+        run: |
+          set -euo pipefail
+          expected=$(python3 -c 'import json; print(json.load(open("../global.json"))["sdk"]["version"])')
+          test "$(dotnet --version)" = "$expected"
+          expected_core=$(python3 -c 'import json; print(json.load(open("../../global.json"))["sdk"]["version"])')
+          test "$(cd ../.. && dotnet --version)" = "$expected_core"
+          project=MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj
+          dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
+          dotnet build "$project" -c Release --no-restore --warnaserror
+      - name: Prove producer dependency isolation
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          name = "MPC.PlanarFace.Probe"
+          expected = {"MPC.Geometry", "MPC.Topology", "MPC.Mesh.Contract"}
+          data = json.loads(Path(name, "obj/project.assets.json").read_text())
+          libraries = data["libraries"]
+          if {key.split("/")[0] for key in libraries} != expected or any(lib["type"] != "project" for lib in libraries.values()):
+              raise SystemExit(f"Unexpected restored producer dependencies: {libraries}")
+          frameworks = data["project"]["frameworks"]
+          if list(frameworks) != ["net10.0"] or set(frameworks["net10.0"].get("frameworkReferences", {})) != {"Microsoft.NETCore.App"}:
+              raise SystemExit(f"Unexpected producer frameworks: {frameworks}")
+          for project, refs in [("MPC.Geometry", set()), ("MPC.Topology", {"MPC.Geometry"})]:
+              assets = json.loads(Path("../../src", project, "obj/project.assets.json").read_text())
+              libs = assets["libraries"]
+              if {key.split("/")[0] for key in libs} != refs or any(lib["type"] != "project" for lib in libs.values()):
+                  raise SystemExit(f"Unexpected Core dependencies: {project}: {libs}")
+              if list(assets["project"]["frameworks"]) != ["net8.0"]:
+                  raise SystemExit(f"Core target changed: {project}")
+          manifest = json.loads(Path(name, "bin/Release/net10.0", name + ".deps.json").read_text())
+          libraries = manifest["libraries"]
+          if {key.split("/")[0] for key in libraries} != expected | {name} or any(lib["type"] != "project" for lib in libraries.values()):
+              raise SystemExit(f"Unexpected runtime dependencies: {libraries}")
+          print("PLANAR_DEPENDENCY_ISOLATION PASS: net10 consumer, net8 canonical types, neutral mesh; no packages")
+          PY
+      - name: Test bounded planar face conversion
+        run: |
+          set -euo pipefail
+          dotnet run --project MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj -c Release --no-build --no-restore
+          git diff --check
+          test -z "$(git status --porcelain)"
