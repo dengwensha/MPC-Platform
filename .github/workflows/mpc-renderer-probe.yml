@@ -4,6 +4,8 @@ on:
     branches: [feature/MPC-UI-01-A02-desktop-foundation]
     paths:
       - 'desktop/experiments/MPC.Renderer.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Contract/**'
+      - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - '.github/workflows/mpc-renderer-probe.yml'
 permissions:
   contents: read
@@ -58,3 +60,51 @@ jobs:
           path: ${{ runner.temp }}/renderer-evidence/
           if-no-files-found: warn
           retention-days: 30
+  mesh-contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/experiments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and test neutral mesh without GPU
+        run: |
+          set -euo pipefail
+          expected=$(python3 -c 'import json; print(json.load(open("../global.json"))["sdk"]["version"])')
+          test "$(dotnet --version)" = "$expected"
+          project=MPC.Mesh.Contract.Tests/MPC.Mesh.Contract.Tests.csproj
+          dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
+          dotnet build "$project" -c Release --no-restore --warnaserror
+          dotnet run --project "$project" -c Release --no-build --no-restore
+          git diff --exit-code
+      - name: Verify resolved dependency isolation
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          contract = "MPC.Mesh.Contract"
+          harness = "MPC.Mesh.Contract.Tests"
+          for name, expected_projects in [(contract, set()), (harness, {contract})]:
+              data = json.loads(Path(name, "obj/project.assets.json").read_text())
+              libraries = data["libraries"]
+              actual = {key.split("/")[0] for key, lib in libraries.items() if lib["type"] == "project"}
+              if any(lib["type"] != "project" for lib in libraries.values()) or actual != expected_projects:
+                  raise SystemExit(f"Unexpected restored dependencies for {name}: {libraries}")
+              frameworks = data["project"]["frameworks"]
+              if list(frameworks) != ["net10.0"] or set(frameworks["net10.0"].get("frameworkReferences", {})) != {"Microsoft.NETCore.App"}:
+                  raise SystemExit(f"Unexpected framework references for {name}: {frameworks}")
+          manifest = json.loads(Path(harness, "bin/Release/net10.0", harness + ".deps.json").read_text())
+          libraries = manifest["libraries"]
+          actual = {key.split("/")[0] for key in libraries}
+          if actual != {contract, harness} or any(value["type"] != "project" for value in libraries.values()):
+              raise SystemExit(f"Unexpected runtime dependency manifest: {libraries}")
+          print("MESH_DEPENDENCY_ISOLATION PASS: BCL + contract only; no package, Core or graphics references")
+          PY
