@@ -123,6 +123,12 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "STEP_GEOMETRY_NEGATIVE_CONTROL_PASS" -Quiet)) { throw "Missing rotated geometry rejection evidence." }
+      - name: Compare disposable Roslyn-free publish against the baseline
+        run: |
+          python ./Compare-RoslynFreePublish.py
+          if ($LASTEXITCODE -ne 0) { throw "Roslyn-free publish experiment did not pass; baseline unchanged." }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Experiment changed reviewed tracked files." }
       - name: Preserve probe evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
