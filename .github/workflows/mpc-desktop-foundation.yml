@@ -1,0 +1,46 @@
+name: MPC Desktop Foundation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/mpc-desktop-foundation.yml'
+      - 'Directory.Build.props'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop-build:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Verify independent SDK
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Desktop SDK mismatch: $actual vs $expected" }
+          Write-Host "Desktop SDK: $actual"
+      - name: Build isolated Release application
+        run: |
+          dotnet build MPC.Desktop.sln -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Desktop Release build failed." }
+      - name: Verify application artifact and isolation
+        run: |
+          $output = "MPC.Desktop/bin/Release/net10.0-windows"
+          foreach ($name in @("MPC.Desktop.exe", "MPC.Desktop.dll", "MPC.Desktop.deps.json", "MPC.Desktop.runtimeconfig.json")) {
+            if (-not (Test-Path (Join-Path $output $name) -PathType Leaf)) { throw "Missing artifact: $name" }
+          }
+          $deps = Get-Content (Join-Path $output "MPC.Desktop.deps.json") -Raw | ConvertFrom-Json
+          $unexpected = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -notlike 'MPC.Desktop/*' })
+          if ($unexpected.Count -ne 0) { throw "Unexpected dependencies: $unexpected" }
+          Write-Host "PASS: standalone Desktop artifacts and dependency manifest."
