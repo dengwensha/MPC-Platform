@@ -84,6 +84,18 @@ jobs:
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
+      - name: Render a real rotated STEP negative control
+        run: |
+          $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --step-rotated-ci | Tee-Object -FilePath (Join-Path $evidence "step-rotated-render.log")
+          if ($LASTEXITCODE -ne 0) { throw "Rotated geometry negative control failed." }
+          foreach ($name in @("step-rotated.png", "step-rotated-empty.png")) {
+            if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
+          }
+          if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "STEP_GEOMETRY_NEGATIVE_CONTROL_PASS" -Quiet)) { throw "Missing rotated geometry rejection evidence." }
       - name: Preserve probe evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

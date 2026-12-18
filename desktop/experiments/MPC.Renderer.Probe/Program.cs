@@ -25,8 +25,10 @@ internal static class Program
         {
             bool step = Array.Exists(args, static arg => arg == "--step-ci");
             bool cube = Array.Exists(args, static arg => arg == "--ci");
-            if (step && cube) throw new InvalidOperationException("Select one render mode.");
-            return Run(step || cube, step);
+            bool rotated = Array.Exists(args, static arg => arg == "--step-rotated-ci");
+            if ((step ? 1 : 0) + (cube ? 1 : 0) + (rotated ? 1 : 0) > 1)
+                throw new InvalidOperationException("Select one render mode.");
+            return Run(step || cube || rotated, step || rotated, rotated);
         }
         catch (Exception error)
         {
@@ -35,7 +37,7 @@ internal static class Program
         }
     }
 
-    private static int Run(bool automatic, bool step)
+    private static int Run(bool automatic, bool step, bool rotated)
     {
         var evidenceDirectory = automatic
             ? Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR")
@@ -59,7 +61,8 @@ internal static class Program
             {
                 Position = step ? new Point3D(140, 105, 185) : new Point3D(4, 3, 5),
                 LookDirection = step ? new Vector3D(-140, -105, -175) : new Vector3D(-4, -3, -5),
-                UpDirection = new Vector3D(0, 0, 1)
+                UpDirection = new Vector3D(0, 0, 1),
+                FieldOfView = 45
             },
             ModelUpDirection = new Vector3D(0, 0, 1),
             BackgroundColor = Colors.WhiteSmoke,
@@ -97,6 +100,12 @@ internal static class Program
             Geometry = geometry,
             Material = PhongMaterials.Blue
         };
+        // Negative control changes only the presentation transform, never
+        // the admitted mesh, its hash, topology or source face identity.
+        if (rotated)
+            cube.Transform = new System.Windows.Media.Media3D.RotateTransform3D(
+                new System.Windows.Media.Media3D.AxisAngleRotation3D(new Vector3D(0, 0, 1), 90),
+                new Point3D(0, 0, 10));
         viewport.Items.Add(new AmbientLight3D { Color = Colors.DimGray });
         viewport.Items.Add(new DirectionalLight3D
         {
@@ -149,7 +158,7 @@ internal static class Program
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     result = "RENDER_FRAME_OBSERVED",
-                    mode = step ? "T001_STEP" : "CUBE",
+                    mode = rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE",
                     frames = Volatile.Read(ref frames),
                     sourceTriangles = snapshot.TriangleCount,
                     reportedTriangles = triangleCount,
@@ -161,7 +170,7 @@ internal static class Program
                 {
                     try
                     {
-                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, step ? "step-prism.png" : "cube.png"));
+                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, rotated ? "step-rotated.png" : step ? "step-prism.png" : "cube.png"));
                         hiddenAtFrame = Volatile.Read(ref frames);
                         cube.IsRendering = false;
                         viewport.RenderHost?.InvalidateRender();
@@ -177,7 +186,7 @@ internal static class Program
             {
                 try
                 {
-                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, step ? "step-empty.png" : "empty.png"));
+                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, rotated ? "step-rotated-empty.png" : step ? "step-empty.png" : "empty.png"));
                     VerifyImages(cubeImage, emptyImage);
                     Console.WriteLine(JsonSerializer.Serialize(new
                     {
@@ -185,6 +194,10 @@ internal static class Program
                         cube = cubeImage,
                         empty = emptyImage
                     }));
+                    if (step)
+                        StepSilhouetteVerifier.Verify(
+                            Path.Combine(evidenceDirectory, rotated ? "step-rotated.png" : "step-prism.png"),
+                            rotated);
                     imageVerified = true;
                 }
                 catch (Exception captureError)
