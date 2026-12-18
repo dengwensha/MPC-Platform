@@ -23,7 +23,10 @@ internal static class Program
     {
         try
         {
-            return Run(Array.Exists(args, static arg => arg == "--ci"));
+            bool step = Array.Exists(args, static arg => arg == "--step-ci");
+            bool cube = Array.Exists(args, static arg => arg == "--ci");
+            if (step && cube) throw new InvalidOperationException("Select one render mode.");
+            return Run(step || cube, step);
         }
         catch (Exception error)
         {
@@ -32,7 +35,7 @@ internal static class Program
         }
     }
 
-    private static int Run(bool automatic)
+    private static int Run(bool automatic, bool step)
     {
         var evidenceDirectory = automatic
             ? Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR")
@@ -43,6 +46,10 @@ internal static class Program
             Directory.CreateDirectory(evidenceDirectory);
         }
 
+        var stepEvidence = step ? StepMeshEvidence.Load(
+            Environment.GetEnvironmentVariable("MPC_STEP_MESH_INPUT_DIR")
+                ?? throw new InvalidOperationException("Missing MPC_STEP_MESH_INPUT_DIR.")) : null;
+        var snapshot = stepEvidence?.Snapshot ?? ReferenceCube.Create();
         var app = new Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -50,8 +57,8 @@ internal static class Program
             EffectsManager = effects,
             Camera = new PerspectiveCamera
             {
-                Position = new Point3D(4, 3, 5),
-                LookDirection = new Vector3D(-4, -3, -5),
+                Position = step ? new Point3D(140, 105, 185) : new Point3D(4, 3, 5),
+                LookDirection = step ? new Vector3D(-140, -105, -175) : new Vector3D(-4, -3, -5),
                 UpDirection = new Vector3D(0, 0, 1)
             },
             ModelUpDirection = new Vector3D(0, 0, 1),
@@ -62,16 +69,20 @@ internal static class Program
             ShowTriangleCountInfo = true
         };
 
-        var snapshot = ReferenceCube.Create();
-        var geometry = NeutralMeshAdapter.Convert(snapshot);
-        NeutralMeshAdapter.VerifyReferenceCube(snapshot, geometry);
+        double maxFloatError = 0;
+        var geometry = stepEvidence is null ? NeutralMeshAdapter.Convert(snapshot)
+            : NeutralMeshAdapter.ConvertVerifiedStep(stepEvidence, out maxFloatError);
+        if (!step) NeutralMeshAdapter.VerifyReferenceCube(snapshot, geometry);
         if (automatic)
         {
             NeutralMeshAdapter.VerifyRejections();
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            result = "MPC_MESH_ADAPTER_PASS",
+            result = step ? "MPC_STEP_RENDER_ADAPTER_PASS" : "MPC_MESH_ADAPTER_PASS",
+            sourceSha256 = stepEvidence?.SourceSha256,
+            meshSha256 = stepEvidence?.MeshSha256,
+            maxFloatErrorMm = step ? (double?)maxFloatError : null,
             revision = snapshot.Revision,
             sourcePositions = snapshot.Positions.Count,
             sourceTriangles = snapshot.TriangleCount,
@@ -96,7 +107,7 @@ internal static class Program
 
         var window = new Window
         {
-            Title = "MPC Renderer Probe",
+            Title = step ? "MPC Renderer Probe — T001_PRISM.step" : "MPC Renderer Probe",
             Width = 900,
             Height = 600,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
@@ -138,6 +149,7 @@ internal static class Program
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     result = "RENDER_FRAME_OBSERVED",
+                    mode = step ? "T001_STEP" : "CUBE",
                     frames = Volatile.Read(ref frames),
                     sourceTriangles = snapshot.TriangleCount,
                     reportedTriangles = triangleCount,
@@ -149,7 +161,7 @@ internal static class Program
                 {
                     try
                     {
-                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, "cube.png"));
+                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, step ? "step-prism.png" : "cube.png"));
                         hiddenAtFrame = Volatile.Read(ref frames);
                         cube.IsRendering = false;
                         viewport.RenderHost?.InvalidateRender();
@@ -165,11 +177,11 @@ internal static class Program
             {
                 try
                 {
-                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, "empty.png"));
+                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, step ? "step-empty.png" : "empty.png"));
                     VerifyImages(cubeImage, emptyImage);
                     Console.WriteLine(JsonSerializer.Serialize(new
                     {
-                        result = "PIXEL_SMOKE_PASS",
+                        result = step ? "STEP_PIXEL_SMOKE_PASS" : "PIXEL_SMOKE_PASS",
                         cube = cubeImage,
                         empty = emptyImage
                     }));
@@ -260,11 +272,11 @@ internal static class Program
         var totalPixels = (long)cube.Width * cube.Height;
         if (cube.BluePixels < totalPixels / 100 || cube.CenterBluePixels < totalPixels / 200)
         {
-            throw new InvalidOperationException($"Reference cube has insufficient central blue pixels: {cube}.");
+            throw new InvalidOperationException($"Reference mesh has insufficient central blue pixels: {cube}.");
         }
         if (empty.BluePixels > totalPixels / 1000 || cube.BluePixels <= 10L * empty.BluePixels)
         {
-            throw new InvalidOperationException($"Hidden-cube control still contains unexpected blue pixels: {empty}.");
+            throw new InvalidOperationException($"Hidden-mesh control still contains unexpected blue pixels: {empty}.");
         }
     }
 

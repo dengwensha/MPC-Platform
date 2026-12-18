@@ -14,6 +14,7 @@ permissions:
   contents: read
 jobs:
   renderer-probe:
+    needs: step-mesh
     runs-on: windows-2022
     timeout-minutes: 15
     defaults:
@@ -54,6 +55,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Renderer frame or image control failed; inspect evidence." }
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
+          }
+      - name: Download same-run guarded STEP mesh
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mpc-step-mesh-evidence
+          path: ${{ runner.temp }}/step-mesh-input
+      - name: Observe actual T001 STEP mesh frame
+        run: |
+          $inputDir = Join-Path $env:RUNNER_TEMP "step-mesh-input"
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $source = Join-Path $inputDir "t001-step-mesh.json"
+          $hash = (Get-FileHash $source -Algorithm SHA256).Hash
+          $expected = (Get-Content (Join-Path $inputDir "t001-step-mesh.sha256") -Raw).Trim()
+          if ($hash -cne $expected) { throw "Downloaded STEP mesh hash mismatch." }
+          $data = Get-Content $source -Raw | ConvertFrom-Json
+          $fixture = "../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          if ($data.SourceSha256 -cne (Get-FileHash $fixture -Algorithm SHA256).Hash) { throw "STEP source hash mismatch." }
+          Copy-Item $source $evidence
+          Copy-Item (Join-Path $inputDir "t001-step-mesh.sha256") $evidence
+          $env:MPC_STEP_MESH_INPUT_DIR = $inputDir
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          dotnet run --project MPC.Renderer.Probe.csproj -c Release --no-build -- --step-ci | Tee-Object -FilePath (Join-Path $evidence "step-render.log")
+          if ($LASTEXITCODE -ne 0) { throw "STEP frame or image control failed." }
+          foreach ($name in @("step-prism.png", "step-empty.png")) {
+            if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
       - name: Preserve probe evidence
         if: always()

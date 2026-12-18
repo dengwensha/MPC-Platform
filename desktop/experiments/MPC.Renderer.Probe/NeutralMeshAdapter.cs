@@ -50,6 +50,47 @@ internal static class NeutralMeshAdapter
         };
     }
 
+    // Only accepts the independently validated T001 evidence boundary.
+    // Keep its source indices and supplied face normals; no healing or rescaling.
+    internal static MeshGeometry3D ConvertVerifiedStep(StepMeshEvidence evidence, out double maxError)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        var snapshot = evidence.Snapshot;
+        var positions = new Vector3Collection(snapshot.Positions.Count);
+        var normals = new Vector3Collection(snapshot.Normals.Count);
+        var indices = new IntCollection(snapshot.TriangleIndices.Count);
+        double error = 0;
+        foreach (var p in snapshot.Positions)
+            positions.Add(new Vector3(BoundedSingle(p.X, ref error), BoundedSingle(p.Y, ref error),
+                BoundedSingle(p.Z, ref error)));
+        foreach (var n in snapshot.Normals)
+            normals.Add(ConvertPoint(n)); // axis-aligned fixture normals exactly representable
+        foreach (int i in snapshot.TriangleIndices)
+            indices.Add(i);
+        for (int i = 0; i < indices.Count; i += 3)
+        {
+            int a = indices[i], b = indices[i+1], c = indices[i+2];
+            var cross = Vector3.Cross(positions[b]-positions[a], positions[c]-positions[a]);
+            float length = cross.Length();
+            if (!float.IsFinite(length) || length == 0 ||
+                Vector3.Dot(cross / length, normals[a]) < 0.999999f ||
+                normals[a] != normals[b] || normals[a] != normals[c])
+                throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+        }
+        maxError = error;
+        return new MeshGeometry3D { Positions = positions, Indices = indices, Normals = normals };
+    }
+
+    private static float BoundedSingle(double value, ref double maxError)
+    {
+        float converted = (float)value;
+        double error = Math.Abs((double)converted - value);
+        if (!float.IsFinite(converted) || error > 1e-5)
+            throw new InvalidOperationException("STEP_ADAPTER_PRECISION");
+        maxError = Math.Max(maxError, error);
+        return converted;
+    }
+
     private static Vector3 ConvertPoint(MeshPoint p) =>
         new(ExactSingle(p.X), ExactSingle(p.Y), ExactSingle(p.Z));
 
