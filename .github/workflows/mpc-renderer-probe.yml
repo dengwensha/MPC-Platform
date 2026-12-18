@@ -27,11 +27,14 @@ jobs:
           $expected = (Get-Content ../../global.json -Raw | ConvertFrom-Json).sdk.version
           $actual = (dotnet --version).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
-          dotnet restore MPC.Renderer.Probe.csproj --source https://api.nuget.org/v3/index.json --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          dotnet restore MPC.Renderer.Probe.csproj --source https://api.nuget.org/v3/index.json --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
           if ($LASTEXITCODE -ne 0) { throw "Renderer dependency restore or audit failed." }
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
           New-Item -ItemType Directory -Force $evidence | Out-Null
+          git diff --exit-code -- packages.lock.json
+          if ($LASTEXITCODE -ne 0) { throw "Restore changed the reviewed package lock." }
           Copy-Item packages.lock.json $evidence
+          ./Get-PackageLicenseInventory.ps1 -OutputPath (Join-Path $evidence "licenses.json")
           dotnet package list --project MPC.Renderer.Probe.csproj --include-transitive --format json --no-restore | Set-Content (Join-Path $evidence "packages.json")
           if ($LASTEXITCODE -ne 0) { throw "Dependency inventory failed." }
       - name: Build isolated renderer
