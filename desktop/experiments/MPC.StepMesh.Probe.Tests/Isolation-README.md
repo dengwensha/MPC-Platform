@@ -1,0 +1,7 @@
+# UI-MS2-A01 — Isolate experimental STEP mesh tests [HARDEN]
+
+Start: 273e2c57f31dd7e4e6f9bced60ef947abd4c0625; prior exact-head renderer 50290472168 and full validation 50290472188 PASS, 2286/2286. MS1 M1/M2/M5 technical evidence complete, independent delta pending.
+
+SR01 UI-F04/M3: Application net8 test csproj compiled three net10 experiment sources, causing duplicate type identities and coupling product regression to graphics experiments. Keep 12 original guarded canonical proof cases in Application Tests; move the two mesh-specific facts unchanged to MPC.StepMesh.Probe.Tests net10. Use real ProjectReference to the producer and neutral contract, not linked source. The experiment references the existing net8 test friend assembly for the single existing guarded extraction; only test assembly and experimental producer grant InternalsVisibleTo to the new test assembly. No production friend, guard pin, public production API, second import or runtime target change. Extract body and six original test methods unchanged; access modifiers only. Both test suites reference the copied same T001 fixture through the existing Application test project; verify exact source hash in CI.
+
+Acceptance: Application tests 548/548, no Desktop source links or experimental resolved dependencies; isolated net10 proof 2/2 with real distinct project assemblies, matrix LF/CRLF 1/1 on each OS, render artifact and original 5/5 negatives preserved; full product regression/corpus and renderer CI green. Product integration and M3 independent delta remain HOLD. No merge.

@@ -1,0 +1,2 @@
+# Preserve the exact reviewed STEP fixture bytes; do not affect other fixtures.
+tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step -text

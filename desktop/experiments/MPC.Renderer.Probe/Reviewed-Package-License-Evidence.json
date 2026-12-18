@@ -1,0 +1,733 @@
+{
+  "schemaVersion": 1,
+  "reviewScope": "isolated framework-dependent Windows x64 renderer; no redistribution approval",
+  "distributionDecision": "HOLD",
+  "baseline": {
+    "head": "592d56a78196a4d67488ceb7088230c10fd4d8ab",
+    "run": 50302330891,
+    "artifact": 17229990285,
+    "artifactSha256": "b17dc1089da416512856a9b47b14d30fb1f82c7be9a2da4e6b520959bf4721f1"
+  },
+  "sharpDXSourceEvidence": {
+    "tag": "v4.2.0",
+    "commit": "8e5df9f17b1d328c595a9df5851dbb2537b55621",
+    "path": "License.txt",
+    "gitBlob": "15494f3696878da67aab2911d114683c91a07732",
+    "sha256": "ed6e2ed433cc7006268284316ae05c40ec7350903c2cc67ffe8db6cdfca887ca",
+    "bytes": 1074,
+    "url": "https://github.com/sharpdx/SharpDX/blob/8e5df9f17b1d328c595a9df5851dbb2537b55621/License.txt",
+    "scope": "tagged source MIT text; not proof of exact binary-package notice completeness"
+  },
+  "ownPublishedFiles": [
+    "MPC.Mesh.Contract.dll",
+    "MPC.Mesh.Contract.pdb",
+    "MPC.Renderer.Probe.deps.json",
+    "MPC.Renderer.Probe.dll",
+    "MPC.Renderer.Probe.pdb",
+    "MPC.Renderer.Probe.runtimeconfig.json"
+  ],
+  "packages": [
+    {
+      "package": "HelixToolkit.Wpf.SharpDX",
+      "version": "3.1.2",
+      "dependencyType": "Direct",
+      "contentHash": "kvUjV8heE1TZx8aMIrdhUYPxgUMkaIWlFkAPPOWeWyA/0drI9Q0r+hOiKkOSOy8Z4zUnxMFxwQ59eklyMWBNIw==",
+      "licenseType": "file",
+      "license": "LICENSE",
+      "legacyLicenseUrl": "https://aka.ms/deprecateLicenseUrl",
+      "noticeFiles": [
+        {
+          "path": "LICENSE",
+          "bytes": 1115,
+          "sha256": "a435ff246d1054a24874ad9bc4b896484ab0920ffb1fff85d836cd20d7214c13"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0-windows7.0/HelixToolkit.Wpf.SharpDX.dll"
+        ],
+        "runtime": [
+          "lib/net8.0-windows7.0/HelixToolkit.Wpf.SharpDX.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "HelixToolkit.Wpf.SharpDX.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_FILE"
+    },
+    {
+      "package": "CommunityToolkit.Common",
+      "version": "8.3.2",
+      "dependencyType": "Transitive",
+      "contentHash": "DFk1MUDzCUZHWFGl33HQkD1XtHHKmgfnjJ6sD2JICDc6et4DaCxf6GBPCzAZ7jcgyy/BdUDk0DUztu1K+61Q6w==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "License.md",
+          "bytes": 1158,
+          "sha256": "651997ef19dbb9ecb8dd660dbc86444a65af21f18cfe08daa69bf201cd5cfdfc"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 8600,
+          "sha256": "7774f8b0ab66bfb47ec154ce24a2d6d574febc44a74d940b8a037d1c56756163"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/CommunityToolkit.Common.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/CommunityToolkit.Common.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "CommunityToolkit.Common.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "CommunityToolkit.Diagnostics",
+      "version": "8.3.2",
+      "dependencyType": "Transitive",
+      "contentHash": "YyMsBE9lT0pJg2bEDzlfEWdlk6xHExW6jr1dxC7+YUqqVmOGL5nZROpxbXQRTe5TrfIs7BvkVsGULv/hq6tGIA==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "License.md",
+          "bytes": 1158,
+          "sha256": "651997ef19dbb9ecb8dd660dbc86444a65af21f18cfe08daa69bf201cd5cfdfc"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 8600,
+          "sha256": "7774f8b0ab66bfb47ec154ce24a2d6d574febc44a74d940b8a037d1c56756163"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/CommunityToolkit.Diagnostics.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/CommunityToolkit.Diagnostics.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "CommunityToolkit.Diagnostics.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "CommunityToolkit.Mvvm",
+      "version": "8.3.2",
+      "dependencyType": "Transitive",
+      "contentHash": "m8EolE1A0Updj68WTsZSGI6VWb6mUqHPh7QFo0kt7+JPhYMNXRS1ch8TS/oITAdcxTLrwMOp3ku1KjeG1/Zdpg==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "License.md",
+          "bytes": 1158,
+          "sha256": "651997ef19dbb9ecb8dd660dbc86444a65af21f18cfe08daa69bf201cd5cfdfc"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 8600,
+          "sha256": "7774f8b0ab66bfb47ec154ce24a2d6d574febc44a74d940b8a037d1c56756163"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/CommunityToolkit.Mvvm.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/CommunityToolkit.Mvvm.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [
+          "buildTransitive/CommunityToolkit.Mvvm.targets"
+        ],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "CommunityToolkit.Mvvm.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Cyotek.Drawing.BitmapFont",
+      "version": "2.0.4",
+      "dependencyType": "Transitive",
+      "contentHash": "iA6WehGVdMUuNbfsQQDq/Bt+mMd/OqHjiMUtKFLIQd/0pyYh4ehT7FEjTxN9/4OXNKQZsp9bAJgltP2nnswUJg==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/net5.0/Cyotek.Drawing.BitmapFont.dll"
+        ],
+        "runtime": [
+          "lib/net5.0/Cyotek.Drawing.BitmapFont.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "Cyotek.Drawing.BitmapFont.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "HelixToolkit",
+      "version": "3.1.2",
+      "dependencyType": "Transitive",
+      "contentHash": "SicJqlyFmG7ub5o7cxUbYK3wb0EJCe7v+MIuQS4f9nKyc3EZ0VK92ptCHzVI1AJOPGWIod7pfZoA3F99Nu1M/g==",
+      "licenseType": "file",
+      "license": "LICENSE",
+      "legacyLicenseUrl": "https://aka.ms/deprecateLicenseUrl",
+      "noticeFiles": [
+        {
+          "path": "LICENSE",
+          "bytes": 1115,
+          "sha256": "a435ff246d1054a24874ad9bc4b896484ab0920ffb1fff85d836cd20d7214c13"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/HelixToolkit.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/HelixToolkit.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "HelixToolkit.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_FILE"
+    },
+    {
+      "package": "HelixToolkit.Geometry",
+      "version": "3.1.2",
+      "dependencyType": "Transitive",
+      "contentHash": "NHDQfiMuwlGqLEEzXj4Z4qi9s81x2wc0J7c9dfDWwjqTBKzBFKYeBNV+KSQ+i6L+fytWBBp6dL9G1Pg8B+yzBQ==",
+      "licenseType": "file",
+      "license": "LICENSE",
+      "legacyLicenseUrl": "https://aka.ms/deprecateLicenseUrl",
+      "noticeFiles": [
+        {
+          "path": "LICENSE",
+          "bytes": 1115,
+          "sha256": "a435ff246d1054a24874ad9bc4b896484ab0920ffb1fff85d836cd20d7214c13"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/HelixToolkit.Geometry.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/HelixToolkit.Geometry.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "HelixToolkit.Geometry.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_FILE"
+    },
+    {
+      "package": "HelixToolkit.Maths",
+      "version": "3.1.2",
+      "dependencyType": "Transitive",
+      "contentHash": "sKVK+nSjR3dTFEQ1T3P0xDxbdDI/oJCQAe0v7NCqSDAd3mddUwGSyE6+3T9oFBCQY6AYPCCTQpkzVqVVxnnN9Q==",
+      "licenseType": "file",
+      "license": "LICENSE",
+      "legacyLicenseUrl": "https://aka.ms/deprecateLicenseUrl",
+      "noticeFiles": [
+        {
+          "path": "LICENSE",
+          "bytes": 1115,
+          "sha256": "a435ff246d1054a24874ad9bc4b896484ab0920ffb1fff85d836cd20d7214c13"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/HelixToolkit.Maths.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/HelixToolkit.Maths.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "HelixToolkit.Maths.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_FILE"
+    },
+    {
+      "package": "HelixToolkit.SharpDX",
+      "version": "3.1.2",
+      "dependencyType": "Transitive",
+      "contentHash": "9EJ6KrUt/v8U05D5EpQObNHM5cLTqlMDpS4dNJgjzRKrTlU3X8XmuMwHt2bleQCuBYsjIDosWmQhTHcSD1sMmA==",
+      "licenseType": "file",
+      "license": "LICENSE",
+      "legacyLicenseUrl": "https://aka.ms/deprecateLicenseUrl",
+      "noticeFiles": [
+        {
+          "path": "LICENSE",
+          "bytes": 1115,
+          "sha256": "a435ff246d1054a24874ad9bc4b896484ab0920ffb1fff85d836cd20d7214c13"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/HelixToolkit.SharpDX.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/HelixToolkit.SharpDX.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "HelixToolkit.SharpDX.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_FILE"
+    },
+    {
+      "package": "Microsoft.CodeAnalysis.Analyzers",
+      "version": "3.3.4",
+      "dependencyType": "Transitive",
+      "contentHash": "AxkxcPR+rheX0SmvpLVIGLhOUXAKG56a64kV9VQZ4y9gR9ZmPXnqZvHJnmwLSwzrEP6junUF11vuc+aqo5r68g==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 14230,
+          "sha256": "0eabe2880daf9bfb25ac160b1e779c5da95a88406dd06cdb570ec7edb5eabb76"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [],
+        "runtime": [],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [
+          "buildTransitive/Microsoft.CodeAnalysis.Analyzers.props",
+          "buildTransitive/Microsoft.CodeAnalysis.Analyzers.targets"
+        ],
+        "buildTransitive": []
+      },
+      "publishedFiles": [],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Microsoft.CodeAnalysis.Common",
+      "version": "4.11.0",
+      "dependencyType": "Transitive",
+      "contentHash": "djf8ujmqYImFgB04UGtcsEhHrzVqzHowS+EEl/Yunc5LdrYrZhGBWUTXoCF0NzYXJxtfuD+UVQarWpvrNc94Qg==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "ThirdPartyNotices.rtf",
+          "bytes": 2183,
+          "sha256": "ef4678850e7e3aaf9297f07e5c4060d477854e545ccf8e2ef8452d65a7b2efaf"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/Microsoft.CodeAnalysis.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/Microsoft.CodeAnalysis.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "Microsoft.CodeAnalysis.dll",
+        "cs/Microsoft.CodeAnalysis.resources.dll",
+        "de/Microsoft.CodeAnalysis.resources.dll",
+        "es/Microsoft.CodeAnalysis.resources.dll",
+        "fr/Microsoft.CodeAnalysis.resources.dll",
+        "it/Microsoft.CodeAnalysis.resources.dll",
+        "ja/Microsoft.CodeAnalysis.resources.dll",
+        "ko/Microsoft.CodeAnalysis.resources.dll",
+        "pl/Microsoft.CodeAnalysis.resources.dll",
+        "pt-BR/Microsoft.CodeAnalysis.resources.dll",
+        "ru/Microsoft.CodeAnalysis.resources.dll",
+        "tr/Microsoft.CodeAnalysis.resources.dll",
+        "zh-Hans/Microsoft.CodeAnalysis.resources.dll",
+        "zh-Hant/Microsoft.CodeAnalysis.resources.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Microsoft.CodeAnalysis.CSharp",
+      "version": "4.11.0",
+      "dependencyType": "Transitive",
+      "contentHash": "6XYi2EusI8JT4y2l/F3VVVS+ISoIX9nqHsZRaG6W5aFeJ5BEuBosHfT/ABb73FN0RZ1Z3cj2j7cL28SToJPXOw==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "ThirdPartyNotices.rtf",
+          "bytes": 2183,
+          "sha256": "ef4678850e7e3aaf9297f07e5c4060d477854e545ccf8e2ef8452d65a7b2efaf"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/Microsoft.CodeAnalysis.CSharp.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/Microsoft.CodeAnalysis.CSharp.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "Microsoft.CodeAnalysis.CSharp.dll",
+        "cs/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "de/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "es/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "fr/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "it/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "ja/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "ko/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "pl/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "pt-BR/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "ru/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "tr/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "zh-Hans/Microsoft.CodeAnalysis.CSharp.resources.dll",
+        "zh-Hant/Microsoft.CodeAnalysis.CSharp.resources.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Microsoft.Extensions.DependencyInjection.Abstractions",
+      "version": "8.0.2",
+      "dependencyType": "Transitive",
+      "contentHash": "3iE7UF7MQkCv1cxzCahz+Y/guQbTqieyxyaWKhrRO91itI9cOKO76OHeQDahqG4MmW5umr3CcCvGmK92lWNlbg==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "LICENSE.TXT",
+          "bytes": 1139,
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
+        },
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "bytes": 68910,
+          "sha256": "b60b2912da28eaa6518593c9e2efb5334ee062d3c42e80d8fdfa806b3dc52977"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Microsoft.Extensions.Logging.Abstractions",
+      "version": "8.0.2",
+      "dependencyType": "Transitive",
+      "contentHash": "nroMDjS7hNBPtkZqVBbSiQaQjWRDxITI8Y7XnDs97rqG3EbzVTNLZQf7bIeUJcaHOV8bca47s1Uxq94+2oGdxA==",
+      "licenseType": "expression",
+      "license": "MIT",
+      "legacyLicenseUrl": "https://licenses.nuget.org/MIT",
+      "noticeFiles": [
+        {
+          "path": "LICENSE.TXT",
+          "bytes": 1139,
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
+        },
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "bytes": 68910,
+          "sha256": "b60b2912da28eaa6518593c9e2efb5334ee062d3c42e80d8fdfa806b3dc52977"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [
+          "lib/net8.0/Microsoft.Extensions.Logging.Abstractions.dll"
+        ],
+        "runtime": [
+          "lib/net8.0/Microsoft.Extensions.Logging.Abstractions.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [
+          "buildTransitive/net6.0/Microsoft.Extensions.Logging.Abstractions.targets"
+        ],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "Microsoft.Extensions.Logging.Abstractions.dll"
+      ],
+      "evidenceStatus": "MIT_PACKAGE_EXPRESSION"
+    },
+    {
+      "package": "Microsoft.NETCore.Platforms",
+      "version": "1.1.0",
+      "dependencyType": "Transitive",
+      "contentHash": "kz0PEW2lhqygehI/d6XsPCQzD7ff7gUJaVGPVETX611eadGsA3A877GdSlU0LRVMCTH/+P3o2iDTak+S08V2+A==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://go.microsoft.com/fwlink/?LinkId=329770",
+      "noticeFiles": [
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 1617,
+          "sha256": "0684b2349427ee28e392ae8914645832e59731dba8a38a984f72b3fb8769c76b"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [],
+        "runtime": [],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [],
+      "evidenceStatus": "LEGACY_LICENSE_UNRESOLVED"
+    },
+    {
+      "package": "NETStandard.Library",
+      "version": "1.6.1",
+      "dependencyType": "Transitive",
+      "contentHash": "WcSp3+vP+yHNgS8EV5J7pZ9IRpeDuARBPN28by8zqff1wJQXm26PVU8L3/fYLBJVU7BtDyqNVWq2KlCVvSSR4A==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://go.microsoft.com/fwlink/?LinkId=329770",
+      "noticeFiles": [
+        {
+          "path": "ThirdPartyNotices.txt",
+          "bytes": 1617,
+          "sha256": "0684b2349427ee28e392ae8914645832e59731dba8a38a984f72b3fb8769c76b"
+        }
+      ],
+      "selectedAssets": {
+        "compile": [],
+        "runtime": [],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [],
+      "evidenceStatus": "LEGACY_LICENSE_UNRESOLVED"
+    },
+    {
+      "package": "SharpDX",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "3pv0LFMvfK/dv1qISJnn8xBeeT6R/FRvr0EV4KI2DGsL84Qlv6P7isWqxGyU0LCwlSVCJN3jgHJ4Bl0KI2PJww==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.1/SharpDX.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.1/SharpDX.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    },
+    {
+      "package": "SharpDX.D3DCompiler",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "Rnsd6Ilp127xbXqhTit8WKFQUrXwWxqVGpglyWDNkIBCk0tWXNQEjrJpsl0KAObzyZaa33+EXAikLVt5fnd3GA==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.1/SharpDX.D3DCompiler.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.1/SharpDX.D3DCompiler.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.D3DCompiler.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    },
+    {
+      "package": "SharpDX.Direct2D1",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "Qs8LzDMaQf1u3KB8ArHu9pDv6itZ++QXs99a/bVAG+nKr0Hx5NG4mcN5vsfE0mVR2TkeHfeUm4PksRah6VUPtA==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.1/SharpDX.Direct2D1.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.1/SharpDX.Direct2D1.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.Direct2D1.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    },
+    {
+      "package": "SharpDX.Direct3D11",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "oTm/iT5X/IIuJ8kNYP+DTC/MhBhqtRF5dbgPPFgLBdQv0BKzNTzXQQXd7SveBFjQg6hXEAJ2jGCAzNYvGFc9LA==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.1/SharpDX.Direct3D11.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.1/SharpDX.Direct3D11.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.Direct3D11.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    },
+    {
+      "package": "SharpDX.Direct3D9",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "1KgqXvPj/j5hLYxfcOQoJdHskamu7EWg60n9LBAYhun7dR+sKS0ZDNb7NuKwFP1bM0HZqvokjXQIf3oA2NpdqA==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.3/SharpDX.Direct3D9.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.3/SharpDX.Direct3D9.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.Direct3D9.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    },
+    {
+      "package": "SharpDX.DXGI",
+      "version": "4.2.0",
+      "dependencyType": "Transitive",
+      "contentHash": "UjKqkgWc8U+SP+j3LBzFP6OB6Ntapjih7Xo+g1rLcsGbIb5KwewBrBChaUu7sil8rWoeVU/k0EJd3SMN4VqNZw==",
+      "licenseType": null,
+      "license": null,
+      "legacyLicenseUrl": "http://sharpdx.org/License.txt",
+      "noticeFiles": [],
+      "selectedAssets": {
+        "compile": [
+          "lib/netstandard1.1/SharpDX.DXGI.dll"
+        ],
+        "runtime": [
+          "lib/netstandard1.1/SharpDX.DXGI.dll"
+        ],
+        "native": [],
+        "runtimeTargets": [],
+        "build": [],
+        "buildTransitive": []
+      },
+      "publishedFiles": [
+        "SharpDX.DXGI.dll"
+      ],
+      "evidenceStatus": "MIT_SOURCE_CORROBORATED_PACKAGE_NOTICE_GAP"
+    }
+  ]
+}

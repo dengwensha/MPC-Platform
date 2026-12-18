@@ -66,4 +66,8 @@
     <None Include="..\..\src\MPC.Connectors.Step\Parsing\StepParameterParser.cs"
           Link="HeaderUnitAudit\StepParameterParser.cs.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Test-only friendship: never extends production assembly access. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="MPC.StepMesh.Probe.Tests" />
+  </ItemGroup>
 </Project>
