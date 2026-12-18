@@ -74,6 +74,10 @@ jobs:
           }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw "Publish changed reviewed tracked files." }
+      - name: Reconcile reviewed license evidence and actual publish ownership
+        run: |
+          python ./Verify-ReviewedLicenseEvidence.py
+          if ($LASTEXITCODE -ne 0) { throw "License evidence or published asset ownership drifted." }
       - name: Observe actual reference cube frame
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
