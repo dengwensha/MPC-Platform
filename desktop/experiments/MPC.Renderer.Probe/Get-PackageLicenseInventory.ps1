@@ -18,12 +18,29 @@ if ($lockTargets.Count -ne 1 -or $assetTargets.Count -ne 1) {
     throw "Expected one lock target and one assets target; lock=$($lockTargets.Name -join ', '); assets=$($assetTargets.Name -join ', ')"
 }
 $assetsTarget = $assetTargets[0]
+$lockProjects = @(
+    $lockTargets[0].Value.PSObject.Properties | Where-Object { $_.Value.type -eq 'Project' }
+)
+$assetProjects = @(
+    $assetsTarget.Value.PSObject.Properties | Where-Object { $_.Value.type -eq 'project' }
+)
+if ($lockProjects.Count -ne 1 -or $lockProjects[0].Name -ne 'MPC.Mesh.Contract' -or
+    $assetProjects.Count -ne 1 -or $assetProjects[0].Name -ne 'MPC.Mesh.Contract/1.0.0') {
+    throw "Unexpected project references in the renderer graph."
+}
 $lockedKeys = @(
     foreach ($package in $lockTargets[0].Value.PSObject.Properties) {
-        "$($package.Name)/$($package.Value.resolved)"
+        if ($package.Value.type -ne 'Project') { "$($package.Name)/$($package.Value.resolved)" }
     }
 )
-$restoredKeys = @($assetsTarget.Value.PSObject.Properties.Name)
+$restoredKeys = @(
+    $assetsTarget.Value.PSObject.Properties | Where-Object { $_.Value.type -eq 'package' } | ForEach-Object { $_.Name }
+)
+if ($restoredKeys.Count + $assetProjects.Count -ne @($assetsTarget.Value.PSObject.Properties).Count) {
+    throw "Unexpected asset graph entry type."
+}
+Write-Host "Verified one internal project reference: $($assetProjects[0].Name)."
+
 $graphDifference = @(Compare-Object -ReferenceObject $lockedKeys -DifferenceObject $restoredKeys)
 if ($graphDifference.Count -ne 0) {
     throw "Restored target package graph differs from lock: $($graphDifference | ConvertTo-Json -Compress)"
@@ -33,6 +50,7 @@ Write-Host "Matched lock target '$($lockTargets[0].Name)' to assets target '$($a
 $rows = @(
     foreach ($target in $lock.dependencies.PSObject.Properties) {
         foreach ($package in $target.Value.PSObject.Properties) {
+            if ($package.Value.type -eq 'Project') { continue }
             $id = $package.Name
             $version = $package.Value.resolved
             $library = $assets.libraries.PSObject.Properties["$id/$version"]

@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Numerics;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
@@ -9,9 +8,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HelixToolkit;
-using HelixToolkit.Geometry;
 using HelixToolkit.SharpDX;
 using HelixToolkit.Wpf.SharpDX;
+using MPC.Mesh.Fixtures;
 using Point3D = System.Windows.Media.Media3D.Point3D;
 using Vector3D = System.Windows.Media.Media3D.Vector3D;
 
@@ -63,16 +62,28 @@ internal static class Program
             ShowTriangleCountInfo = true
         };
 
-        var builder = new MeshBuilder();
-        builder.AddBox(Vector3.Zero, 2, 2, 2);
-        if (builder.TriangleIndices.Count != 36)
+        var snapshot = ReferenceCube.Create();
+        var geometry = NeutralMeshAdapter.Convert(snapshot);
+        NeutralMeshAdapter.VerifyReferenceCube(snapshot, geometry);
+        if (automatic)
         {
-            throw new InvalidOperationException("Expected a 12-triangle reference cube.");
+            NeutralMeshAdapter.VerifyRejections();
         }
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            result = "MPC_MESH_ADAPTER_PASS",
+            revision = snapshot.Revision,
+            sourcePositions = snapshot.Positions.Count,
+            sourceTriangles = snapshot.TriangleCount,
+            sourceFaceAssociations = snapshot.FaceIndices.Count,
+            renderPositions = geometry.Positions!.Count,
+            renderIndices = geometry.Indices!.Count,
+            verifiedAdapterRejections = automatic ? 3 : 0
+        }));
 
         var cube = new MeshGeometryModel3D
         {
-            Geometry = builder.ToMeshGeometry3D(),
+            Geometry = geometry,
             Material = PhongMaterials.Blue
         };
         viewport.Items.Add(new AmbientLight3D { Color = Colors.DimGray });
@@ -121,14 +132,14 @@ internal static class Program
             var triangleCount = host?.RenderStatistics?.NumTriangles ?? 0;
             if (!observed && Volatile.Read(ref frames) > 0 &&
                 cube.SceneNode.IsAttached && cube.SceneNode.IsRenderable &&
-                host?.Device is not null && triangleCount >= 12)
+                host?.Device is not null && triangleCount == snapshot.TriangleCount)
             {
                 observed = true;
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     result = "RENDER_FRAME_OBSERVED",
                     frames = Volatile.Read(ref frames),
-                    sourceTriangles = builder.TriangleIndices.Count / 3,
+                    sourceTriangles = snapshot.TriangleCount,
                     reportedTriangles = triangleCount,
                     driver = effects.DriverType.ToString(),
                     featureLevel = effects.Device?.FeatureLevel.ToString(),

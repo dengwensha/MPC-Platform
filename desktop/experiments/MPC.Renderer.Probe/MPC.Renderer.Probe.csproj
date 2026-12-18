@@ -10,5 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="HelixToolkit.Wpf.SharpDX" Version="[3.1.2]" />
+    <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
+    <Compile Include="../MPC.Mesh.Contract.Tests/ReferenceCube.cs" Link="ReferenceCube.cs" />
   </ItemGroup>
 </Project>

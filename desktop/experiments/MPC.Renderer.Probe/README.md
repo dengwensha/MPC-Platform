@@ -142,3 +142,38 @@ Do not execute on the owner's machine until the owner schedules that test.
 A04 CI verifies the enhanced evidence collector and repeats the unchanged
 probe gates. Physical acceptance, exact distribution review and final product
 decision remain explicitly pending even if CI is green.
+
+## A05-S02 — Neutral mesh to Helix adapter (experiment only)
+
+Start/reviewed: 4ff132846db1fae3b2e90ff8428ad50194dd5f29.
+A05-S01 CI 50258238699 passed 23/23 headless contract tests, dependency
+isolation and unchanged Windows renderer smoke. BUILD JUSTIFIED: the former
+renderer uses its own AddBox; it must instead consume our immutable snapshot.
+
+The renderer now references MPC.Mesh.Contract, and compiles the exact same
+synthetic reference fixture as the headless harness. The adapter accepts only
+unitless synthetic positions with omitted normals and exactly representable
+single-precision coordinates. It keeps source triangle order and outward
+winding, expands 8 indexed source vertices to 36 render vertices (flat
+triangle normals), and rejects invalid float normal calculations. Source face
+associations stay with the snapshot; hit selection is not implemented.
+No general CAD coordinate conversion, automatic healing or precision policy
+for physical parts is implied.
+
+Before creating the actual scene mesh the automatic probe verifies all 36
+renderer coordinates, indices, flat normals and association order against
+the fixed cube fixture, plus three rejections (dimensional units, supplied
+normals, inexact float conversion). It emits MPC_MESH_ADAPTER_PASS with the
+actual counts and revision. Frame count, actual triangle count (exactly 12),
+blue back-buffer and hidden-cube controls remain mandatory. The old AddBox
+path is removed; no fallback renderer-generated geometry.
+
+Only the internal project node is added to the lock; all 22 external package
+versions, dependency records and content hashes are unchanged. The inventory
+separately checks the exact internal project and the entire external graph;
+the 22 package license rows are still required. The separate Linux mesh
+contract test/harness remains free of graphics dependencies.
+
+The experiment remains a draft and is not a product integration. Physical GPU,
+exact distribution review and lifecycle risk acceptance remain HOLD. No Core,
+Worker or product Desktop code changed. No real STEP part support.

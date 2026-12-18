@@ -1,24 +1,16 @@
 using System;
 using System.Collections.Generic;
 using MPC.Mesh.Contract;
+using MPC.Mesh.Fixtures;
 
 namespace MPC.Mesh.Contract.Tests;
 
 internal static class Program
 {
-    private static readonly Guid Revision = new("8b252a01-e110-418b-ae36-25112583244a");
-    private static MeshPoint[] CubePoints() =>
-    [
-        new(-1, -1, -1), new(1, -1, -1), new(1, 1, -1), new(-1, 1, -1),
-        new(-1, -1, 1), new(1, -1, 1), new(1, 1, 1), new(-1, 1, 1)
-    ];
-    private static int[] CubeIndices() =>
-    [
-        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
-        0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
-        2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7
-    ];
-    private static int[] CubeFaces() => [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
+    private static Guid Revision => ReferenceCube.Revision;
+    private static MeshPoint[] CubePoints() => ReferenceCube.CubePoints();
+    private static int[] CubeIndices() => ReferenceCube.CubeIndices();
+    private static int[] CubeFaces() => ReferenceCube.CubeFaces();
 
     private static MeshSnapshot Create(
         MeshPoint[]? points = null, int[]? indices = null,
@@ -94,7 +86,7 @@ internal static class Program
 
     private static void VerifyCube()
     {
-        var mesh = Create(faces: CubeFaces());
+        var mesh = ReferenceCube.Create();
         Require(mesh.Positions.Count == 8 && mesh.TriangleCount == 12 &&
             mesh.TriangleIndices.Count == 36, "cube counts");
         Require(mesh.Bounds == new MeshBounds(new(-1, -1, -1), new(1, 1, 1)), "cube bounds");
