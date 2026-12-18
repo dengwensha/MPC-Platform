@@ -21,8 +21,16 @@ internal static class Program
         new(revision ?? Revision, unit, frame, points ?? CubePoints(), indices ?? CubeIndices(),
             normals ?? Array.Empty<MeshPoint>(), faces ?? Array.Empty<int>());
 
-    private static int Main()
+    private const int ExpectedCaseCount = 23;
+
+    private static int Main(string[] args)
     {
+        bool missingCaseControl = args.Length == 1 && args[0] == "--verify-missing-case";
+        if (args.Length != 0 && !missingCaseControl)
+        {
+            Console.Error.WriteLine("MESH_CONTRACT_UNKNOWN_ARGUMENT");
+            return 2;
+        }
         (string Name, Action Run)[] cases =
         [
             ("synthetic cube counts, bounds, association and winding", VerifyCube),
@@ -66,6 +74,14 @@ internal static class Program
             }))
         ];
 
+        // Negative control exercises the same case-count gate as normal execution.
+        if (missingCaseControl) cases = cases[..^1];
+        if (cases.Length != ExpectedCaseCount)
+        {
+            Console.Error.WriteLine($"MESH_CONTRACT_CASE_COUNT_MISMATCH expected={ExpectedCaseCount} actual={cases.Length}");
+            return 1;
+        }
+
         int passed = 0;
         foreach (var (name, run) in cases)
         {
@@ -80,8 +96,8 @@ internal static class Program
                 Console.Error.WriteLine($"FAIL {name}: {ex}");
             }
         }
-        Console.WriteLine($"MESH_CONTRACT {(passed == cases.Length ? "PASS" : "FAIL")} {passed}/{cases.Length}");
-        return passed == cases.Length ? 0 : 1;
+        Console.WriteLine($"MESH_CONTRACT {(passed == ExpectedCaseCount ? "PASS" : "FAIL")} {passed}/{ExpectedCaseCount}");
+        return passed == ExpectedCaseCount ? 0 : 1;
     }
 
     private static void VerifyCube()

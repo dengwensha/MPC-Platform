@@ -113,7 +113,21 @@ jobs:
           project=MPC.Mesh.Contract.Tests/MPC.Mesh.Contract.Tests.csproj
           dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
           dotnet build "$project" -c Release --no-restore --warnaserror
-          dotnet run --project "$project" -c Release --no-build --no-restore
+          dotnet run --project "$project" -c Release --no-build --no-restore | tee "$RUNNER_TEMP/mesh-contract.log"
+          test "$(grep -Fxc 'MESH_CONTRACT PASS 23/23' "$RUNNER_TEMP/mesh-contract.log")" = 1
+          negative="$RUNNER_TEMP/mesh-missing-case.log"
+          if dotnet run --project "$project" -c Release --no-build --no-restore -- --verify-missing-case > "$negative" 2>&1; then
+            cat "$negative"
+            echo "Missing-case control unexpectedly succeeded." >&2
+            exit 1
+          else
+            status=$?
+          fi
+          cat "$negative"
+          test "$status" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=23 actual=22' "$negative")" = 1
+          if grep -Fq 'MESH_CONTRACT PASS' "$negative"; then exit 1; fi
+          echo "MESH_CASE_COUNT_NEGATIVE_CONTROL_PASS"
           git diff --exit-code
       - name: Verify resolved dependency isolation
         run: |
@@ -197,7 +211,9 @@ jobs:
       - name: Test bounded planar face conversion
         run: |
           set -euo pipefail
-          dotnet run --project MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj -c Release --no-build --no-restore
+          dotnet run --project MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj -c Release --no-build --no-restore | tee "$RUNNER_TEMP/planar-probe.log"
+          test "$(grep -Fxc 'MPC_PLANAR_FACE_PASS 28/28' "$RUNNER_TEMP/planar-probe.log")" = 1
+          test "$(grep -Fxc 'MPC_PLANAR_SOLID_PASS 14/14' "$RUNNER_TEMP/planar-probe.log")" = 1
           git diff --check
           test -z "$(git status --porcelain)"
   step-mesh:
