@@ -1,0 +1,211 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using HelixToolkit;
+using HelixToolkit.SharpDX;
+using HelixToolkit.Wpf.SharpDX;
+using Microsoft.Win32;
+using MPC.Mesh.Contract;
+using MPC.StepMesh.Preview;
+using MPC.Renderer.Probe;
+using MPC.Viewer.Presentation;
+using Point3D = System.Windows.Media.Media3D.Point3D;
+using Vector3D = System.Windows.Media.Media3D.Vector3D;
+
+namespace MPC.Viewer;
+
+// The application owns the effects manager and viewport. This window owns
+// their presentation and one reusable mesh slot, not the input geometry.
+internal sealed class ViewerWindow : Window
+{
+    private readonly Viewport3DX viewport;
+    private readonly MeshGeometryModel3D model;
+    private CancellationTokenSource? activeLoad;
+    private bool closed;
+    internal string? LastSourceFingerprint { get; private set; }
+    internal string? LastDiagnosticCode { get; private set; }
+
+    internal ViewerViewModel ViewModel { get; } = new();
+    internal bool IsMeshVisible => model.IsRendering && model.Geometry is not null;
+    internal bool IsMeshRenderable => model.SceneNode.IsAttached && model.SceneNode.IsRenderable;
+
+    internal ViewerWindow(Viewport3DX viewport)
+    {
+        this.viewport = viewport;
+        Title = "MPC Viewer — Prototype";
+        Width = 1000;
+        Height = 680;
+        MinWidth = 480;
+        MinHeight = 320;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Brushes.WhiteSmoke;
+        DataContext = ViewModel;
+
+        model = new MeshGeometryModel3D
+        {
+            Material = PhongMaterials.Blue,
+            IsRendering = false
+        };
+        viewport.Items.Add(new AmbientLight3D { Color = Colors.DimGray });
+        viewport.Items.Add(new DirectionalLight3D
+        {
+            Color = Colors.White,
+            Direction = new Vector3D(-4, -3, -5)
+        });
+        viewport.Items.Add(model);
+
+        var status = new TextBlock
+        {
+            Margin = new Thickness(16, 10, 16, 10),
+            Foreground = Brushes.DarkSlateGray,
+            FontSize = 13
+        };
+        status.SetBinding(TextBlock.TextProperty,
+            new Binding(nameof(ViewerViewModel.StatusText)) { Mode = BindingMode.OneWay });
+        var layout = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(status, Dock.Bottom);
+        layout.Children.Add(status);
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 8, 12, 8) };
+        var open = new Button { Content = "Open STEP…", Padding = new Thickness(12, 6, 12, 6) };
+        open.SetBinding(IsEnabledProperty, new Binding(nameof(ViewerViewModel.CanOpen)));
+        open.Click += async (_, _) =>
+        {
+            var dialog = new OpenFileDialog { Filter = "STEP files (*.step;*.stp)|*.step;*.stp", CheckFileExists = true, Multiselect = false };
+            if (dialog.ShowDialog(this) == true)
+                await LoadStepAsync(dialog.FileName);
+        };
+        var cancel = new Button { Content = "Cancel load", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
+        cancel.SetBinding(IsEnabledProperty, new Binding(nameof(ViewerViewModel.CanCancel)));
+        cancel.Click += (_, _) => activeLoad?.Cancel();
+        toolbar.Children.Add(open);
+        toolbar.Children.Add(cancel);
+        DockPanel.SetDock(toolbar, Dock.Top);
+        layout.Children.Add(toolbar);
+        layout.Children.Add(viewport);
+        Content = layout;
+        Closed += (_, _) => { closed = true; activeLoad?.Cancel(); };
+    }
+
+    internal void ShowMesh(MeshSnapshot snapshot)
+    {
+        Dispatcher.VerifyAccess();
+        ClearMesh();
+        var geometry = NeutralMeshAdapter.Convert(snapshot, out _);
+        FitCamera(snapshot.Bounds);
+        model.Geometry = geometry;
+        model.IsRendering = true;
+        viewport.RenderHost?.InvalidateRender();
+        ViewModel.UpdateState(ViewerState.PreviewVisible);
+    }
+
+    // One active load. The Open action stays disabled until the cooperative
+    // operation completes, so no stale result can overtake a later request.
+    internal async Task LoadStepAsync(string path)
+    {
+        Dispatcher.VerifyAccess();
+        if (closed || activeLoad is not null || !ViewModel.CanOpen)
+            throw new InvalidOperationException("VIEWER_LOAD_STATE");
+        using var request = new CancellationTokenSource();
+        activeLoad = request;
+        LastSourceFingerprint = null;
+        LastDiagnosticCode = null;
+        try
+        {
+            ClearMesh();
+            ViewModel.UpdateState(ViewerState.Loading);
+            var result = await Task.Run(() =>
+            {
+                request.Token.ThrowIfCancellationRequested();
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return StepMeshPreviewService.CreateFromStream(stream, request.Token);
+            }, request.Token);
+            if (closed || ViewModel.State == ViewerState.RenderFailed)
+                return;
+            request.Token.ThrowIfCancellationRequested();
+            if (result.Preview is { } preview)
+            {
+                ShowMesh(preview.Mesh);
+                LastSourceFingerprint = preview.SourceSha256;
+            }
+            else
+                Reject(result.DiagnosticCode ?? "VIEWER_UNEXPECTED");
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            if (!closed && ViewModel.State != ViewerState.RenderFailed)
+                ViewModel.UpdateState(ViewerState.Cancelled);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
+        {
+            if (closed || ViewModel.State == ViewerState.RenderFailed)
+                return;
+            if (request.IsCancellationRequested)
+                ViewModel.UpdateState(ViewerState.Cancelled);
+            else
+            {
+                string code = error switch
+                {
+                    IOException or UnauthorizedAccessException => "VIEWER_FILE_IO",
+                    InvalidOperationException when error.Message is "STEP_ADAPTER_PRECISION" or
+                        "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" => error.Message,
+                    _ => "VIEWER_UNEXPECTED"
+                };
+                Console.Error.WriteLine("VIEWER_LOAD_EXCEPTION " + error.GetType().Name);
+                Reject(code);
+            }
+        }
+        finally
+        {
+            activeLoad = null;
+        }
+    }
+
+    private void Reject(string code)
+    {
+        ClearMesh();
+        LastDiagnosticCode = code;
+        ViewModel.SetLoadFailure(code);
+        Console.WriteLine("VIEWER_LOAD_REJECTED " + code);
+    }
+
+    internal void StopForRenderFailure()
+    {
+        activeLoad?.Cancel();
+        ClearMesh();
+        ViewModel.UpdateState(ViewerState.RenderFailed);
+    }
+
+    private void FitCamera(MeshBounds bounds)
+    {
+        var min = bounds.Minimum;
+        var max = bounds.Maximum;
+        var center = new Point3D((min.X + max.X) / 2, (min.Y + max.Y) / 2, (min.Z + max.Z) / 2);
+        var half = new Vector3D((max.X - min.X) / 2, (max.Y - min.Y) / 2, (max.Z - min.Z) / 2);
+        double radius = half.Length;
+        var direction = new Vector3D(4, 3, 5);
+        direction.Normalize();
+        double aspect = viewport.ActualHeight > 0 ? viewport.ActualWidth / viewport.ActualHeight : 1;
+        double distance = Math.Max(radius, 1e-6) * 3.5 / Math.Max(0.1, Math.Min(1, aspect));
+        if (viewport.Camera is PerspectiveCamera camera)
+        {
+            camera.Position = center + direction * distance;
+            camera.LookDirection = -direction * distance;
+            camera.UpDirection = new Vector3D(0, 0, 1);
+            camera.NearPlaneDistance = distance / 1000;
+            camera.FarPlaneDistance = distance * 10;
+        }
+    }
+
+    internal void ClearMesh()
+    {
+        Dispatcher.VerifyAccess();
+        model.IsRendering = false;
+        model.Geometry = null;
+        viewport.RenderHost?.InvalidateRender();
+    }
+}
