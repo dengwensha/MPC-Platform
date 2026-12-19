@@ -194,8 +194,69 @@
           "SharpDX": "4.2.0"
         }
       },
+      "mpc.application": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Connectors": "1.0.0",
+          "MPC.Connectors.Step": "1.0.0",
+          "MPC.Geometry": "1.0.0",
+          "MPC.Mapping": "1.0.0",
+          "MPC.Mapping.Step": "1.0.0",
+          "MPC.Topology": "1.0.0"
+        }
+      },
+      "mpc.connectors": {
+        "type": "Project"
+      },
+      "mpc.connectors.step": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Connectors": "1.0.0",
+          "MPC.Geometry": "1.0.0"
+        }
+      },
+      "mpc.geometry": {
+        "type": "Project"
+      },
+      "mpc.mapping": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Geometry": "1.0.0",
+          "MPC.Topology": "1.0.0"
+        }
+      },
+      "mpc.mapping.step": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Connectors.Step": "1.0.0",
+          "MPC.Mapping": "1.0.0",
+          "MPC.Topology": "1.0.0"
+        }
+      },
       "mpc.mesh.contract": {
         "type": "Project"
+      },
+      "mpc.planarface.probe": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Geometry": "1.0.0",
+          "MPC.Mesh.Contract": "1.0.0",
+          "MPC.Topology": "1.0.0"
+        }
+      },
+      "mpc.stepmesh.preview": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Application": "1.0.0",
+          "MPC.Mesh.Contract": "1.0.0",
+          "MPC.PlanarFace.Probe": "1.0.0"
+        }
+      },
+      "mpc.topology": {
+        "type": "Project",
+        "dependencies": {
+          "MPC.Geometry": "1.0.0"
+        }
       },
       "mpc.viewer.presentation": {
         "type": "Project"

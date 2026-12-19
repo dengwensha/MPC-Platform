@@ -7,7 +7,10 @@ public enum ViewerState
     Initializing,
     Ready,
     PreviewVisible,
-    RenderFailed
+    RenderFailed,
+    Loading,
+    Cancelled,
+    LoadFailed
 }
 
 // Presentation state only. No WPF, graphics, file access or geometry processing.
@@ -17,7 +20,11 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    private string failureText = "Could not open STEP file.";
+
     public ViewerState State => state;
+    public bool CanOpen => state is ViewerState.Ready or ViewerState.PreviewVisible or ViewerState.Cancelled or ViewerState.LoadFailed;
+    public bool CanCancel => state == ViewerState.Loading;
 
     public string StatusText => state switch
     {
@@ -25,8 +32,34 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
         ViewerState.Ready => "Ready — no model loaded",
         ViewerState.PreviewVisible => "Preview visible",
         ViewerState.RenderFailed => "3D view unavailable. Restart the viewer.",
+        ViewerState.Loading => "Loading STEP model…",
+        ViewerState.Cancelled => "Load cancelled — no model loaded",
+        ViewerState.LoadFailed => failureText,
         _ => "Viewer unavailable"
     };
+
+    public void SetLoadFailure(string code)
+    {
+        failureText = code switch
+        {
+            "MESH_UNSUPPORTED_PLANAR_SOLID" => "This prototype cannot display this geometry (curved faces, cavities or non-convex solids).",
+            "GEOMETRY_CAPTURE_SIZE" => "STEP file is empty or exceeds the prototype capture limit (1 MiB).",
+            "GEOMETRY_UNIT_CONTEXT" => "Unsupported STEP unit or placement context.",
+            "GEOMETRY_HEADER" or "GEOMETRY_INVENTORY" or "GEOMETRY_MALFORMED_PARAMETERS" =>
+                "STEP file is malformed or uses an unsupported format.",
+            "GEOMETRY_ROOT" or "GEOMETRY_MAPPING" or "GEOMETRY_SHELL_SCOPE" or
+                "GEOMETRY_FACE_LINK" or "GEOMETRY_FACE_DUPLICATE" or "GEOMETRY_FACE_COVERAGE" or
+                "GEOMETRY_SEMANTIC_VALUE" => "STEP geometry is not supported by this prototype.",
+            "STEP_ADAPTER_PRECISION" or "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" =>
+                "Model cannot be displayed within the current renderer precision limits.",
+            "VIEWER_FILE_IO" => "The selected file cannot be read.",
+            _ => "Could not open STEP file. See diagnostic log."
+        };
+        if (state == ViewerState.LoadFailed)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusText)));
+        else
+            UpdateState(ViewerState.LoadFailed);
+    }
 
     public void UpdateState(ViewerState next)
     {
@@ -35,5 +68,7 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
         state = next;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanOpen)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCancel)));
     }
 }

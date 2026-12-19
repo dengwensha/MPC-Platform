@@ -583,6 +583,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
           global-json-file: desktop/global.json
       - name: Build and publish standalone Viewer with reviewed package versions
         run: |
@@ -616,6 +619,34 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer runtime changed worktree." }
+      - name: Open actual STEP files through standalone Viewer
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $pocket = Join-Path $golden "T101_BASIC_POCKET.step"
+          $log = Join-Path $evidence "viewer-step.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $cylinder $pocket $evidence | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Standalone STEP runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS cylinder triangles=0", "VIEWER_STEP_REJECTION_PASS pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_STEP_SMOKE_PASS loaded=2 rejected=2 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate STEP evidence: $marker" }
+          }
+          if (-not (Test-Path (Join-Path $evidence "viewer-t001.png") -PathType Leaf)) { throw "Missing Viewer image." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer STEP runtime changed worktree." }
+      - name: Preserve Viewer STEP evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-step-evidence
+          path: ${{ runner.temp }}/viewer-step-evidence/
+          if-no-files-found: warn
+          retention-days: 30
       - name: Preserve Viewer smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

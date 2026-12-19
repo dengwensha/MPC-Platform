@@ -28,7 +28,9 @@ if set(frameworks) != {"net10.0"} or set(frameworks["net10.0"].get("frameworkRef
 viewer = read("obj/project.assets.json")
 projects = {key.split("/")[0] for key, value in viewer["libraries"].items()
             if value["type"] == "project"}
-expected = {"MPC.Mesh.Contract", "MPC.Viewer.Presentation"}
+expected = {"MPC.Mesh.Contract", "MPC.Viewer.Presentation", "MPC.StepMesh.Preview",
+            "MPC.PlanarFace.Probe", "MPC.Application", "MPC.Connectors",
+            "MPC.Connectors.Step", "MPC.Geometry", "MPC.Mapping", "MPC.Mapping.Step", "MPC.Topology"}
 if projects != expected:
     raise SystemExit(f"Unexpected project references: {projects}")
 deps = read(Path(os.environ["RUNNER_TEMP"], "viewer-publish", "MPC.Viewer.deps.json"))

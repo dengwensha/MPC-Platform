@@ -20,7 +20,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         bool smoke = args.Length == 1 && args[0] == "--viewer-smoke";
-        if (args.Length != 0 && !smoke)
+        bool stepSmoke = args.Length == 5 && args[0] == "--viewer-step-smoke";
+        if (args.Length != 0 && !smoke && !stepSmoke)
         {
             Console.Error.WriteLine("VIEWER_UNSUPPORTED_ARGUMENT");
             return 2;
@@ -30,20 +31,25 @@ internal static class Program
         // viewport and effects manager have completed their lifetimes.
         try
         {
-            int code = Run(smoke);
+            int code = Run(smoke, stepSmoke ? new StepViewerSmoke(args[1], args[2], args[3], args[4]) : null);
             if (smoke && code == 0)
                 Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
+            if (stepSmoke && code == 0)
+                Console.WriteLine("VIEWER_STEP_SMOKE_PASS loaded=2 rejected=2 disposed=1");
             return code;
         }
         catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
         {
             Console.Error.WriteLine("VIEWER_START_OR_LIFETIME_FAILED " + error.GetType().Name);
+            if (stepSmoke && error is InvalidOperationException && error.Message.StartsWith("VIEWER_STEP_", StringComparison.Ordinal))
+                Console.Error.WriteLine(error.Message);
             return 1;
         }
     }
 
-    private static int Run(bool smoke)
+    private static int Run(bool smoke, StepViewerSmoke? stepSmoke)
     {
+        bool automatic = smoke || stepSmoke is not null;
         var app = new Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -63,7 +69,7 @@ internal static class Program
             ShowCoordinateSystem = false,
             // Helix computes NumTriangles only when TriangleInfo is enabled.
             // Keep the overlay hidden in normal use; smoke needs real frame statistics.
-            ShowTriangleCountInfo = smoke
+            ShowTriangleCountInfo = automatic
         };
         var window = new ViewerWindow(viewport);
         int frames = 0;
@@ -89,10 +95,9 @@ internal static class Program
             if (Volatile.Read(ref renderFailed) != 0)
             {
                 timer.Stop();
-                window.ClearMesh();
-                window.ViewModel.UpdateState(ViewerState.RenderFailed);
+                window.StopForRenderFailure();
                 Console.Error.WriteLine("VIEWER_RENDER_FAILED");
-                if (smoke)
+                if (automatic)
                     window.Close();
                 return;
             }
@@ -105,6 +110,14 @@ internal static class Program
                 {
                     ready = true;
                     window.ViewModel.UpdateState(ViewerState.Ready);
+                }
+
+                if (stepSmoke is not null && stepSmoke.Advance(window, viewport, observed, host.RenderStatistics?.NumTriangles))
+                {
+                    completed = true;
+                    timer.Stop();
+                    window.Close();
+                    return;
                 }
 
                 if (smoke && observed > phaseFrame)
@@ -137,22 +150,22 @@ internal static class Program
                 }
             }
 
-            if (!completed && elapsed.ElapsedMilliseconds >= 30000 && (smoke || !ready))
+            if (!completed && elapsed.ElapsedMilliseconds >= (stepSmoke is null ? 30000 : 60000) && (automatic || !ready))
             {
                 timer.Stop();
-                window.ViewModel.UpdateState(ViewerState.RenderFailed);
+                window.StopForRenderFailure();
                 Interlocked.Exchange(ref renderFailed, 1);
-                Console.Error.WriteLine($"VIEWER_FRAME_TIMEOUT phase={phase} frames={observed} phaseFrame={phaseFrame} " +
+                Console.Error.WriteLine($"VIEWER_FRAME_TIMEOUT phase={stepSmoke?.Phase ?? phase} frames={observed} phaseFrame={phaseFrame} " +
                     $"triangles={host?.RenderStatistics?.NumTriangles} meshVisible={window.IsMeshVisible} " +
                     $"state={window.ViewModel.State}");
-                if (smoke)
+                if (automatic)
                     window.Close();
             }
         };
         window.Closed += (_, _) => timer.Stop();
         timer.Start();
         app.Run(window);
-        return Volatile.Read(ref renderFailed) != 0 || (smoke && !completed) ? 1 : 0;
+        return Volatile.Read(ref renderFailed) != 0 || (automatic && !completed) ? 1 : 0;
     }
 
     // Smoke-only neutral input, not a default model or a STEP fixture.
