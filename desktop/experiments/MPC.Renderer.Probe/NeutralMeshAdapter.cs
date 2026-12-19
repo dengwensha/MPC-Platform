@@ -6,12 +6,21 @@ using MPC.Mesh.Contract;
 
 namespace MPC.Renderer.Probe;
 
-// Synthetic experiment only: no general CAD coordinate conversion or tessellation.
+// Prototype mesh conversion only: accepts neutral snapshots, never fixture evidence.
+// No tessellation, rescaling, healing or local-origin transformation.
 internal static class NeutralMeshAdapter
 {
-    internal static MeshGeometry3D Convert(MeshSnapshot snapshot)
+    internal static MeshGeometry3D Convert(MeshSnapshot snapshot, out double maxError)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Unit == MeshLengthUnit.Millimetre && snapshot.Normals.Count == snapshot.Positions.Count)
+            return ConvertMillimetre(snapshot, out maxError);
+        maxError = 0;
+        return ConvertSynthetic(snapshot);
+    }
+
+    private static MeshGeometry3D ConvertSynthetic(MeshSnapshot snapshot)
+    {
         if (snapshot.Unit != MeshLengthUnit.UnitlessSynthetic || snapshot.Normals.Count != 0)
             throw new InvalidOperationException("MESH_ADAPTER_UNSUPPORTED_INPUT");
 
@@ -50,12 +59,9 @@ internal static class NeutralMeshAdapter
         };
     }
 
-    // Only accepts the independently validated T001 evidence boundary.
-    // Keep its source indices and supplied face normals; no healing or rescaling.
-    internal static MeshGeometry3D ConvertVerifiedStep(StepMeshEvidence evidence, out double maxError)
+    // Flat millimetre meshes: keep original indices and supplied face normals.
+    private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, out double maxError)
     {
-        ArgumentNullException.ThrowIfNull(evidence);
-        var snapshot = evidence.Snapshot;
         var positions = new Vector3Collection(snapshot.Positions.Count);
         var normals = new Vector3Collection(snapshot.Normals.Count);
         var indices = new IntCollection(snapshot.TriangleIndices.Count);
@@ -64,7 +70,14 @@ internal static class NeutralMeshAdapter
             positions.Add(new Vector3(BoundedSingle(p.X, ref error), BoundedSingle(p.Y, ref error),
                 BoundedSingle(p.Z, ref error)));
         foreach (var n in snapshot.Normals)
-            normals.Add(ConvertPoint(n)); // axis-aligned fixture normals exactly representable
+        {
+            // Normal components are dimensionless; never add them to the mm error.
+            var normal = new Vector3((float)n.X, (float)n.Y, (float)n.Z);
+            if (!float.IsFinite(normal.LengthSquared()) ||
+                Math.Abs(normal.LengthSquared() - 1f) > 1e-6f)
+                throw new InvalidOperationException("STEP_ADAPTER_INVALID_NORMAL");
+            normals.Add(normal);
+        }
         foreach (int i in snapshot.TriangleIndices)
             indices.Add(i);
         for (int i = 0; i < indices.Count; i += 3)
@@ -100,52 +113,5 @@ internal static class NeutralMeshAdapter
         if (!float.IsFinite(converted) || (double)converted != value)
             throw new InvalidOperationException("MESH_ADAPTER_PRECISION");
         return converted;
-    }
-
-    // Fixed fixture assertions independent of the adapter's cross-product implementation.
-    internal static void VerifyReferenceCube(MeshSnapshot snapshot, MeshGeometry3D geometry)
-    {
-        var positions = geometry.Positions ?? throw new InvalidOperationException("Missing render positions.");
-        var indices = geometry.Indices ?? throw new InvalidOperationException("Missing render indices.");
-        var normals = geometry.Normals ?? throw new InvalidOperationException("Missing render normals.");
-        if (snapshot.Positions.Count != 8 || snapshot.TriangleCount != 12 ||
-            snapshot.FaceIndices.Count != 12 || positions.Count != 36 ||
-            indices.Count != 36 || normals.Count != 36)
-            throw new InvalidOperationException("Unexpected adapter cube cardinality.");
-
-        Vector3[] expected =
-        [
-            -Vector3.UnitZ, Vector3.UnitZ, -Vector3.UnitY,
-            Vector3.UnitX, Vector3.UnitY, -Vector3.UnitX
-        ];
-        for (int i = 0; i < indices.Count; i++)
-        {
-            var p = snapshot.Positions[snapshot.TriangleIndices[i]];
-            if (indices[i] != i || positions[i] != new Vector3((float)p.X, (float)p.Y, (float)p.Z) ||
-                snapshot.FaceIndices[i / 3] != i / 6 || normals[i] != expected[i / 6])
-                throw new InvalidOperationException("Adapter cube coordinates, ordering or normals differ.");
-        }
-    }
-
-    internal static void VerifyRejections()
-    {
-        MeshPoint[] points = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
-        int[] indices = [0, 1, 2];
-        var revision = new Guid("a55a23b2-1b98-45df-9abe-c5e572bd41ed");
-        ExpectRejection(new MeshSnapshot(revision, MeshLengthUnit.Millimetre,
-            MeshCoordinateFrame.RightHandedZUp, points, indices), "MESH_ADAPTER_UNSUPPORTED_INPUT");
-        ExpectRejection(new MeshSnapshot(revision, MeshLengthUnit.UnitlessSynthetic,
-            MeshCoordinateFrame.RightHandedZUp, points, indices,
-            [new(0, 0, 1), new(0, 0, 1), new(0, 0, 1)]), "MESH_ADAPTER_UNSUPPORTED_INPUT");
-        points[1] = new MeshPoint(0.1, 0, 0);
-        ExpectRejection(new MeshSnapshot(revision, MeshLengthUnit.UnitlessSynthetic,
-            MeshCoordinateFrame.RightHandedZUp, points, indices), "MESH_ADAPTER_PRECISION");
-    }
-
-    private static void ExpectRejection(MeshSnapshot snapshot, string code)
-    {
-        try { _ = Convert(snapshot); }
-        catch (InvalidOperationException ex) when (ex.Message == code) { return; }
-        throw new InvalidOperationException($"Expected adapter rejection: {code}");
     }
 }

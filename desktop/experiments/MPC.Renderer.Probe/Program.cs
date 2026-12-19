@@ -81,13 +81,12 @@ internal static class Program
             ShowTriangleCountInfo = true
         };
 
-        double maxFloatError = 0;
-        var geometry = stepEvidence is null ? NeutralMeshAdapter.Convert(snapshot)
-            : NeutralMeshAdapter.ConvertVerifiedStep(stepEvidence, out maxFloatError);
-        if (!step) NeutralMeshAdapter.VerifyReferenceCube(snapshot, geometry);
+        var geometry = NeutralMeshAdapter.Convert(snapshot, out double maxFloatError);
+        if (!step) MeshAdapterProbeAssertions.VerifyReferenceCube(snapshot, geometry);
         if (automatic)
         {
-            NeutralMeshAdapter.VerifyRejections();
+            MeshAdapterProbeAssertions.VerifyRejections();
+            MeshAdapterProbeAssertions.VerifyGeneralMillimetreInput();
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {
@@ -102,7 +101,8 @@ internal static class Program
             sourceFaceAssociations = snapshot.FaceIndices.Count,
             renderPositions = geometry.Positions!.Count,
             renderIndices = geometry.Indices!.Count,
-            verifiedAdapterRejections = automatic ? 3 : 0
+            verifiedAdapterRejections = automatic ? 3 : 0,
+            verifiedGeneralAdapterRejections = automatic ? 6 : 0
         }));
 
         var cube = new MeshGeometryModel3D
