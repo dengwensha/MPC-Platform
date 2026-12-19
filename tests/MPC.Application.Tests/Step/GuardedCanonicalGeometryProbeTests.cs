@@ -155,51 +155,45 @@ public sealed class GuardedCanonicalGeometryProbeTests
             throw new InvalidDataException("PROBE_CAPTURE_SIZE");
         byte[] owned = (byte[])captured.Clone();
         string fingerprint = Convert.ToHexString(SHA256.HashData(owned));
-        string directory = Directory.CreateTempSubdirectory("mpc-a07-capture-").FullName;
-        try
+        using var stream = new MemoryStream(owned, writable: false);
+        var data = new StepDataEntityReader(new StepDataInventoryValidator()).ReadCaptured(stream);
+        if (data.Status == CadConnectorResultStatus.Failed || data.Value is not { } inventory)
+            throw new InvalidDataException("PROBE_INVENTORY");
+        using var headerStream = new MemoryStream(owned, writable: false);
+        var header = new StepHeaderReader().ReadCaptured(headerStream);
+        if (header.Status == CadConnectorResultStatus.Failed || header.Value is not { } headerValue)
+            throw new InvalidDataException("PROBE_HEADER");
+
+        var reader = new StepSemanticEntityReader(new StepParameterParser(),
+            StepSemanticHandlerCatalog.Create(new SwStepSignedToroidalCompatibilityPolicy(headerValue)));
+        var entities = inventory.Entities.Select(record => reader.Read(record)).OfType<StepSemanticEntity>().ToArray();
+        var roots = entities.OfType<StepManifoldSolidBrepEntity>().ToArray();
+        if (roots.Length != 1 || roots[0].SourceEntityId is not { } rootId)
+            throw new InvalidDataException("PROBE_ROOT");
+
+        // The actual internal guard, on the same inventory and root.
+        // No mapping occurs before admission.
+        ImportUnitPrecheck.EnsureCompatible(inventory, rootId);
+        var operation = StepCanonicalMappingOperation.Create(new StepSemanticEntityResolver(entities));
+        var mapped = operation.Map(roots[0]);
+        if (!mapped.IsSuccessful || mapped.Value is not { } solid)
+            throw new InvalidDataException("PROBE_MAPPING");
+        var assembled = new CanonicalTopologyAssembler().Assemble(solid);
+
+        var sourceFaces = new Dictionary<string, Face>(StringComparer.Ordinal);
+        var mappedFaces = new HashSet<Face>(ReferenceEqualityComparer.Instance);
+        foreach (var entity in entities.OfType<StepAdvancedFaceEntity>())
         {
-            string path = Path.Combine(directory, "capture.step");
-            File.WriteAllBytes(path, owned);
-            using var stream = new MemoryStream(owned, writable: false);
-            var data = new StepDataEntityReader(new StepDataInventoryValidator()).ReadCaptured(stream);
-            if (data.Status == CadConnectorResultStatus.Failed || data.Value is not { } inventory)
-                throw new InvalidDataException("PROBE_INVENTORY");
-            var header = new StepHeaderReader().Read(path);
-            if (header.Status == CadConnectorResultStatus.Failed || header.Value is not { } headerValue)
-                throw new InvalidDataException("PROBE_HEADER");
-
-            var reader = new StepSemanticEntityReader(new StepParameterParser(),
-                StepSemanticHandlerCatalog.Create(new SwStepSignedToroidalCompatibilityPolicy(headerValue)));
-            var entities = inventory.Entities.Select(record => reader.Read(record)).OfType<StepSemanticEntity>().ToArray();
-            var roots = entities.OfType<StepManifoldSolidBrepEntity>().ToArray();
-            if (roots.Length != 1 || roots[0].SourceEntityId is not { } rootId)
-                throw new InvalidDataException("PROBE_ROOT");
-
-            // The actual internal guard, on the same inventory and root.
-            // No mapping occurs before admission.
-            ImportUnitPrecheck.EnsureCompatible(inventory, rootId);
-            var operation = StepCanonicalMappingOperation.Create(new StepSemanticEntityResolver(entities));
-            var mapped = operation.Map(roots[0]);
-            if (!mapped.IsSuccessful || mapped.Value is not { } solid)
-                throw new InvalidDataException("PROBE_MAPPING");
-            var assembled = new CanonicalTopologyAssembler().Assemble(solid);
-
-            var sourceFaces = new Dictionary<string, Face>(StringComparer.Ordinal);
-            var mappedFaces = new HashSet<Face>(ReferenceEqualityComparer.Instance);
-            foreach (var entity in entities.OfType<StepAdvancedFaceEntity>())
-            {
-                if (entity.SourceEntityId is not { } id ||
-                    !operation.FaceIdentities.TryGetFace(id, out Face? face) || face is null)
-                    throw new InvalidDataException("PROBE_FACE_LINK");
-                if (!sourceFaces.TryAdd(id, face) || !mappedFaces.Add(face))
-                    throw new InvalidDataException("PROBE_FACE_DUPLICATE");
-            }
-            if (!mappedFaces.SetEquals(assembled.Topology.Faces) ||
-                !mappedFaces.SetEquals(solid.OuterShell.Faces) || solid.InnerShells.Count != 0)
-                throw new InvalidDataException("PROBE_FACE_COVERAGE");
-            return new ProbeResult(fingerprint, rootId, assembled,
-                new ReadOnlyDictionary<string, Face>(sourceFaces));
+            if (entity.SourceEntityId is not { } id ||
+                !operation.FaceIdentities.TryGetFace(id, out Face? face) || face is null)
+                throw new InvalidDataException("PROBE_FACE_LINK");
+            if (!sourceFaces.TryAdd(id, face) || !mappedFaces.Add(face))
+                throw new InvalidDataException("PROBE_FACE_DUPLICATE");
         }
-        finally { Directory.Delete(directory, recursive: true); }
+        if (!mappedFaces.SetEquals(assembled.Topology.Faces) ||
+            !mappedFaces.SetEquals(solid.OuterShell.Faces) || solid.InnerShells.Count != 0)
+            throw new InvalidDataException("PROBE_FACE_COVERAGE");
+        return new ProbeResult(fingerprint, rootId, assembled,
+            new ReadOnlyDictionary<string, Face>(sourceFaces));
     }
 }
