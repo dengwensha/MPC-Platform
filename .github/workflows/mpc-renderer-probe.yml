@@ -115,6 +115,8 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_MESH_CONTENT_IDENTITY_PASS $($data.MeshContentSha256)" -Quiet)) { throw "Missing matching mesh content identity evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_EVIDENCE_REJECTIONS_PASS 6/6" -Quiet)) { throw "Missing content hash rejection evidence." }
       - name: Render a real rotated STEP negative control
         run: |
           $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
@@ -336,7 +338,9 @@ jobs:
               $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
               $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
           (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
+          if ($data.SchemaVersion -ne 2 -or $data.MeshContentFingerprintVersion -ne 1 -or $data.MeshContentSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "Invalid ordered mesh content identity." }
           Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
+          Write-Host "STEP_MESH_CONTENT_SHA256 $($data.MeshContentSha256)"
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw "Build changed reviewed tracked files." }
       - name: Preserve guarded STEP mesh evidence
@@ -494,16 +498,47 @@ jobs:
           project=MPC.StepMesh.Probe.Tests.csproj
           dotnet restore "$project"
           dotnet build "$project" -c Release --no-restore --warnaserror
-          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
+          export MPC_STEP_MESH_EVIDENCE_DIR="$RUNNER_TEMP/step-source-audit"
+          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry|FullyQualifiedName~T001_GuardedCanonicalSolidProducesMillimetreRenderMesh' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
           python - <<'PY'
+          import hashlib
+          import json
           import os
           import pathlib
+          import re
+          import struct
           import xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"], "source-audit.trx")).getroot()
           counters = root.find(".//{*}Counters")
-          if counters is None or any(counters.get(key) != "1" for key in ("total", "executed", "passed")):
-              raise SystemExit("Expected exactly one executed and passed equivalence test.")
+          if counters is None or any(counters.get(key) != "2" for key in ("total", "executed", "passed")):
+              raise SystemExit("Expected both isolated evidence and equivalence tests.")
+          for name in ("T001_LineEndingsPreserveGuardedGeometry", "T001_GuardedCanonicalSolidProducesMillimetreRenderMesh"):
+              results = [r for r in root.findall(".//{*}UnitTestResult") if (r.get("testName") or "").split(".")[-1] == name]
+              if len(results) != 1 or results[0].get("outcome") != "Passed":
+                  raise SystemExit(f"Missing passed test: {name}")
+          evidence = pathlib.Path(os.environ["MPC_STEP_MESH_EVIDENCE_DIR"], "t001-step-mesh.json")
+          data = json.loads(evidence.read_bytes())
+          if data.get("SchemaVersion") != 2 or data.get("MeshContentFingerprintVersion") != 1 or not re.fullmatch(r"[0-9A-F]{64}", data.get("MeshContentSha256", "")):
+              raise SystemExit("Missing mesh content identity.")
+          # Independent binary encoding oracle: do not merely trust producer/consumer agreement.
+          domain = b"MPC.OrderedMeshContent"
+          encoded = bytearray([len(domain)]) + domain + struct.pack("<iii", 1, 2, 1)
+          if data["LengthUnit"] != "Millimetre" or data["Frame"] != "RightHandedZUp":
+              raise SystemExit("Unexpected mesh unit/frame.")
+          for field in ("Positions", "TriangleIndices", "Normals", "FaceIndices"):
+              values = data[field]
+              encoded.extend(struct.pack("<i", len(values)))
+              for value in values:
+                  if field in ("Positions", "Normals"):
+                      encoded.extend(struct.pack("<ddd", *(0.0 if value[axis] == 0 else value[axis] for axis in ("X", "Y", "Z"))))
+                  else:
+                      encoded.extend(struct.pack("<i", value))
+          if hashlib.sha256(encoded).hexdigest().upper() != data["MeshContentSha256"]:
+              raise SystemExit("Independent mesh content fingerprint mismatch.")
+          print("STEP_MESH_CONTENT_ORACLE_PASS")
           print("STEP_EOL_EQUIVALENCE_TEST_PASS 1/1")
+          print("STEP_MESH_CONTENT_SHA256 " + data["MeshContentSha256"])
+          print("STEP_MESH_TRANSFER_SHA256 " + hashlib.sha256(evidence.read_bytes()).hexdigest().upper())
           PY
           git diff --check
           test -z "$(git status --porcelain)"
