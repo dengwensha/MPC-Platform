@@ -22,29 +22,32 @@ internal static class GuardedCanonicalGeometryService
 {
     internal const int MaxCaptureBytes = 1_048_576;
 
-    internal static GuardedCanonicalGeometry ImportCaptured(ReadOnlySpan<byte> captured)
+    internal static GuardedCanonicalGeometry ImportCaptured(ReadOnlySpan<byte> captured, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Prototype-only source bound, not a parser memory or production capacity budget.
         if (captured.Length is 0 or > MaxCaptureBytes)
             throw new InvalidDataException("GEOMETRY_CAPTURE_SIZE");
         byte[] owned = captured.ToArray();
-        try { return ImportOwned(owned); }
+        try { return ImportOwned(owned, cancellationToken); }
         catch (StepSemanticValueException) { throw new InvalidDataException("GEOMETRY_SEMANTIC_VALUE"); }
         catch (FormatException) { throw new InvalidDataException("GEOMETRY_MALFORMED_PARAMETERS"); }
     }
 
-    private static GuardedCanonicalGeometry ImportOwned(byte[] owned)
+    private static GuardedCanonicalGeometry ImportOwned(byte[] owned, CancellationToken cancellationToken)
     {
         string fingerprint = Convert.ToHexString(SHA256.HashData(owned));
         using var stream = new MemoryStream(owned, writable: false);
         var data = new StepDataEntityReader(new StepDataInventoryValidator()).ReadCaptured(stream);
         if (data.Status != CadConnectorResultStatus.Succeeded || data.Value is not { } inventory)
             throw new InvalidDataException("GEOMETRY_INVENTORY");
+        cancellationToken.ThrowIfCancellationRequested();
         using var headerStream = new MemoryStream(owned, writable: false);
         var header = new StepHeaderReader().ReadCaptured(headerStream);
         if (header.Status != CadConnectorResultStatus.Succeeded || header.Value is not { } headerValue)
             throw new InvalidDataException("GEOMETRY_HEADER");
 
+        cancellationToken.ThrowIfCancellationRequested();
         var reader = new StepSemanticEntityReader(new StepParameterParser(),
             StepSemanticHandlerCatalog.Create(new SwStepSignedToroidalCompatibilityPolicy(headerValue)));
         var entities = inventory.Entities.Select(record => reader.Read(record)).OfType<StepSemanticEntity>().ToArray();
@@ -54,13 +57,16 @@ internal static class GuardedCanonicalGeometryService
 
         // The actual internal guard, on the same inventory and root.
         // No mapping occurs before admission.
+        cancellationToken.ThrowIfCancellationRequested();
         ImportUnitPrecheck.EnsureCompatible(inventory, rootId);
+        cancellationToken.ThrowIfCancellationRequested();
         var operation = StepCanonicalMappingOperation.Create(new StepSemanticEntityResolver(entities));
         var mapped = operation.Map(roots[0]);
         if (mapped.Status != MappingStatus.Succeeded || mapped.Value is not { } solid)
             throw new InvalidDataException("GEOMETRY_MAPPING");
         if (!solid.OuterShell.IsClosed || solid.InnerShells.Count != 0)
             throw new InvalidDataException("GEOMETRY_SHELL_SCOPE");
+        cancellationToken.ThrowIfCancellationRequested();
         var assembled = new CanonicalTopologyAssembler().Assemble(solid);
 
         var sourceFaces = new Dictionary<string, Face>(StringComparer.Ordinal);
@@ -76,6 +82,7 @@ internal static class GuardedCanonicalGeometryService
         if (!mappedFaces.SetEquals(assembled.Topology.Faces) ||
             !mappedFaces.SetEquals(solid.OuterShell.Faces))
             throw new InvalidDataException("GEOMETRY_FACE_COVERAGE");
+        cancellationToken.ThrowIfCancellationRequested();
         return new GuardedCanonicalGeometry(fingerprint, rootId, assembled,
             new ReadOnlyDictionary<string, Face>(sourceFaces));
     }
