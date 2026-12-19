@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MPC.Mesh.Contract;
+using MPC.StepMesh.Evidence;
 
 namespace MPC.Renderer.Probe;
 
@@ -15,13 +16,15 @@ internal sealed class StepMeshEvidence
     internal const string SourceFingerprint = "31F929F53E53A321399BDF0E6691A0DA34B8DF12F55BC73AB6EFBA458555751B";
     internal MeshSnapshot Snapshot { get; }
     internal string MeshSha256 { get; }
+    internal string MeshContentSha256 { get; }
     internal string SourceSha256 => SourceFingerprint;
     internal const string SourceRoot = "#63";
 
-    private StepMeshEvidence(MeshSnapshot snapshot, string meshSha256)
+    private StepMeshEvidence(MeshSnapshot snapshot, string meshSha256, string meshContentSha256)
     {
         Snapshot = snapshot;
         MeshSha256 = meshSha256;
+        MeshContentSha256 = meshContentSha256;
     }
 
     internal static StepMeshEvidence Load(string directory)
@@ -53,7 +56,7 @@ internal sealed class StepMeshEvidence
         Require(StringComparer.OrdinalIgnoreCase.Equals(actual, expectedHash), "STEP_EVIDENCE_HASH");
         using var document = JsonDocument.Parse(bytes);
         var root = document.RootElement;
-        Require(root.GetProperty("SchemaVersion").GetInt32() == 1 &&
+        Require(root.GetProperty("SchemaVersion").GetInt32() == 2 &&
             root.GetProperty("SourceSha256").GetString() == SourceFingerprint &&
             root.GetProperty("SourceRoot").GetString() == SourceRoot &&
             root.GetProperty("LengthUnit").GetString() == "Millimetre" &&
@@ -101,7 +104,10 @@ internal sealed class StepMeshEvidence
         Require(Near(area,23200) && Near(volume,160000) &&
             Near(root.GetProperty("Area").GetDouble(),area) &&
             Near(root.GetProperty("SignedVolume").GetDouble(),volume), "STEP_EVIDENCE_METRICS");
-        return new StepMeshEvidence(snapshot, actual);
+        string contentHash = StepMeshContentFingerprint.Compute(snapshot);
+        Require(root.GetProperty("MeshContentFingerprintVersion").GetInt32() == StepMeshContentFingerprint.Version &&
+            root.GetProperty("MeshContentSha256").GetString() == contentHash, "STEP_EVIDENCE_CONTENT_HASH");
+        return new StepMeshEvidence(snapshot, actual, contentHash);
     }
 
     private static MeshPoint[] Points(JsonElement array, int count)
@@ -143,9 +149,23 @@ internal sealed class StepMeshEvidence
         var metric = JsonNode.Parse(bytes)!.AsObject();
         metric["SignedVolume"] = 1;
         ExpectChanged(metric, "STEP_EVIDENCE_METRICS");
-        // Verify the original still passes after negative controls.
-        _ = Parse(bytes, hash);
-        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 5/5");
+        var wrongContent = JsonNode.Parse(bytes)!.AsObject();
+        wrongContent["MeshContentSha256"] = new string('0', 64);
+        ExpectChanged(wrongContent, "STEP_EVIDENCE_CONTENT_HASH");
+        // A new revision and new transient canonical face GUIDs must affect
+        // transport bytes, but neither may affect the ordered mesh content hash.
+        var changedIds = JsonNode.Parse(bytes)!.AsObject();
+        changedIds["Revision"] = Guid.NewGuid().ToString();
+        foreach (var entry in changedIds["Faces"]!.AsArray())
+            entry!["CanonicalFaceId"] = Guid.NewGuid().ToString();
+        byte[] changed = Encoding.UTF8.GetBytes(changedIds.ToJsonString());
+        string changedHash = Convert.ToHexString(SHA256.HashData(changed));
+        var original = Parse(bytes, hash);
+        var reparsed = Parse(changed, changedHash);
+        Require(original.MeshSha256 != reparsed.MeshSha256 &&
+            original.MeshContentSha256 == reparsed.MeshContentSha256, "STEP_EVIDENCE_IDENTITY_SEPARATION");
+        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 6/6");
+        Console.WriteLine($"STEP_MESH_CONTENT_IDENTITY_PASS {original.MeshContentSha256}");
     }
     private static void ExpectChanged(JsonObject root, string code)
     {
