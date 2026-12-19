@@ -143,7 +143,7 @@ def main():
             reference = marker((baseline / log_name).read_text(encoding="utf-8-sig"),
                                "MPC_STEP_RENDER_ADAPTER_PASS")
             actual = marker(log, "MPC_STEP_RENDER_ADAPTER_PASS")
-            if any(actual[k] != reference[k] for k in ("sourceSha256", "meshSha256")):
+            if any(actual[k] != reference[k] for k in ("sourceSha256", "meshSha256", "meshContentSha256")):
                 raise RuntimeError("Candidate rendered a different STEP source or mesh.")
         results.append({"mode": name, "frame": frame, "runtime": observed, "gate": proof})
     if inventory(source) != before or inventory(candidate) != after:
