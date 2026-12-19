@@ -4,6 +4,8 @@ on:
     branches: [feature/MPC-UI-01-A02-desktop-foundation]
     paths:
       - 'desktop/experiments/MPC.Renderer.Probe/**'
+      - 'desktop/MPC.Viewer/**'
+      - 'desktop/MPC.Viewer.Presentation/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
@@ -567,4 +569,58 @@ jobs:
           name: mpc-step-source-audit-${{ matrix.os }}
           path: ${{ runner.temp }}/step-source-audit/
           if-no-files-found: error
+          retention-days: 30
+  viewer-foundation:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/MPC.Viewer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and publish standalone Viewer with reviewed package versions
+        run: |
+          $expected = (Get-Content ../global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          dotnet restore MPC.Viewer.csproj --source https://api.nuget.org/v3/index.json --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          if ($LASTEXITCODE -ne 0) { throw "Viewer restore or package audit failed." }
+          dotnet build MPC.Viewer.csproj -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build failed." }
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          if (Test-Path $publish) { throw "Expected clean publish destination." }
+          dotnet publish MPC.Viewer.csproj -c Release --no-restore --self-contained false -p:UseAppHost=false --warnaserror -o $publish
+          if ($LASTEXITCODE -ne 0) { throw "Viewer publish failed." }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build changed tracked files." }
+      - name: Verify resolved Viewer and presentation dependencies
+        run: |
+          python ./Verify-ViewerDependencies.py
+          if ($LASTEXITCODE -ne 0) { throw "Viewer dependency boundary drifted." }
+      - name: Observe and close actual standalone Viewer
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $log = Join-Path $env:RUNNER_TEMP "viewer-foundation.log"
+          # Run the published assembly, not an experiment binary or STEP evidence.
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-smoke | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer runtime or disposal failed." }
+          foreach ($marker in @("VIEWER_EMPTY_FRAME_PASS", "VIEWER_MESH_FRAME_PASS triangles=1", "VIEWER_CLEARED_FRAME_PASS triangles=0", "VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer runtime changed worktree." }
+      - name: Preserve Viewer smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-foundation-evidence
+          path: ${{ runner.temp }}/viewer-foundation.log
+          if-no-files-found: warn
           retention-days: 30

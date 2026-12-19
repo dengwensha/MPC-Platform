@@ -1,0 +1,163 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+using HelixToolkit;
+using HelixToolkit.SharpDX;
+using HelixToolkit.Wpf.SharpDX;
+using MPC.Mesh.Contract;
+using MPC.Viewer.Presentation;
+using Point3D = System.Windows.Media.Media3D.Point3D;
+using Vector3D = System.Windows.Media.Media3D.Vector3D;
+
+namespace MPC.Viewer;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        bool smoke = args.Length == 1 && args[0] == "--viewer-smoke";
+        if (args.Length != 0 && !smoke)
+        {
+            Console.Error.WriteLine("VIEWER_UNSUPPORTED_ARGUMENT");
+            return 2;
+        }
+
+        // A successful smoke marker is emitted only after the window,
+        // viewport and effects manager have completed their lifetimes.
+        try
+        {
+            int code = Run(smoke);
+            if (smoke && code == 0)
+                Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
+            return code;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
+        {
+            Console.Error.WriteLine("VIEWER_START_OR_LIFETIME_FAILED " + error.GetType().Name);
+            return 1;
+        }
+    }
+
+    private static int Run(bool smoke)
+    {
+        var app = new Application();
+        using var effects = new DefaultEffectsManager();
+        using var viewport = new Viewport3DX
+        {
+            EffectsManager = effects,
+            Camera = new PerspectiveCamera
+            {
+                Position = new Point3D(4, 3, 5),
+                LookDirection = new Vector3D(-4, -3, -5),
+                UpDirection = new Vector3D(0, 0, 1),
+                FieldOfView = 45
+            },
+            ModelUpDirection = new Vector3D(0, 0, 1),
+            BackgroundColor = Colors.WhiteSmoke,
+            EnableSwapChainRendering = false,
+            ShowViewCube = false,
+            ShowCoordinateSystem = false,
+            ShowTriangleCountInfo = false
+        };
+        var window = new ViewerWindow(viewport);
+        int frames = 0;
+        int phase = 0;
+        int phaseFrame = 0;
+        int renderFailed = 0;
+        bool ready = false;
+        bool completed = false;
+        var elapsed = Stopwatch.StartNew();
+
+        viewport.OnRendered += (_, _) => Interlocked.Increment(ref frames);
+        viewport.RenderExceptionOccurred += (_, e) =>
+        {
+            if (e.Exception is OutOfMemoryException or StackOverflowException)
+                return;
+            Interlocked.Exchange(ref renderFailed, 1);
+            e.Handled = true;
+        };
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            if (Volatile.Read(ref renderFailed) != 0)
+            {
+                timer.Stop();
+                window.ClearMesh();
+                window.ViewModel.UpdateState(ViewerState.RenderFailed);
+                Console.Error.WriteLine("VIEWER_RENDER_FAILED");
+                if (smoke)
+                    window.Close();
+                return;
+            }
+
+            var host = viewport.RenderHost;
+            int observed = Volatile.Read(ref frames);
+            if (host?.Device is not null && observed > 0)
+            {
+                if (!ready)
+                {
+                    ready = true;
+                    window.ViewModel.UpdateState(ViewerState.Ready);
+                }
+
+                if (smoke && observed > phaseFrame)
+                {
+                    var triangles = host.RenderStatistics?.NumTriangles;
+                    if (phase == 0 && triangles == 0 && !window.IsMeshVisible)
+                    {
+                        Console.WriteLine($"VIEWER_EMPTY_FRAME_PASS driver={effects.DriverType}");
+                        phaseFrame = observed;
+                        window.ShowMesh(CreateSmokeMesh());
+                        phase = 1;
+                    }
+                    else if (phase == 1 && triangles == 1 && window.IsMeshVisible &&
+                        window.ViewModel.State == ViewerState.PreviewVisible)
+                    {
+                        Console.WriteLine("VIEWER_MESH_FRAME_PASS triangles=1");
+                        phaseFrame = observed;
+                        window.ClearMesh();
+                        window.ViewModel.UpdateState(ViewerState.Ready);
+                        phase = 2;
+                    }
+                    else if (phase == 2 && triangles == 0 && !window.IsMeshVisible &&
+                        window.ViewModel.State == ViewerState.Ready)
+                    {
+                        Console.WriteLine("VIEWER_CLEARED_FRAME_PASS triangles=0");
+                        completed = true;
+                        timer.Stop();
+                        window.Close();
+                    }
+                }
+            }
+
+            if (!completed && elapsed.ElapsedMilliseconds >= 30000 && (smoke || !ready))
+            {
+                timer.Stop();
+                window.ViewModel.UpdateState(ViewerState.RenderFailed);
+                Interlocked.Exchange(ref renderFailed, 1);
+                Console.Error.WriteLine("VIEWER_FRAME_TIMEOUT");
+                if (smoke)
+                    window.Close();
+            }
+        };
+        window.Closed += (_, _) => timer.Stop();
+        timer.Start();
+        app.Run(window);
+        return Volatile.Read(ref renderFailed) != 0 || (smoke && !completed) ? 1 : 0;
+    }
+
+    // Smoke-only neutral input, not a default model or a STEP fixture.
+    private static MeshSnapshot CreateSmokeMesh() => new(
+        new Guid("c0424fc8-f10a-4aae-b4fa-45f8d6dc9351"),
+        MeshLengthUnit.Millimetre,
+        MeshCoordinateFrame.RightHandedZUp,
+        [new(-1, -1, 0), new(1, -1, 0), new(0, 1, 0)],
+        [0, 1, 2],
+        [new(0, 0, 1), new(0, 0, 1), new(0, 0, 1)],
+        [0]);
+}
