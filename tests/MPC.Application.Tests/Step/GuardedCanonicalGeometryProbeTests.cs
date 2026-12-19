@@ -1,21 +1,14 @@
-using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
 using MPC.Application.Step;
-using MPC.Connectors.Results;
-using MPC.Connectors.Step.Parsing;
-using MPC.Connectors.Step.Readers;
-using MPC.Connectors.Step.Semantics;
-using MPC.Connectors.Step.Validation;
 using MPC.Geometry.Primitives;
 using MPC.Mapping;
-using MPC.Mapping.Step;
 using MPC.Topology.Primitives;
 
 namespace MPC.Application.Tests.Step;
 
-// TEST ONLY: exercise the existing guarded mapping components on one private
-// capture. This is not a second public import service or a production handoff.
+// Tests exercise the internal Application candidate; the mesh harness still
+// uses a test-only adapter until the consumer contract is independently reviewed.
 public sealed class GuardedCanonicalGeometryProbeTests
 {
     private static string GoldenPath => Path.Combine(AppContext.BaseDirectory,
@@ -149,51 +142,27 @@ public sealed class GuardedCanonicalGeometryProbeTests
 
     internal static ProbeResult Extract(byte[] captured)
     {
-        // Fixture-only byte bound, not a product memory policy. Both header
-        // and inventory use this same private capture, not a mutable path.
-        if (captured.Length is 0 or > 1_048_576)
-            throw new InvalidDataException("PROBE_CAPTURE_SIZE");
-        byte[] owned = (byte[])captured.Clone();
-        string fingerprint = Convert.ToHexString(SHA256.HashData(owned));
-        using var stream = new MemoryStream(owned, writable: false);
-        var data = new StepDataEntityReader(new StepDataInventoryValidator()).ReadCaptured(stream);
-        if (data.Status == CadConnectorResultStatus.Failed || data.Value is not { } inventory)
-            throw new InvalidDataException("PROBE_INVENTORY");
-        using var headerStream = new MemoryStream(owned, writable: false);
-        var header = new StepHeaderReader().ReadCaptured(headerStream);
-        if (header.Status == CadConnectorResultStatus.Failed || header.Value is not { } headerValue)
-            throw new InvalidDataException("PROBE_HEADER");
+        var result = GuardedCanonicalGeometryService.ImportCaptured(captured);
+        return new ProbeResult(result.Fingerprint, result.Root, result.Assembly, result.SourceFaces);
+    }
 
-        var reader = new StepSemanticEntityReader(new StepParameterParser(),
-            StepSemanticHandlerCatalog.Create(new SwStepSignedToroidalCompatibilityPolicy(headerValue)));
-        var entities = inventory.Entities.Select(record => reader.Read(record)).OfType<StepSemanticEntity>().ToArray();
-        var roots = entities.OfType<StepManifoldSolidBrepEntity>().ToArray();
-        if (roots.Length != 1 || roots[0].SourceEntityId is not { } rootId)
-            throw new InvalidDataException("PROBE_ROOT");
+    [Theory]
+    [InlineData(0)]
+    [InlineData(GuardedCanonicalGeometryService.MaxCaptureBytes + 1)]
+    public void CaptureOutsidePrototypeBoundCannotReturnGeometry(int size)
+    {
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE", Assert.Throws<InvalidDataException>(() =>
+            GuardedCanonicalGeometryService.ImportCaptured(new byte[size])).Message);
+    }
 
-        // The actual internal guard, on the same inventory and root.
-        // No mapping occurs before admission.
-        ImportUnitPrecheck.EnsureCompatible(inventory, rootId);
-        var operation = StepCanonicalMappingOperation.Create(new StepSemanticEntityResolver(entities));
-        var mapped = operation.Map(roots[0]);
-        if (!mapped.IsSuccessful || mapped.Value is not { } solid)
-            throw new InvalidDataException("PROBE_MAPPING");
-        var assembled = new CanonicalTopologyAssembler().Assemble(solid);
-
-        var sourceFaces = new Dictionary<string, Face>(StringComparer.Ordinal);
-        var mappedFaces = new HashSet<Face>(ReferenceEqualityComparer.Instance);
-        foreach (var entity in entities.OfType<StepAdvancedFaceEntity>())
-        {
-            if (entity.SourceEntityId is not { } id ||
-                !operation.FaceIdentities.TryGetFace(id, out Face? face) || face is null)
-                throw new InvalidDataException("PROBE_FACE_LINK");
-            if (!sourceFaces.TryAdd(id, face) || !mappedFaces.Add(face))
-                throw new InvalidDataException("PROBE_FACE_DUPLICATE");
-        }
-        if (!mappedFaces.SetEquals(assembled.Topology.Faces) ||
-            !mappedFaces.SetEquals(solid.OuterShell.Faces) || solid.InnerShells.Count != 0)
-            throw new InvalidDataException("PROBE_FACE_COVERAGE");
-        return new ProbeResult(fingerprint, rootId, assembled,
-            new ReadOnlyDictionary<string, Face>(sourceFaces));
+    [Fact]
+    public void InventoryWithUnresolvedReferenceCannotReturnGeometry()
+    {
+        string source = File.ReadAllText(GoldenPath).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string changed = source.Replace("ENDSEC;\nEND-ISO-10303-21;",
+            "#900=UNREVIEWED_ENTITY(#999999);\nENDSEC;\nEND-ISO-10303-21;", StringComparison.Ordinal);
+        Assert.NotEqual(source, changed);
+        Assert.Equal("GEOMETRY_INVENTORY", Assert.Throws<InvalidDataException>(() =>
+            GuardedCanonicalGeometryService.ImportCaptured(Encoding.UTF8.GetBytes(changed))).Message);
     }
 }

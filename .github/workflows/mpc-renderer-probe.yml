@@ -298,12 +298,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
           [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "application-isolated.trx") -Raw
           $c = $trx.TestRun.ResultSummary.Counters
-          if ($c.total -ne "548" -or $c.executed -ne "548" -or $c.passed -ne "548") { throw "Expected 548 isolated Application cases." }
+          if ($c.total -ne "551" -or $c.executed -ne "551" -or $c.passed -ne "551") { throw "Expected 551 isolated Application cases." }
           $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
           if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
           $csproj = Get-Content $project -Raw
           if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
-          Write-Host "APPLICATION_TEST_ISOLATION_PASS 548/548"
+          Write-Host "APPLICATION_TEST_ISOLATION_PASS 551/551"
       - name: Build and run separate net10 STEP mesh proof
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
