@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using MPC.Geometry.Primitives;
 using MPC.Mesh.Contract;
-using MPC.PlanarFace.Probe;
+using MPC.StepMesh.Preview;
 using MPC.StepMesh.Evidence;
 using MPC.Topology;
 using MPC.Topology.Primitives;
@@ -11,7 +11,7 @@ using MPC.Application.Step;
 
 namespace MPC.StepMesh.Probe.Tests;
 
-// Experiment-only .NET 10 consumer of the bounded Application preview boundary.
+// Independent geometric checks of the isolated mesh preview producer.
 // No test assembly dependency or production friendship.
 public sealed class GuardedStepMeshProbeTests
 {
@@ -23,23 +23,20 @@ public sealed class GuardedStepMeshProbeTests
     public void T001_GuardedCanonicalSolidProducesMillimetreRenderMesh()
     {
         byte[] bytes = File.ReadAllBytes(GoldenPath);
-        StepCanonicalGeometryPreview result = Extract(bytes); // actual same-capture guard and assembly
-        var produced = PlanarSolidTessellator.Create(result.Assembly.Solid, Guid.NewGuid());
-        MeshSnapshot raw = produced.Mesh;
-        Assert.Equal(MeshLengthUnit.UnitlessSynthetic, raw.Unit);
-        // The synthetic algorithm did not change coordinates. Only this
-        // fixture test, after the actual mm/rad admission guard, binds mm
-        // metadata to the validated source. No general unit converter.
-        var mesh = new MeshSnapshot(raw.Revision, MeshLengthUnit.Millimetre, raw.Frame,
-            raw.Positions.ToArray(), raw.TriangleIndices.ToArray(),
-            raw.Normals.ToArray(), raw.FaceIndices.ToArray());
+        StepMeshPreview preview = Produce(bytes);
+        // Independent canonical extraction for source-face geometry checks.
+        StepCanonicalGeometryPreview result = Extract(bytes);
+        MeshSnapshot mesh = preview.Mesh;
+        Assert.Equal(result.Fingerprint, preview.SourceSha256);
+        Assert.Equal(result.Root, preview.SourceRoot);
+        Assert.Equal(MeshLengthUnit.Millimetre, mesh.Unit);
         Assert.Equal(MeshCoordinateFrame.RightHandedZUp, mesh.Frame);
         Assert.Equal(24, mesh.Positions.Count);
         Assert.Equal(24, mesh.Normals.Count);
         Assert.Equal(12, mesh.TriangleCount);
         Assert.Equal(36, mesh.TriangleIndices.Count);
         Assert.Equal(12, mesh.FaceIndices.Count);
-        Assert.Equal(6, produced.CanonicalFaceIds.Count);
+        Assert.Equal(6, preview.Faces.Count);
         Assert.Equal(-50d, mesh.Bounds.Minimum.X, 9);
         Assert.Equal(-40d, mesh.Bounds.Minimum.Y, 9);
         Assert.Equal(0d, mesh.Bounds.Minimum.Z, 9);
@@ -47,11 +44,10 @@ public sealed class GuardedStepMeshProbeTests
         Assert.Equal(40d, mesh.Bounds.Maximum.Y, 9);
         Assert.Equal(20d, mesh.Bounds.Maximum.Z, 9);
 
-        var identities = produced.CanonicalFaceIds.Select((id, ordinal) =>
-        {
-            var link = Assert.Single(result.SourceFaces, pair => pair.Value.Id == id);
-            return new { Ordinal = ordinal, CanonicalFaceId = id, SourceFaceId = link.Key };
-        }).ToArray();
+        var identities = preview.Faces;
+        Assert.Equal(Enumerable.Range(0, 6), identities.Select(row => row.Ordinal));
+        Assert.Equal(6, identities.Select(row => row.CanonicalFaceId).Distinct().Count());
+        Assert.All(identities, row => Assert.NotEqual(Guid.Empty, row.CanonicalFaceId));
         Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal),
             identities.Select(row => row.SourceFaceId).OrderBy(id => id, StringComparer.Ordinal));
         foreach (var row in identities)
@@ -86,11 +82,7 @@ public sealed class GuardedStepMeshProbeTests
 
         // Separate deterministic ordered-buffer identity from revision and transfer bytes.
         string contentHash = StepMeshContentFingerprint.Compute(mesh);
-        StepCanonicalGeometryPreview repeated = Extract(bytes);
-        var repeatedRaw = PlanarSolidTessellator.Create(repeated.Assembly.Solid, Guid.NewGuid()).Mesh;
-        var repeatedMesh = new MeshSnapshot(repeatedRaw.Revision, mesh.Unit, repeatedRaw.Frame,
-            repeatedRaw.Positions.ToArray(), repeatedRaw.TriangleIndices.ToArray(),
-            repeatedRaw.Normals.ToArray(), repeatedRaw.FaceIndices.ToArray());
+        var repeatedMesh = Produce(bytes).Mesh;
         Assert.NotEqual(mesh.Revision, repeatedMesh.Revision);
         Assert.Equal(contentHash, StepMeshContentFingerprint.Compute(repeatedMesh));
         var moved = new MeshSnapshot(Guid.NewGuid(), mesh.Unit, mesh.Frame,
@@ -109,9 +101,9 @@ public sealed class GuardedStepMeshProbeTests
             Directory.CreateDirectory(directory);
             var evidence = new
             {
-                SchemaVersion = 2, mesh.Revision, SourceSha256 = result.Fingerprint,
+                SchemaVersion = 2, mesh.Revision, SourceSha256 = preview.SourceSha256,
                 MeshContentFingerprintVersion = StepMeshContentFingerprint.Version, MeshContentSha256 = contentHash,
-                SourceRoot = result.Root, LengthUnit = mesh.Unit.ToString(), Frame = mesh.Frame.ToString(),
+                SourceRoot = preview.SourceRoot, LengthUnit = mesh.Unit.ToString(), Frame = mesh.Frame.ToString(),
                 mesh.Positions, mesh.TriangleIndices, mesh.Normals, mesh.FaceIndices,
                 Faces = identities, mesh.Bounds, Area = area, SignedVolume = volume
             };
@@ -145,22 +137,50 @@ public sealed class GuardedStepMeshProbeTests
         Assert.Equal(a.Assembly.Topology.Vertices.Count, b.Assembly.Topology.Vertices.Count);
         Assert.Equal(a.Assembly.Topology.Loops.Count, b.Assembly.Topology.Loops.Count);
 
-        var ma = PlanarSolidTessellator.Create(a.Assembly.Solid, Guid.NewGuid());
-        var mb = PlanarSolidTessellator.Create(b.Assembly.Solid, Guid.NewGuid());
+        var ma = Produce(lfBytes);
+        var mb = Produce(crlfBytes);
+        Assert.Equal(a.Fingerprint, ma.SourceSha256);
+        Assert.Equal(b.Fingerprint, mb.SourceSha256);
+        Assert.Equal(a.Root, ma.SourceRoot);
+        Assert.Equal(b.Root, mb.SourceRoot);
         Assert.Equal(12, ma.Mesh.TriangleCount);
         Assert.Equal(ma.Mesh.TriangleCount, mb.Mesh.TriangleCount);
         Assert.Equal(ma.Mesh.Positions.ToArray(), mb.Mesh.Positions.ToArray());
         Assert.Equal(ma.Mesh.TriangleIndices.ToArray(), mb.Mesh.TriangleIndices.ToArray());
         Assert.Equal(ma.Mesh.Normals.ToArray(), mb.Mesh.Normals.ToArray());
         Assert.Equal(ma.Mesh.FaceIndices.ToArray(), mb.Mesh.FaceIndices.ToArray());
-        string[] SourceIds(StepCanonicalGeometryPreview result, SolidMeshResult mesh) =>
-            mesh.CanonicalFaceIds.Select(id =>
-                Assert.Single(result.SourceFaces, pair => pair.Value.Id == id).Key).ToArray();
-        string[] ids = SourceIds(a, ma);
+        string[] ids = ma.Faces.Select(row => row.SourceFaceId).ToArray();
         Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal), ids.OrderBy(id => id, StringComparer.Ordinal));
-        Assert.Equal(ids, SourceIds(b, mb));
+        Assert.Equal(ids, mb.Faces.Select(row => row.SourceFaceId).ToArray());
         Assert.NotEqual(ma.Mesh.Revision, mb.Mesh.Revision);
         Assert.Equal(StepMeshContentFingerprint.Compute(ma.Mesh), StepMeshContentFingerprint.Compute(mb.Mesh));
+    }
+
+    [Fact]
+    public void EmptyCaptureReturnsNoMesh()
+    {
+        var result = StepMeshPreviewService.Create(Array.Empty<byte>());
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Preview);
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE", result.DiagnosticCode);
+    }
+
+    [Fact]
+    public void CancelledCaptureThrowsWithoutReturningMesh()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        byte[] bytes = File.ReadAllBytes(GoldenPath);
+        Assert.Throws<OperationCanceledException>(() =>
+            StepMeshPreviewService.Create(bytes, cancellation.Token));
+    }
+
+    private static StepMeshPreview Produce(byte[] bytes)
+    {
+        var result = StepMeshPreviewService.Create(bytes);
+        Assert.True(result.Succeeded, result.DiagnosticCode);
+        Assert.Null(result.DiagnosticCode);
+        return Assert.IsType<StepMeshPreview>(result.Preview);
     }
 
     private static StepCanonicalGeometryPreview Extract(byte[] bytes)

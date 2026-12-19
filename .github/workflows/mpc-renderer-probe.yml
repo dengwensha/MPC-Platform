@@ -8,6 +8,7 @@ on:
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/**'
+      - 'desktop/experiments/MPC.StepMesh.Preview/**'
       - 'src/MPC.Application/Step/GuardedCanonicalGeometryService.cs'
       - 'src/MPC.Application/Step/StepCanonicalGeometryPreviewService.cs'
       - 'src/MPC.Connectors.Step/Readers/StepHeaderReader.cs'
@@ -303,7 +304,7 @@ jobs:
           $c = $trx.TestRun.ResultSummary.Counters
           if ($c.total -ne "556" -or $c.executed -ne "556" -or $c.passed -ne "556") { throw "Expected 556 isolated Application cases." }
           $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
-          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
+          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests|StepMesh\.Preview)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
           $csproj = Get-Content $project -Raw
           if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
           Write-Host "APPLICATION_TEST_ISOLATION_PASS 556/556"
@@ -325,9 +326,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "2" -or $c.executed -ne "2" -or $c.passed -ne "2") { throw "Expected exactly two isolated mesh cases." }
+            if ($c.total -ne "4" -or $c.executed -ne "4" -or $c.passed -ne "4") { throw "Expected exactly four isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
-            foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
+            foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
             }
             $projectNames = @($assets.libraries.PSObject.Properties | Where-Object { $_.Value.type -eq "project" } | ForEach-Object { ($_.Name -split '/')[0] })
@@ -335,8 +336,14 @@ jobs:
             $manifest = Get-Content bin/Release/net10.0/MPC.StepMesh.Probe.Tests.deps.json -Raw | ConvertFrom-Json
             if (@($manifest.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'MPC.Application.Tests/*' }).Count -ne 0 -or
                 (Test-Path bin/Release/net10.0/MPC.Application.Tests.dll)) { throw "Application test assembly leaked into mesh consumer." }
+            $producerAssets = Get-Content ../MPC.StepMesh.Preview/obj/project.assets.json -Raw | ConvertFrom-Json
+            $producerNames = @($producerAssets.libraries.PSObject.Properties.Name | ForEach-Object { ($_ -split '/')[0] })
+            if (@($producerNames | Where-Object { $_ -match '(^MPC\.Renderer\.|^HelixToolkit|^SharpDX|\.Tests$)' }).Count -ne 0) { throw "Graphics or test dependency leaked into mesh producer." }
+            if (@($manifest.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'MPC.StepMesh.Preview/*' }).Count -ne 1 -or
+                -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
+            Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 2/2"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 4/4"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
