@@ -36,6 +36,8 @@ public sealed class ResourceFailureSourceGuardTests
         int index = reviewed.IndexOf(anchor, StringComparison.Ordinal);
         Assert.True(index >= 0);
         Assert.Equal(index, reviewed.LastIndexOf(anchor, StringComparison.Ordinal));
-        Assert.Equal(reviewed.Insert(index, captureDelta), source);
+        // Raw string literal newlines follow the compiler's source checkout.
+        // Normalize the explicit delta, just like the two pinned source texts.
+        Assert.Equal(reviewed.Insert(index, captureDelta.Replace("\r\n", "\n", StringComparison.Ordinal)), source);
     }
 }
