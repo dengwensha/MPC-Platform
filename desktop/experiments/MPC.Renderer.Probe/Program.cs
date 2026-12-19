@@ -94,6 +94,7 @@ internal static class Program
             result = step ? "MPC_STEP_RENDER_ADAPTER_PASS" : "MPC_MESH_ADAPTER_PASS",
             sourceSha256 = stepEvidence?.SourceSha256,
             meshSha256 = stepEvidence?.MeshSha256,
+            meshContentSha256 = stepEvidence?.MeshContentSha256,
             maxFloatErrorMm = step ? (double?)maxFloatError : null,
             revision = snapshot.Revision,
             sourcePositions = snapshot.Positions.Count,
