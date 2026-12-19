@@ -4,6 +4,7 @@ using System.Text.Json;
 using MPC.Geometry.Primitives;
 using MPC.Mesh.Contract;
 using MPC.PlanarFace.Probe;
+using MPC.StepMesh.Evidence;
 using MPC.Topology;
 using MPC.Topology.Primitives;
 using static MPC.Application.Tests.Step.GuardedCanonicalGeometryProbeTests;
@@ -83,6 +84,23 @@ public sealed class GuardedStepMeshProbeTests
         Assert.Equal(23200d, area, 7);
         Assert.Equal(160000d, volume, 7);
 
+        // Separate deterministic ordered-buffer identity from revision and transfer bytes.
+        string contentHash = StepMeshContentFingerprint.Compute(mesh);
+        ProbeResult repeated = Extract(bytes);
+        var repeatedRaw = PlanarSolidTessellator.Create(repeated.Assembly.Solid, Guid.NewGuid()).Mesh;
+        var repeatedMesh = new MeshSnapshot(repeatedRaw.Revision, mesh.Unit, repeatedRaw.Frame,
+            repeatedRaw.Positions.ToArray(), repeatedRaw.TriangleIndices.ToArray(),
+            repeatedRaw.Normals.ToArray(), repeatedRaw.FaceIndices.ToArray());
+        Assert.NotEqual(mesh.Revision, repeatedMesh.Revision);
+        Assert.Equal(contentHash, StepMeshContentFingerprint.Compute(repeatedMesh));
+        var moved = new MeshSnapshot(Guid.NewGuid(), mesh.Unit, mesh.Frame,
+            mesh.Positions.Select(p => new MeshPoint(p.X + 1d, p.Y, p.Z)).ToArray(),
+            mesh.TriangleIndices.ToArray(), mesh.Normals.ToArray(), mesh.FaceIndices.ToArray());
+        Assert.NotEqual(contentHash, StepMeshContentFingerprint.Compute(moved));
+        var metre = new MeshSnapshot(mesh.Revision, MeshLengthUnit.Metre, mesh.Frame,
+            mesh.Positions.ToArray(), mesh.TriangleIndices.ToArray(), mesh.Normals.ToArray(), mesh.FaceIndices.ToArray());
+        Assert.NotEqual(contentHash, StepMeshContentFingerprint.Compute(metre));
+
         // Optional CI-owned output, never the production import result or
         // a trusted public transfer format. Write only after every assertion.
         string? directory = Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
@@ -91,7 +109,8 @@ public sealed class GuardedStepMeshProbeTests
             Directory.CreateDirectory(directory);
             var evidence = new
             {
-                SchemaVersion = 1, mesh.Revision, SourceSha256 = result.Fingerprint,
+                SchemaVersion = 2, mesh.Revision, SourceSha256 = result.Fingerprint,
+                MeshContentFingerprintVersion = StepMeshContentFingerprint.Version, MeshContentSha256 = contentHash,
                 SourceRoot = result.Root, LengthUnit = mesh.Unit.ToString(), Frame = mesh.Frame.ToString(),
                 mesh.Positions, mesh.TriangleIndices, mesh.Normals, mesh.FaceIndices,
                 Faces = identities, mesh.Bounds, Area = area, SignedVolume = volume
@@ -140,6 +159,8 @@ public sealed class GuardedStepMeshProbeTests
         string[] ids = SourceIds(a, ma);
         Assert.Equal(ExpectedFaces.OrderBy(id => id, StringComparer.Ordinal), ids.OrderBy(id => id, StringComparer.Ordinal));
         Assert.Equal(ids, SourceIds(b, mb));
+        Assert.NotEqual(ma.Mesh.Revision, mb.Mesh.Revision);
+        Assert.Equal(StepMeshContentFingerprint.Compute(ma.Mesh), StepMeshContentFingerprint.Compute(mb.Mesh));
     }
 
     private static MeshPoint Subtract(MeshPoint a, MeshPoint b) => new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);

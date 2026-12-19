@@ -16,5 +16,6 @@
     <ProjectReference Include="../../../tests/MPC.Application.Tests/MPC.Application.Tests.csproj" />
     <ProjectReference Include="../MPC.PlanarFace.Probe/MPC.PlanarFace.Probe.csproj" />
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
+    <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
   </ItemGroup>
 </Project>
