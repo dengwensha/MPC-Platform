@@ -61,7 +61,9 @@ internal static class Program
             EnableSwapChainRendering = false,
             ShowViewCube = false,
             ShowCoordinateSystem = false,
-            ShowTriangleCountInfo = false
+            // Helix computes NumTriangles only when TriangleInfo is enabled.
+            // Keep the overlay hidden in normal use; smoke needs real frame statistics.
+            ShowTriangleCountInfo = smoke
         };
         var window = new ViewerWindow(viewport);
         int frames = 0;
@@ -140,7 +142,9 @@ internal static class Program
                 timer.Stop();
                 window.ViewModel.UpdateState(ViewerState.RenderFailed);
                 Interlocked.Exchange(ref renderFailed, 1);
-                Console.Error.WriteLine("VIEWER_FRAME_TIMEOUT");
+                Console.Error.WriteLine($"VIEWER_FRAME_TIMEOUT phase={phase} frames={observed} phaseFrame={phaseFrame} " +
+                    $"triangles={host?.RenderStatistics?.NumTriangles} meshVisible={window.IsMeshVisible} " +
+                    $"state={window.ViewModel.State}");
                 if (smoke)
                     window.Close();
             }
