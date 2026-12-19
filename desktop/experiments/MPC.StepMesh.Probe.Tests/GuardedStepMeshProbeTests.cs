@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Text;
 using System.Text.Json;
 using MPC.Geometry.Primitives;
@@ -265,6 +267,60 @@ public sealed class GuardedStepMeshProbeTests
     {
         public override int Read(byte[] buffer, int offset, int count) =>
             throw new IOException("Injected read failure");
+    }
+
+    [Fact]
+    public void T003CylinderReturnsControlledUnsupportedGeometryWithoutMesh() =>
+        AssertUnsupportedGolden("T003_CYLINDER.step");
+
+    [Fact]
+    public void T101PocketReturnsControlledUnsupportedGeometryWithoutMesh() =>
+        AssertUnsupportedGolden("T101_BASIC_POCKET.step");
+
+    private static void AssertUnsupportedGolden(string fileName)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "TestData", "Step", "Golden", fileName);
+        byte[] bytes = File.ReadAllBytes(path);
+        // Prove this fixture reaches the tessellator, rather than treating
+        // an unrelated early rejection as coverage of the unsupported path.
+        var canonical = StepCanonicalGeometryPreviewService.ImportCaptured(bytes);
+        Assert.True(canonical.Succeeded, $"{fileName}: {canonical.DiagnosticCode}");
+        Assert.NotNull(canonical.Geometry);
+        using var source = File.OpenRead(path);
+        var result = StepMeshPreviewService.CreateFromStream(source);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Preview);
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID", result.DiagnosticCode);
+    }
+
+    [Fact]
+    public void TessellationRejectionPolicyCoversDeclaredInputRejectionsButNotInvariantFailures()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "SourceAudit");
+        static string[] Codes(string source) => Regex.Matches(source, "\"((?:PLANAR|SOLID)_[A-Z_]+)\"")
+            .Cast<Match>().Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal)
+            .OrderBy(code => code, StringComparer.Ordinal).ToArray();
+        string[] declared = Codes(File.ReadAllText(Path.Combine(directory, "PlanarFaceTessellator.cs.txt")) +
+            File.ReadAllText(Path.Combine(directory, "PlanarSolidTessellator.cs.txt")));
+        string service = File.ReadAllText(Path.Combine(directory, "StepMeshPreviewService.cs.txt"));
+        // These two guard internal IDs supplied by the producer, not input
+        // geometry; do not silently relabel invariant failures as user rejections.
+        string[] invariants = ["PLANAR_ID", "SOLID_REVISION"];
+        Assert.All(invariants, code => Assert.Contains(code, declared));
+        var expected = declared.Except(invariants, StringComparer.Ordinal).OrderBy(code => code, StringComparer.Ordinal).ToArray();
+        int start = service.IndexOf("private static bool IsKnownTessellationRejection", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        Assert.Equal(expected, Codes(service[start..]));
+
+        var classifier = typeof(StepMeshPreviewService).GetMethod("IsKnownTessellationRejection",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(classifier);
+        bool Classifies(ArgumentException error) =>
+            Assert.IsType<bool>(classifier!.Invoke(null, [error]));
+        Assert.All(expected, code => Assert.True(Classifies(new ArgumentException(code)), code));
+        Assert.All(invariants, code => Assert.False(Classifies(new ArgumentException(code)), code));
+        Assert.False(Classifies(new ArgumentException("UNEXPECTED_INTERNAL_FAILURE")));
+        Assert.False(Classifies(new ArgumentNullException("source", "PLANAR_SURFACE")));
     }
 
     private static StepMeshPreview Produce(byte[] bytes)
