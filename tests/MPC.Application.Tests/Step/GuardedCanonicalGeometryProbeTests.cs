@@ -1,21 +1,12 @@
-using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
 using MPC.Application.Step;
-using MPC.Connectors.Results;
-using MPC.Connectors.Step.Parsing;
-using MPC.Connectors.Step.Readers;
-using MPC.Connectors.Step.Semantics;
-using MPC.Connectors.Step.Validation;
 using MPC.Geometry.Primitives;
-using MPC.Mapping;
-using MPC.Mapping.Step;
 using MPC.Topology.Primitives;
 
 namespace MPC.Application.Tests.Step;
 
-// TEST ONLY: exercise the existing guarded mapping components on one private
-// capture. This is not a second public import service or a production handoff.
+// Tests exercise the internal Application service and its bounded preview boundary.
 public sealed class GuardedCanonicalGeometryProbeTests
 {
     private static string GoldenPath => Path.Combine(AppContext.BaseDirectory,
@@ -27,7 +18,7 @@ public sealed class GuardedCanonicalGeometryProbeTests
     public void T001_ProducesCanonicalGeometryAndExactSourceFaceCoverage()
     {
         byte[] bytes = File.ReadAllBytes(GoldenPath);
-        ProbeResult result = Extract(bytes);
+        GuardedCanonicalGeometry result = Extract(bytes);
         Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), result.Fingerprint);
         Assert.Equal("#63", result.Root);
         Assert.Equal(6, result.Assembly.Topology.Faces.Count);
@@ -73,8 +64,8 @@ public sealed class GuardedCanonicalGeometryProbeTests
     public void RepeatedImportsKeepStepIdentityButNotCanonicalObjectIdentity()
     {
         byte[] bytes = File.ReadAllBytes(GoldenPath);
-        ProbeResult a = Extract(bytes);
-        ProbeResult b = Extract(bytes);
+        GuardedCanonicalGeometry a = Extract(bytes);
+        GuardedCanonicalGeometry b = Extract(bytes);
         Assert.Equal(a.Fingerprint, b.Fingerprint);
         Assert.Equal(a.Root, b.Root);
         Assert.NotSame(a.Assembly.Solid, b.Assembly.Solid);
@@ -143,63 +134,69 @@ public sealed class GuardedCanonicalGeometryProbeTests
         Assert.Throws<InvalidDataException>(() => Extract(Encoding.UTF8.GetBytes("not a STEP document")));
     }
 
-    // Test-assembly-only access for the isolated net10 mesh proof.
-    internal sealed record ProbeResult(string Fingerprint, string Root,
-        CanonicalTopologyAssemblyResult Assembly, IReadOnlyDictionary<string, Face> SourceFaces);
+    private static GuardedCanonicalGeometry Extract(byte[] captured) =>
+        GuardedCanonicalGeometryService.ImportCaptured(captured);
 
-    internal static ProbeResult Extract(byte[] captured)
+    [Theory]
+    [InlineData(0)]
+    [InlineData(GuardedCanonicalGeometryService.MaxCaptureBytes + 1)]
+    public void CaptureOutsidePrototypeBoundCannotReturnGeometry(int size)
     {
-        // Fixture-only byte bound, not a product memory policy. Both header
-        // and inventory use this same private capture, not a mutable path.
-        if (captured.Length is 0 or > 1_048_576)
-            throw new InvalidDataException("PROBE_CAPTURE_SIZE");
-        byte[] owned = (byte[])captured.Clone();
-        string fingerprint = Convert.ToHexString(SHA256.HashData(owned));
-        string directory = Directory.CreateTempSubdirectory("mpc-a07-capture-").FullName;
-        try
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE", Assert.Throws<InvalidDataException>(() =>
+            GuardedCanonicalGeometryService.ImportCaptured(new byte[size])).Message);
+    }
+
+    [Fact]
+    public void InventoryWithUnresolvedReferenceCannotReturnGeometry()
+    {
+        string source = File.ReadAllText(GoldenPath).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string changed = source.Replace("ENDSEC;\nEND-ISO-10303-21;",
+            "#900=UNREVIEWED_ENTITY(#999999);\nENDSEC;\nEND-ISO-10303-21;", StringComparison.Ordinal);
+        Assert.NotEqual(source, changed);
+        Assert.Equal("GEOMETRY_INVENTORY", Assert.Throws<InvalidDataException>(() =>
+            GuardedCanonicalGeometryService.ImportCaptured(Encoding.UTF8.GetBytes(changed))).Message);
+    }
+
+    [Fact]
+    public void PreviewBoundary_SuccessOwnsGeometryAndNoDiagnostic()
+    {
+        byte[] bytes = File.ReadAllBytes(GoldenPath);
+        var result = StepCanonicalGeometryPreviewService.ImportCaptured(bytes);
+        Assert.True(result.Succeeded);
+        Assert.Null(result.DiagnosticCode);
+        var geometry = Assert.IsType<StepCanonicalGeometryPreview>(result.Geometry);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), geometry.Fingerprint);
+        Assert.Equal("#63", geometry.Root);
+        Assert.Equal(6, geometry.SourceFaces.Count);
+        Assert.Equal(6, geometry.Assembly.Topology.Faces.Count);
+    }
+
+    [Theory]
+    [InlineData("empty", "GEOMETRY_CAPTURE_SIZE")]
+    [InlineData("metre", "GEOMETRY_UNIT_CONTEXT")]
+    [InlineData("malformed", "GEOMETRY_INVENTORY")]
+    public void PreviewBoundary_RejectionNeverHasGeometry(string kind, string expectedCode)
+    {
+        byte[] bytes = kind switch
         {
-            string path = Path.Combine(directory, "capture.step");
-            File.WriteAllBytes(path, owned);
-            using var stream = new MemoryStream(owned, writable: false);
-            var data = new StepDataEntityReader(new StepDataInventoryValidator()).ReadCaptured(stream);
-            if (data.Status == CadConnectorResultStatus.Failed || data.Value is not { } inventory)
-                throw new InvalidDataException("PROBE_INVENTORY");
-            var header = new StepHeaderReader().Read(path);
-            if (header.Status == CadConnectorResultStatus.Failed || header.Value is not { } headerValue)
-                throw new InvalidDataException("PROBE_HEADER");
+            "empty" => [],
+            "metre" => Encoding.UTF8.GetBytes(ImportUnitPrecheckTests.Variant("metre")),
+            _ => Encoding.UTF8.GetBytes("not a STEP document")
+        };
+        var result = StepCanonicalGeometryPreviewService.ImportCaptured(bytes);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Geometry);
+        Assert.Equal(expectedCode, result.DiagnosticCode);
+    }
 
-            var reader = new StepSemanticEntityReader(new StepParameterParser(),
-                StepSemanticHandlerCatalog.Create(new SwStepSignedToroidalCompatibilityPolicy(headerValue)));
-            var entities = inventory.Entities.Select(record => reader.Read(record)).OfType<StepSemanticEntity>().ToArray();
-            var roots = entities.OfType<StepManifoldSolidBrepEntity>().ToArray();
-            if (roots.Length != 1 || roots[0].SourceEntityId is not { } rootId)
-                throw new InvalidDataException("PROBE_ROOT");
-
-            // The actual internal guard, on the same inventory and root.
-            // No mapping occurs before admission.
-            ImportUnitPrecheck.EnsureCompatible(inventory, rootId);
-            var operation = StepCanonicalMappingOperation.Create(new StepSemanticEntityResolver(entities));
-            var mapped = operation.Map(roots[0]);
-            if (!mapped.IsSuccessful || mapped.Value is not { } solid)
-                throw new InvalidDataException("PROBE_MAPPING");
-            var assembled = new CanonicalTopologyAssembler().Assemble(solid);
-
-            var sourceFaces = new Dictionary<string, Face>(StringComparer.Ordinal);
-            var mappedFaces = new HashSet<Face>(ReferenceEqualityComparer.Instance);
-            foreach (var entity in entities.OfType<StepAdvancedFaceEntity>())
-            {
-                if (entity.SourceEntityId is not { } id ||
-                    !operation.FaceIdentities.TryGetFace(id, out Face? face) || face is null)
-                    throw new InvalidDataException("PROBE_FACE_LINK");
-                if (!sourceFaces.TryAdd(id, face) || !mappedFaces.Add(face))
-                    throw new InvalidDataException("PROBE_FACE_DUPLICATE");
-            }
-            if (!mappedFaces.SetEquals(assembled.Topology.Faces) ||
-                !mappedFaces.SetEquals(solid.OuterShell.Faces) || solid.InnerShells.Count != 0)
-                throw new InvalidDataException("PROBE_FACE_COVERAGE");
-            return new ProbeResult(fingerprint, rootId, assembled,
-                new ReadOnlyDictionary<string, Face>(sourceFaces));
-        }
-        finally { Directory.Delete(directory, recursive: true); }
+    [Fact]
+    public void PreviewBoundary_PreCancelledOperationPropagatesCancellation()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        byte[] bytes = File.ReadAllBytes(GoldenPath);
+        var exception = Assert.Throws<OperationCanceledException>(() =>
+            StepCanonicalGeometryPreviewService.ImportCaptured(bytes, source.Token));
+        Assert.Equal(source.Token, exception.CancellationToken);
     }
 }

@@ -11,6 +11,6 @@
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="MPC.StepMesh.Probe.Tests" />
+    <InternalsVisibleTo Include="MPC.StepMesh.Preview" />
   </ItemGroup>
 </Project>
