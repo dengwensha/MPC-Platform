@@ -39,6 +39,38 @@ public sealed class StepMeshPreviewResult
 /// Cancellation between stages only; unknown failures propagate.</summary>
 public static class StepMeshPreviewService
 {
+    /// <summary>Capture from the caller-owned readable stream, starting at its
+    /// current position, up to MaxCaptureBytes + one overflow sentinel.
+    /// Does not seek, inspect Length, close the stream, or open files.
+    /// Synchronous; cancellation is checked between reads, not inside a blocked
+    /// read or parser. Call off the UI thread. I/O and resource failures propagate.
+    /// The caller must provide an exclusive, stable stream during capture.</summary>
+    public static StepMeshPreviewResult CreateFromStream(Stream source,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!source.CanRead)
+            throw new ArgumentException("MESH_CAPTURE_UNREADABLE", nameof(source));
+
+        const int limit = StepCanonicalGeometryPreviewService.MaxCaptureBytes;
+        var buffer = new byte[limit + 1];
+        int count = 0;
+        while (count < buffer.Length)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = source.Read(buffer, count, Math.Min(8192, buffer.Length - count));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (read == 0)
+                break;
+            count += read;
+        }
+        if (count > limit)
+            return new StepMeshPreviewResult("GEOMETRY_CAPTURE_SIZE");
+
+        return Create(buffer.AsSpan(0, count), cancellationToken);
+    }
+
     public static StepMeshPreviewResult Create(ReadOnlySpan<byte> captured,
         CancellationToken cancellationToken = default)
     {

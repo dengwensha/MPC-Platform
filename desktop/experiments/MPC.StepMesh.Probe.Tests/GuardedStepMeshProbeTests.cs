@@ -175,6 +175,98 @@ public sealed class GuardedStepMeshProbeTests
             StepMeshPreviewService.Create(bytes, cancellation.Token));
     }
 
+    [Fact]
+    public void StreamWithShortReadsProducesSameMeshAsCapturedBytes()
+    {
+        byte[] bytes = File.ReadAllBytes(GoldenPath);
+        using var stream = new FragmentedReadStream(bytes);
+        var result = StepMeshPreviewService.CreateFromStream(stream);
+        Assert.True(result.Succeeded, result.DiagnosticCode);
+        Assert.Null(result.DiagnosticCode);
+        var actual = Assert.IsType<StepMeshPreview>(result.Preview);
+        var expected = Produce(bytes);
+        Assert.Equal(expected.SourceSha256, actual.SourceSha256);
+        Assert.Equal(expected.SourceRoot, actual.SourceRoot);
+        Assert.Equal(expected.Faces.Select(face => face.SourceFaceId),
+            actual.Faces.Select(face => face.SourceFaceId));
+        Assert.Equal(StepMeshContentFingerprint.Compute(expected.Mesh),
+            StepMeshContentFingerprint.Compute(actual.Mesh));
+        Assert.True(stream.CanRead); // caller retains ownership
+        Assert.Equal(bytes.Length, stream.BytesRead);
+    }
+
+    [Fact]
+    public void OversizedStreamStopsAtFirstOverflowByte()
+    {
+        int limit = StepCanonicalGeometryPreviewService.MaxCaptureBytes;
+        using var stream = new MemoryStream(new byte[limit + 64], writable: false);
+        var result = StepMeshPreviewService.CreateFromStream(stream);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Preview);
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE", result.DiagnosticCode);
+        Assert.Equal((long)limit + 1, stream.Position);
+        Assert.True(stream.CanRead);
+    }
+
+    [Fact]
+    public void EmptyStreamReturnsNoMesh()
+    {
+        using var stream = new MemoryStream();
+        var result = StepMeshPreviewService.CreateFromStream(stream);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Preview);
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE", result.DiagnosticCode);
+        Assert.True(stream.CanRead);
+    }
+
+    [Fact]
+    public void StreamCancellationDuringCaptureStopsBeforeImport()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var stream = new FragmentedReadStream(File.ReadAllBytes(GoldenPath),
+            cancellation.Cancel);
+        Assert.Throws<OperationCanceledException>(() =>
+            StepMeshPreviewService.CreateFromStream(stream, cancellation.Token));
+        Assert.Equal(7, stream.BytesRead);
+        Assert.True(stream.CanRead);
+    }
+
+    [Fact]
+    public void StreamIoFailurePropagatesInsteadOfReturningInputRejection()
+    {
+        using var stream = new FailingReadStream();
+        Assert.Throws<IOException>(() => StepMeshPreviewService.CreateFromStream(stream));
+        Assert.True(stream.CanRead);
+    }
+
+    private sealed class FragmentedReadStream(byte[] bytes, Action? afterRead = null)
+        : MemoryStream(bytes, writable: false)
+    {
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public int BytesRead { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, Math.Min(7, count));
+            BytesRead += read;
+            afterRead?.Invoke();
+            return read;
+        }
+    }
+
+    private sealed class FailingReadStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new IOException("Injected read failure");
+    }
+
     private static StepMeshPreview Produce(byte[] bytes)
     {
         var result = StepMeshPreviewService.Create(bytes);
