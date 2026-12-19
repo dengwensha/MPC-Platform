@@ -8,6 +8,9 @@ on:
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/**'
+      - 'src/MPC.Application/Step/GuardedCanonicalGeometryService.cs'
+      - 'src/MPC.Application/Step/StepCanonicalGeometryPreviewService.cs'
+      - 'src/MPC.Connectors.Step/Readers/StepHeaderReader.cs'
       - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
@@ -115,6 +118,8 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_MESH_CONTENT_IDENTITY_PASS $($data.MeshContentSha256)" -Quiet)) { throw "Missing matching mesh content identity evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_EVIDENCE_REJECTIONS_PASS 6/6" -Quiet)) { throw "Missing content hash rejection evidence." }
       - name: Render a real rotated STEP negative control
         run: |
           $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
@@ -296,12 +301,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
           [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "application-isolated.trx") -Raw
           $c = $trx.TestRun.ResultSummary.Counters
-          if ($c.total -ne "548" -or $c.executed -ne "548" -or $c.passed -ne "548") { throw "Expected 548 isolated Application cases." }
+          if ($c.total -ne "556" -or $c.executed -ne "556" -or $c.passed -ne "556") { throw "Expected 556 isolated Application cases." }
           $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
           if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
           $csproj = Get-Content $project -Raw
           if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
-          Write-Host "APPLICATION_TEST_ISOLATION_PASS 548/548"
+          Write-Host "APPLICATION_TEST_ISOLATION_PASS 556/556"
       - name: Build and run separate net10 STEP mesh proof
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
@@ -322,9 +327,15 @@ jobs:
             $c = $trx.TestRun.ResultSummary.Counters
             if ($c.total -ne "2" -or $c.executed -ne "2" -or $c.passed -ne "2") { throw "Expected exactly two isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
-            foreach ($name in @("MPC.Application.Tests", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
+            foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
             }
+            $projectNames = @($assets.libraries.PSObject.Properties | Where-Object { $_.Value.type -eq "project" } | ForEach-Object { ($_.Name -split '/')[0] })
+            if (@($projectNames | Where-Object { $_ -like '*.Tests' }).Count -ne 0) { throw "Unexpected test project dependency." }
+            $manifest = Get-Content bin/Release/net10.0/MPC.StepMesh.Probe.Tests.deps.json -Raw | ConvertFrom-Json
+            if (@($manifest.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'MPC.Application.Tests/*' }).Count -ne 0 -or
+                (Test-Path bin/Release/net10.0/MPC.Application.Tests.dll)) { throw "Application test assembly leaked into mesh consumer." }
+            Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
             Write-Host "STEP_MESH_TEST_ISOLATION_PASS 2/2"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
@@ -336,7 +347,9 @@ jobs:
               $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
               $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
           (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
+          if ($data.SchemaVersion -ne 2 -or $data.MeshContentFingerprintVersion -ne 1 -or $data.MeshContentSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "Invalid ordered mesh content identity." }
           Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
+          Write-Host "STEP_MESH_CONTENT_SHA256 $($data.MeshContentSha256)"
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw "Build changed reviewed tracked files." }
       - name: Preserve guarded STEP mesh evidence
@@ -402,13 +415,54 @@ jobs:
               raise SystemExit("Renderer pin must bind only the reviewed raw blob, not CRLF.")
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
-          # Scope guard: no other tracked STEP fixture may acquire a text/EOL override.
-          for path in fixture_paths:
-              if path == fixture:
-                  continue
-              other = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if other != [path + ": text: unspecified", path + ": eol: unspecified"]:
-                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {other}")
+          # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
+          # Preserve existing attributes, including evidence/control fixtures (some are binary).
+          def checkout_relation(raw, actual):
+              if actual == raw:
+                  return "exact"
+              if actual == raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"):
+                  return "crlf-only"
+              if actual == raw.replace(b"\r\n", b"\n"):
+                  return "lf-only"
+              raise ValueError("Unexpected non-EOL byte change")
+
+          for raw, actual, expected in [
+              (b"a\nb\n", b"a\nb\n", "exact"),
+              (b"a\nb\n", b"a\r\nb\r\n", "crlf-only"),
+              (b"a\r\nb\r\n", b"a\nb\n", "lf-only"),
+              (b"\xff\n", b"\xff\n", "exact"),
+          ]:
+              if checkout_relation(raw, actual) != expected:
+                  raise SystemExit("Fixture relation positive control failed.")
+          try:
+              checkout_relation(b"a\n", b"b\r\n")
+          except ValueError:
+              print("STEP_FIXTURE_NON_EOL_NEGATIVE_CONTROL_PASS")
+          else:
+              raise SystemExit("Fixture relation accepted non-EOL byte change.")
+
+          fixture_inventory = []
+          for path in sorted(fixture_paths):
+              attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
+              if path != fixture and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
+              raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
+              raw = git("cat-file", "blob", raw_id)
+              if git("hash-object", "--stdin", data=raw).decode().strip() != raw_id:
+                  raise SystemExit(f"Git blob identity mismatch: {path}")
+              actual = pathlib.Path(path).read_bytes()
+              row = {
+                  "path": path, "git_blob_id": raw_id,
+                  "blob_bytes": len(raw), "blob_sha256": sha(raw),
+                  "checkout_bytes": len(actual), "checkout_sha256": sha(actual),
+                  "checkout_relation": checkout_relation(raw, actual),
+                  "attributes": attrs_for_path,
+              }
+              fixture_inventory.append(row)
+              print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
+          if len(fixture_inventory) != 20:
+              raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
+          print("STEP_FIXTURE_INVENTORY_PASS 20/20")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -427,12 +481,13 @@ jobs:
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
+              "tracked_step_fingerprint_inventory": fixture_inventory,
               "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
           }
           output = pathlib.Path(os.environ["RUNNER_TEMP"], "step-source-audit")
           output.mkdir(exist_ok=True)
           (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
+          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths", "tracked_step_fingerprint_inventory")}, indent=2))
           print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; reviewed raw blob = checkout = renderer pin; CRLF rejected")
           PY
           git diff --exit-code
@@ -452,16 +507,47 @@ jobs:
           project=MPC.StepMesh.Probe.Tests.csproj
           dotnet restore "$project"
           dotnet build "$project" -c Release --no-restore --warnaserror
-          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
+          export MPC_STEP_MESH_EVIDENCE_DIR="$RUNNER_TEMP/step-source-audit"
+          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry|FullyQualifiedName~T001_GuardedCanonicalSolidProducesMillimetreRenderMesh' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
           python - <<'PY'
+          import hashlib
+          import json
           import os
           import pathlib
+          import re
+          import struct
           import xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"], "source-audit.trx")).getroot()
           counters = root.find(".//{*}Counters")
-          if counters is None or any(counters.get(key) != "1" for key in ("total", "executed", "passed")):
-              raise SystemExit("Expected exactly one executed and passed equivalence test.")
+          if counters is None or any(counters.get(key) != "2" for key in ("total", "executed", "passed")):
+              raise SystemExit("Expected both isolated evidence and equivalence tests.")
+          for name in ("T001_LineEndingsPreserveGuardedGeometry", "T001_GuardedCanonicalSolidProducesMillimetreRenderMesh"):
+              results = [r for r in root.findall(".//{*}UnitTestResult") if (r.get("testName") or "").split(".")[-1] == name]
+              if len(results) != 1 or results[0].get("outcome") != "Passed":
+                  raise SystemExit(f"Missing passed test: {name}")
+          evidence = pathlib.Path(os.environ["MPC_STEP_MESH_EVIDENCE_DIR"], "t001-step-mesh.json")
+          data = json.loads(evidence.read_bytes())
+          if data.get("SchemaVersion") != 2 or data.get("MeshContentFingerprintVersion") != 1 or not re.fullmatch(r"[0-9A-F]{64}", data.get("MeshContentSha256", "")):
+              raise SystemExit("Missing mesh content identity.")
+          # Independent binary encoding oracle: do not merely trust producer/consumer agreement.
+          domain = b"MPC.OrderedMeshContent"
+          encoded = bytearray([len(domain)]) + domain + struct.pack("<iii", 1, 2, 1)
+          if data["LengthUnit"] != "Millimetre" or data["Frame"] != "RightHandedZUp":
+              raise SystemExit("Unexpected mesh unit/frame.")
+          for field in ("Positions", "TriangleIndices", "Normals", "FaceIndices"):
+              values = data[field]
+              encoded.extend(struct.pack("<i", len(values)))
+              for value in values:
+                  if field in ("Positions", "Normals"):
+                      encoded.extend(struct.pack("<ddd", *(0.0 if value[axis] == 0 else value[axis] for axis in ("X", "Y", "Z"))))
+                  else:
+                      encoded.extend(struct.pack("<i", value))
+          if hashlib.sha256(encoded).hexdigest().upper() != data["MeshContentSha256"]:
+              raise SystemExit("Independent mesh content fingerprint mismatch.")
+          print("STEP_MESH_CONTENT_ORACLE_PASS")
           print("STEP_EOL_EQUIVALENCE_TEST_PASS 1/1")
+          print("STEP_MESH_CONTENT_SHA256 " + data["MeshContentSha256"])
+          print("STEP_MESH_TRANSFER_SHA256 " + hashlib.sha256(evidence.read_bytes()).hexdigest().upper())
           PY
           git diff --check
           test -z "$(git status --porcelain)"
