@@ -402,13 +402,54 @@ jobs:
               raise SystemExit("Renderer pin must bind only the reviewed raw blob, not CRLF.")
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
-          # Scope guard: no other tracked STEP fixture may acquire a text/EOL override.
-          for path in fixture_paths:
-              if path == fixture:
-                  continue
-              other = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if other != [path + ": text: unspecified", path + ": eol: unspecified"]:
-                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {other}")
+          # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
+          # Preserve existing attributes, including evidence/control fixtures (some are binary).
+          def checkout_relation(raw, actual):
+              if actual == raw:
+                  return "exact"
+              if actual == raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"):
+                  return "crlf-only"
+              if actual == raw.replace(b"\r\n", b"\n"):
+                  return "lf-only"
+              raise ValueError("Unexpected non-EOL byte change")
+
+          for raw, actual, expected in [
+              (b"a\nb\n", b"a\nb\n", "exact"),
+              (b"a\nb\n", b"a\r\nb\r\n", "crlf-only"),
+              (b"a\r\nb\r\n", b"a\nb\n", "lf-only"),
+              (b"\xff\n", b"\xff\n", "exact"),
+          ]:
+              if checkout_relation(raw, actual) != expected:
+                  raise SystemExit("Fixture relation positive control failed.")
+          try:
+              checkout_relation(b"a\n", b"b\r\n")
+          except ValueError:
+              print("STEP_FIXTURE_NON_EOL_NEGATIVE_CONTROL_PASS")
+          else:
+              raise SystemExit("Fixture relation accepted non-EOL byte change.")
+
+          fixture_inventory = []
+          for path in sorted(fixture_paths):
+              attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
+              if path != fixture and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
+              raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
+              raw = git("cat-file", "blob", raw_id)
+              if git("hash-object", "--stdin", data=raw).decode().strip() != raw_id:
+                  raise SystemExit(f"Git blob identity mismatch: {path}")
+              actual = pathlib.Path(path).read_bytes()
+              row = {
+                  "path": path, "git_blob_id": raw_id,
+                  "blob_bytes": len(raw), "blob_sha256": sha(raw),
+                  "checkout_bytes": len(actual), "checkout_sha256": sha(actual),
+                  "checkout_relation": checkout_relation(raw, actual),
+                  "attributes": attrs_for_path,
+              }
+              fixture_inventory.append(row)
+              print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
+          if len(fixture_inventory) != 20:
+              raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
+          print("STEP_FIXTURE_INVENTORY_PASS 20/20")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -427,12 +468,13 @@ jobs:
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
+              "tracked_step_fingerprint_inventory": fixture_inventory,
               "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
           }
           output = pathlib.Path(os.environ["RUNNER_TEMP"], "step-source-audit")
           output.mkdir(exist_ok=True)
           (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
+          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths", "tracked_step_fingerprint_inventory")}, indent=2))
           print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; reviewed raw blob = checkout = renderer pin; CRLF rejected")
           PY
           git diff --exit-code
