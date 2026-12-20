@@ -1,5 +1,6 @@
 using MPC.Geometry.Primitives;
 using MPC.Mesh.Contract;
+using MPC.Topology;
 using MPC.Topology.Primitives;
 
 namespace MPC.PlanarFace.Probe;
