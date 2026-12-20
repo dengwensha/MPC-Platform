@@ -14,6 +14,9 @@ internal sealed class ViewerStressSmoke
 {
     private readonly int targetCycles;
     private readonly bool extended;
+    private readonly bool dense;
+    private readonly int expectedTriangles;
+    private readonly Stopwatch frameElapsed = new();
     private Task? samplePending;
     private readonly string prism;
     private readonly string cylinder;
@@ -25,10 +28,12 @@ internal sealed class ViewerStressSmoke
     private int phase;
     internal int Phase => phase;
 
-    internal ViewerStressSmoke(string prism, string cylinder, bool extended = false)
+    internal ViewerStressSmoke(string prism, string cylinder, bool extended = false, bool dense = false)
     {
-        this.extended = extended;
-        targetCycles = extended ? 200 : 20;
+        this.dense = dense;
+        this.extended = extended || dense;
+        targetCycles = dense ? 40 : extended ? 200 : 20;
+        expectedTriangles = dense ? 99224 : 12;
         this.prism = prism;
         this.cylinder = cylinder;
         expectedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(prism)));
@@ -89,9 +94,14 @@ internal sealed class ViewerStressSmoke
                 window.LastSourceFingerprint == expectedHash &&
                 window.LastDiagnosticCode is null && slot!.Geometry is not null &&
                 window.IsMeshVisible, "EXPECTED_PREVIEW");
-            if (triangles != 12 || !window.IsMeshRenderable)
+            if (triangles != expectedTriangles || !window.IsMeshRenderable)
                 return false;
-            Console.WriteLine($"VIEWER_STRESS_LOAD_PASS cycle={cycles + 1:D2} triangles=12 source={expectedHash}");
+            if (dense)
+            {
+                frameElapsed.Stop();
+                Console.WriteLine($"VIEWER_DENSE_CYCLE_FRAME cycle={cycles + 1:D2} elapsed_ms={frameElapsed.ElapsedMilliseconds}");
+            }
+            Console.WriteLine($"VIEWER_STRESS_LOAD_PASS cycle={cycles + 1:D2} triangles={expectedTriangles} source={expectedHash}");
             Begin(window, cylinder, frames);
             // The previous geometry must disappear immediately, before the
             // background rejection returns.
@@ -108,7 +118,7 @@ internal sealed class ViewerStressSmoke
             return false;
         cycles++;
         Console.WriteLine($"VIEWER_STRESS_CLEAR_PASS cycle={cycles:D2} triangles=0 slot=1 outstanding=0");
-        if (extended && cycles % 10 == 0)
+        if (extended && cycles % (dense ? 5 : 10) == 0)
         {
             BeginSample();
             return false;
@@ -138,6 +148,8 @@ internal sealed class ViewerStressSmoke
     private void Begin(ViewerWindow window, string path, int frames)
     {
         previousFrame = frames;
+        if (dense && path == prism)
+            frameElapsed.Restart();
         pending = window.LoadStepAsync(path);
     }
 
@@ -156,17 +168,33 @@ internal sealed class ViewerStressSmoke
         phase = 4;
     }
 
-    private static void MeasureAfterCollection(int cycle)
+    private void MeasureAfterCollection(int cycle)
     {
         // Diagnostic mode only: this changes GC behavior and is not a normal
         // interaction latency or continuous-memory benchmark.
+        if (dense)
+            MeasureDense(cycle, "before");
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+        if (dense)
+        {
+            MeasureDense(cycle, "after");
+            return;
+        }
         using var process = Process.GetCurrentProcess();
         process.Refresh();
         string stage = cycle < 20 ? "warmup" : cycle == 20 ? "baseline" : "measurement";
         Console.WriteLine($"VIEWER_RESOURCE_SAMPLE cycle={cycle:D3} stage={stage} managed_bytes={GC.GetTotalMemory(false)} " +
+            $"private_bytes={process.PrivateMemorySize64} working_set_bytes={process.WorkingSet64} handles={process.HandleCount}");
+    }
+
+    private static void MeasureDense(int cycle, string collection)
+    {
+        using var process = Process.GetCurrentProcess();
+        process.Refresh();
+        string stage = cycle < 10 ? "warmup" : cycle == 10 ? "baseline" : "measurement";
+        Console.WriteLine($"VIEWER_DENSE_RESOURCE_SAMPLE cycle={cycle:D3} stage={stage} collection={collection} managed_bytes={GC.GetTotalMemory(false)} " +
             $"private_bytes={process.PrivateMemorySize64} working_set_bytes={process.WorkingSet64} handles={process.HandleCount}");
     }
 

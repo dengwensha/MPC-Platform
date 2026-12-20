@@ -906,6 +906,80 @@ jobs:
           }
           if ($failures.Count -gt 0) { throw "WARP resource regression guardrail exceeded: $($failures -join ', ')" }
           "VIEWER_GUARDRAIL_PASS metrics=4 samples=19" | Tee-Object -FilePath $report -Append
+      - name: Measure 40 dense sphere load and clear cycles
+        run: |
+          $ErrorActionPreference = "Stop"
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $sphere = Join-Path $golden "T002_SPHERE.step"
+          $negative = Join-Path $evidence "T002_SPHERE_CRLF.step"
+          $hash = (Get-FileHash $sphere -Algorithm SHA256).Hash
+          if ($hash -ne "AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193" -or
+              (Get-FileHash $negative -Algorithm SHA256).Hash -ne "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15") { throw "Dense workload source drifted." }
+          $log = Join-Path $evidence "viewer-dense-resource.log"
+          $report = Join-Path $evidence "viewer-dense-resource-guardrails.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-dense-resource-smoke $sphere $negative | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Dense resource measurement failed." }
+          if (@(Select-String -Path $log -Pattern '^VIEWER_DENSE_RESOURCE_ENV driver=Warp runtime=\S+ process64=True logical_processors=[1-9][0-9]*$').Count -ne 1) { throw "Missing dense WARP environment." }
+          $latencies = @(for ($i = 1; $i -le 40; $i++) {
+            $cycle = "{0:D2}" -f $i
+            foreach ($marker in @("VIEWER_STRESS_LOAD_PASS cycle=$cycle triangles=99224 source=$hash", "VIEWER_STRESS_CLEAR_PASS cycle=$cycle triangles=0 slot=1 outstanding=0")) {
+              if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate dense cycle: $marker" }
+            }
+            $timing = @(Select-String -Path $log -Pattern "^VIEWER_DENSE_CYCLE_FRAME cycle=$cycle elapsed_ms=([1-9][0-9]*)$")
+            if ($timing.Count -ne 1) { throw "Missing dense frame timing: $cycle" }
+            [long]$timing[0].Matches[0].Groups[1].Value
+          })
+          foreach ($prefix in @("VIEWER_STRESS_LOAD_PASS", "VIEWER_STRESS_CLEAR_PASS", "VIEWER_DENSE_CYCLE_FRAME")) {
+            if (@(Select-String -Path $log -SimpleMatch $prefix).Count -ne 40) { throw "Unexpected dense cycle count: $prefix" }
+          }
+          foreach ($marker in @("VIEWER_STRESS_CLOSE_PASS cycles=40 outstanding=0", "VIEWER_DENSE_RESOURCE_SMOKE_PASS cycles=40 samples=18 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing dense disposal evidence: $marker" }
+          }
+          $samples = @(for ($i = 0; $i -le 40; $i += 5) {
+            $cycle = "{0:D3}" -f $i
+            $stage = if ($i -lt 10) { "warmup" } elseif ($i -eq 10) { "baseline" } else { "measurement" }
+            foreach ($collection in @("before", "after")) {
+              $m = @(Select-String -Path $log -Pattern "^VIEWER_DENSE_RESOURCE_SAMPLE cycle=$cycle stage=$stage collection=$collection managed_bytes=([1-9][0-9]*) private_bytes=([1-9][0-9]*) working_set_bytes=([1-9][0-9]*) handles=([1-9][0-9]*)$")
+              if ($m.Count -ne 1) { throw "Missing dense sample: $cycle $collection" }
+              $g = $m[0].Matches[0].Groups
+              @{ cycle = $i; collection = $collection; managed_bytes = [long]$g[1].Value; private_bytes = [long]$g[2].Value; working_set_bytes = [long]$g[3].Value; handles = [long]$g[4].Value }
+            }
+          })
+          if ($samples.Count -ne 18 -or @(Select-String -Path $log -SimpleMatch "VIEWER_DENSE_RESOURCE_SAMPLE").Count -ne 18) { throw "Unexpected dense sample count." }
+          # First repeat-load baseline. Diagnostic WARP guardrails, not product
+          # capacity or leak criteria. Samples are quiescent, not continuous peaks.
+          $allMax = [long](($samples | ForEach-Object { $_.private_bytes } | Measure-Object -Maximum).Maximum)
+          $maxFrame = [long](($latencies | Measure-Object -Maximum).Maximum)
+          $steady = @($latencies[10..39] | Sort-Object)
+          "VIEWER_DENSE_LATENCY cycles=40 max_ms=$maxFrame post_warmup_p50_ms=$($steady[14]) post_warmup_p95_ms=$($steady[28])" | Tee-Object -FilePath $report
+          "VIEWER_DENSE_SAMPLED_PRIVATE_MAX bytes=$allMax ceiling=536870912" | Tee-Object -FilePath $report -Append
+          if ($allMax -gt 512MB -or $maxFrame -gt 30000) { throw "Dense sampled memory or first-frame guardrail exceeded." }
+          $post = @($samples | Where-Object { $_.collection -eq "after" -and $_.cycle -ge 10 } | Sort-Object { $_.cycle })
+          if ($post.Count -ne 7 -or $post[0].cycle -ne 10 -or $post[-1].cycle -ne 40) { throw "Missing comparable post-GC samples." }
+          $budgets = @(
+            @{ Name = "managed_bytes"; Growth = 16MB; Ceiling = 64MB },
+            @{ Name = "private_bytes"; Growth = 128MB; Ceiling = 512MB },
+            @{ Name = "working_set_bytes"; Growth = 256MB; Ceiling = 768MB },
+            @{ Name = "handles"; Growth = 32; Ceiling = 1000 }
+          )
+          $failures = @()
+          foreach ($budget in $budgets) {
+            $name = $budget.Name
+            $baseline = [long]$post[0][$name]
+            $endpoint = [long]$post[-1][$name]
+            $peak = [long](($post | ForEach-Object { $_[$name] } | Measure-Object -Maximum).Maximum)
+            $delta = $peak - $baseline
+            $pass = ($delta -le $budget.Growth -and $peak -le $budget.Ceiling)
+            "VIEWER_DENSE_RESOURCE_GUARDRAIL metric=$name baseline=$baseline endpoint=$endpoint sampled_max=$peak growth=$delta growth_limit=$($budget.Growth) ceiling=$($budget.Ceiling) pass=$pass" | Tee-Object -FilePath $report -Append
+            if (-not $pass) { $failures += $name }
+          }
+          if ($failures.Count -gt 0) { throw "Dense diagnostic guardrail exceeded: $($failures -join ', ')" }
+          "VIEWER_DENSE_RESOURCE_GUARDRAIL_PASS cycles=40 samples=18 metrics=4" | Tee-Object -FilePath $report -Append
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Dense resource measurement changed worktree." }
       - name: Prepare internal physical GPU validation package
         run: |
           $ErrorActionPreference = "Stop"
@@ -967,13 +1041,15 @@ jobs:
              if ($LASTEXITCODE -ne 0) { throw "STEP smoke failed" }
              dotnet ./app/MPC.Viewer.dll --viewer-resource-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER_CRLF.step 2>&1 | Tee-Object (Join-Path $ev "resource.log")
              if ($LASTEXITCODE -ne 0) { throw "Resource smoke failed" }
+             dotnet ./app/MPC.Viewer.dll --viewer-dense-resource-smoke ./fixtures/T002_SPHERE.step ./fixtures/T002_SPHERE_CRLF.step 2>&1 | Tee-Object (Join-Path $ev "dense-resource.log")
+             if ($LASTEXITCODE -ne 0) { throw "Dense resource smoke failed" }
           3. Launch with no arguments: dotnet ./app/MPC.Viewer.dll
              Open T001, inspect orientation and orbit/pan/zoom, then open T003, T101, T103 and T002.
              Check T002_SPHERE_CRLF and T003_CYLINDER_CRLF for understandable rejection/empty old scene; T002 sphere, T003 cylinder, T101 visible pocket, T103 three raised islands, orbit/pan/zoom, reload T001, close cleanly.
              Record results and a screenshot. Save GPU model/driver, OS and runtime with logs.
           4. Acceptance: correct real T001 frame (12 triangles), T101 pocket frame (28 triangles), T103 islands frame (76 triangles), T003 cylinder frame (632 triangles), T002 sphere frame (99224 triangles), four controlled rejections and T001 recovery, three dense samples and first-frame timing,
-             200 resource cycles, 21 samples, outstanding=0, disposed=1, and actual
-             VIEWER_RESOURCE_ENV driver=Hardware. WARP is not hardware evidence.
+             200 prism resource cycles/21 samples, 40 dense sphere cycles/18 before-after GC samples, outstanding=0, disposed=1, and actual
+             VIEWER_RESOURCE_ENV and VIEWER_DENSE_RESOURCE_ENV driver=Hardware. WARP is not hardware evidence.
              GPU inventory alone is not proof of the active adapter; record which
              device Windows attributes to the Viewer when multiple GPUs exist.
              The WARP-specific A03 resource limits are not hardware product limits.
