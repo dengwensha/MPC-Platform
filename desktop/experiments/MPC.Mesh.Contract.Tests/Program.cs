@@ -21,7 +21,7 @@ internal static class Program
         new(revision ?? Revision, unit, frame, points ?? CubePoints(), indices ?? CubeIndices(),
             normals ?? Array.Empty<MeshPoint>(), faces ?? Array.Empty<int>());
 
-    private const int ExpectedCaseCount = 23;
+    private const int ExpectedCaseCount = 35;
 
     private static int Main(string[] args)
     {
@@ -71,7 +71,19 @@ internal static class Program
                 var faces = CubeFaces();
                 faces[0] = -1;
                 _ = Create(faces: faces);
-            }))
+            })),
+            ("legacy snapshots have no provenance", () => Require(Create().Provenance is null, "legacy provenance absence")),
+            ("tagged planar policy", VerifyPlanarProvenance),
+            ("tagged dense curved policy", VerifyDenseProvenance),
+            ("invalid producer id", () => Reject("MESH_PROVENANCE_PRODUCER", () => Provenance(id: "bad path/"))),
+            ("invalid producer version", () => Reject("MESH_PROVENANCE_VERSION", () => Provenance(version: ""))),
+            ("unknown normal policy", () => Reject("MESH_PROVENANCE_NORMAL_POLICY", () => Provenance(normal: 0))),
+            ("unknown deviation policy", () => Reject("MESH_PROVENANCE_DEVIATION_POLICY", () => Provenance(deviation: 0))),
+            ("planar cannot declare chordal deviation", () => Reject("MESH_PROVENANCE_DEVIATION", () => Provenance(chord: 0.01))),
+            ("bounded chordal requires positive finite deviation", VerifyChordalRejections),
+            ("tagged mesh requires millimetres", () => Reject("MESH_PROVENANCE_UNIT", () => Tagged(Provenance(), scale: MeshLengthUnit.UnitlessSynthetic))),
+            ("tagged mesh requires explicit normals", () => Reject("MESH_PROVENANCE_NORMALS", () => Tagged(Provenance(), normals: []))),
+            ("explicit tagged overload rejects null", () => Reject("MESH_PROVENANCE_REQUIRED", () => Tagged(null!)))
         ];
 
         // Negative control exercises the same case-count gate as normal execution.
@@ -98,6 +110,48 @@ internal static class Program
         }
         Console.WriteLine($"MESH_CONTRACT {(passed == ExpectedCaseCount ? "PASS" : "FAIL")} {passed}/{ExpectedCaseCount}");
         return passed == ExpectedCaseCount ? 0 : 1;
+    }
+
+    private static MeshProvenance Provenance(string id = "mpc.planar", string version = "1",
+        MeshNormalPolicy normal = MeshNormalPolicy.Flat,
+        MeshSurfaceDeviationPolicy deviation = MeshSurfaceDeviationPolicy.PlanarNotApplicable,
+        double? chord = null) => new(id, version, normal, deviation, chord);
+
+    private static MeshSnapshot Tagged(MeshProvenance provenance,
+        MeshLengthUnit scale = MeshLengthUnit.Millimetre, MeshPoint[]? normals = null) =>
+        new(Revision, scale, MeshCoordinateFrame.RightHandedZUp, CubePoints(), CubeIndices(),
+            normals ?? CubePoints(), CubeFaces(), provenance);
+
+    private static void VerifyPlanarProvenance()
+    {
+        var provenance = Provenance();
+        var mesh = Tagged(provenance);
+        Require(ReferenceEquals(mesh.Provenance, provenance) && provenance.ProducerId == "mpc.planar" &&
+            provenance.ProducerVersion == "1" && provenance.NormalPolicy == MeshNormalPolicy.Flat &&
+            provenance.SurfaceDeviationPolicy == MeshSurfaceDeviationPolicy.PlanarNotApplicable &&
+            provenance.MaximumChordalDeviationMillimetres is null && MeshProvenance.SchemaVersion == 1 &&
+            mesh.TriangleCount == 12, "declared planar provenance");
+    }
+
+    private static void VerifyDenseProvenance()
+    {
+        var provenance = Provenance(id: "mpc.sphere", normal: MeshNormalPolicy.Smooth,
+            deviation: MeshSurfaceDeviationPolicy.BoundedChordal, chord: 0.01);
+        var mesh = MeshSnapshot.CreateDensePrototype(Revision, MeshLengthUnit.Millimetre,
+            MeshCoordinateFrame.RightHandedZUp, CubePoints(), CubeIndices(), CubePoints(), CubeFaces(), provenance);
+        Require(ReferenceEquals(mesh.Provenance, provenance) && provenance.NormalPolicy == MeshNormalPolicy.Smooth &&
+            provenance.MaximumChordalDeviationMillimetres == 0.01 && mesh.TriangleCount == 12,
+            "declared dense provenance; synthetic buffers do not prove curved accuracy");
+        Require(MeshSnapshot.CreateDensePrototype(Revision, MeshLengthUnit.UnitlessSynthetic,
+            MeshCoordinateFrame.RightHandedZUp, CubePoints(), CubeIndices(), [], []).Provenance is null,
+            "legacy dense provenance absence");
+    }
+
+    private static void VerifyChordalRejections()
+    {
+        foreach (double? chord in new double?[] { null, 0, -0.01, double.NaN, double.PositiveInfinity })
+            Reject("MESH_PROVENANCE_DEVIATION", () =>
+                Provenance(deviation: MeshSurfaceDeviationPolicy.BoundedChordal, chord: chord));
     }
 
     private static void VerifyCube()
@@ -173,7 +227,7 @@ internal static class Program
     private static void Reject(string code, Action action)
     {
         try { action(); }
-        catch (ArgumentException ex) when (ex.Message.StartsWith(code, StringComparison.Ordinal)) { return; }
+        catch (ArgumentException ex) when (ex.Message == new ArgumentException(code, ex.ParamName).Message) { return; }
         throw new InvalidOperationException($"Expected {code}");
     }
 

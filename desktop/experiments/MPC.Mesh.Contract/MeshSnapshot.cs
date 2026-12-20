@@ -45,13 +45,25 @@ public sealed class MeshSnapshot
     // Nonnegative snapshot-local association, never a persistent CAD identity.
     public IReadOnlyList<int> FaceIndices => _faceIndices;
     public MeshBounds Bounds { get; }
+    // Null identifies a legacy/synthetic snapshot; never an implicit verified policy.
+    public MeshProvenance? Provenance { get; }
     public int TriangleCount => _triangleIndices.Count / 3;
 
     public MeshSnapshot(
         Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
         ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
         ReadOnlySpan<MeshPoint> normals = default, ReadOnlySpan<int> faceIndices = default)
-        : this(revision, unit, frame, positions, triangleIndices, normals, faceIndices, MaxPositions, MaxTriangles)
+        : this(revision, unit, frame, positions, triangleIndices, normals, faceIndices, MaxPositions, MaxTriangles, null)
+    {
+    }
+
+    // Explicit tagged overload retains the existing untagged constructor.
+    public MeshSnapshot(
+        Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
+        ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
+        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices, MeshProvenance provenance)
+        : this(revision, unit, frame, positions, triangleIndices, normals, faceIndices,
+            MaxPositions, MaxTriangles, provenance ?? throw new ArgumentException("MESH_PROVENANCE_REQUIRED", nameof(provenance)))
     {
     }
 
@@ -60,12 +72,20 @@ public sealed class MeshSnapshot
         ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
         ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices) =>
         new(revision, unit, frame, positions, triangleIndices, normals, faceIndices,
-            DensePrototypeMaxPositions, DensePrototypeMaxTriangles);
+            DensePrototypeMaxPositions, DensePrototypeMaxTriangles, null);
+
+    public static MeshSnapshot CreateDensePrototype(
+        Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
+        ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
+        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices, MeshProvenance provenance) =>
+        new(revision, unit, frame, positions, triangleIndices, normals, faceIndices,
+            DensePrototypeMaxPositions, DensePrototypeMaxTriangles,
+            provenance ?? throw new ArgumentException("MESH_PROVENANCE_REQUIRED", nameof(provenance)));
 
     private MeshSnapshot(
         Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
         ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
-        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices, int maxPositions, int maxTriangles)
+        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices, int maxPositions, int maxTriangles, MeshProvenance? provenance)
     {
         if (revision == Guid.Empty)
             throw new ArgumentException("MESH_REVISION", nameof(revision));
@@ -83,6 +103,11 @@ public sealed class MeshSnapshot
             throw new ArgumentException("MESH_NORMAL_COUNT", nameof(normals));
         if (!faceIndices.IsEmpty && faceIndices.Length != triangleIndices.Length / 3)
             throw new ArgumentException("MESH_FACE_COUNT", nameof(faceIndices));
+
+        if (provenance is not null && unit != MeshLengthUnit.Millimetre)
+            throw new ArgumentException("MESH_PROVENANCE_UNIT", nameof(unit));
+        if (provenance is not null && normals.IsEmpty)
+            throw new ArgumentException("MESH_PROVENANCE_NORMALS", nameof(normals));
 
         // Check sizes before allocation, then validate only owned copies.
         var points = positions.ToArray();
@@ -123,6 +148,7 @@ public sealed class MeshSnapshot
         Revision = revision;
         Unit = unit;
         Frame = frame;
+        Provenance = provenance;
         _positions = Array.AsReadOnly(points);
         _triangleIndices = Array.AsReadOnly(indices);
         _normals = Array.AsReadOnly(normalValues);
