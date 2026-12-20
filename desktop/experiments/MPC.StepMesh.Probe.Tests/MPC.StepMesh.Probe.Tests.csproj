@@ -16,6 +16,8 @@
     <ProjectReference Include="../../../src/MPC.Application/MPC.Application.csproj" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
           Link="TestData/Step/Golden/T001_PRISM.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step"
+          Link="TestData/Step/Golden/T002_SPHERE.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step"
           Link="TestData/Step/Golden/T003_CYLINDER.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step"

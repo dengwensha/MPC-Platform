@@ -45,8 +45,8 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
         failureText = code switch
         {
             "MESH_UNSUPPORTED_PLANAR_SOLID" or "MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID" or
-                "MESH_UNSUPPORTED_ORTHOGONAL_SOLID" =>
-                "This prototype cannot display this geometry. Only verified planar models are supported.",
+                "MESH_UNSUPPORTED_ORTHOGONAL_SOLID" or "MESH_UNSUPPORTED_CYLINDER_SOLID" =>
+                "This prototype cannot display this geometry. Only verified prototype geometry is supported.",
             "GEOMETRY_CAPTURE_SIZE" => "STEP file is empty or exceeds the prototype capture limit (1 MiB).",
             "GEOMETRY_UNIT_CONTEXT" => "Unsupported STEP unit or placement context.",
             "GEOMETRY_HEADER" or "GEOMETRY_INVENTORY" or "GEOMETRY_MALFORMED_PARAMETERS" =>

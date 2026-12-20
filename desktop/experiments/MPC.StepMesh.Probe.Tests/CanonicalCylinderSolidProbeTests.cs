@@ -88,8 +88,7 @@ public sealed class CanonicalCylinderSolidProbeTests
         Assert.InRange((exactVolume-volume)/exactVolume,0,0.001);
         var repeat=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateCylinderForProbe(bytes).Preview);
         Assert.Equal(StepMeshContentFingerprint.Compute(mesh),StepMeshContentFingerprint.Compute(repeat.Mesh));
-        using var stream=new MemoryStream(bytes);
-        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.CreateViewerFromStream(stream).DiagnosticCode);
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.Create(bytes).DiagnosticCode);
     }
 
     [Fact]
@@ -111,6 +110,42 @@ public sealed class CanonicalCylinderSolidProbeTests
         Assert.Throws<OperationCanceledException>(()=>StepMeshPreviewService.CreateCylinderForProbe(
             Fixture("T003_CYLINDER"),cts.Token));
     }
+    [Fact]
+    public void ViewerAdmitsExactT003ButRejectsUnpinnedVariantsAndSphere()
+    {
+        var bytes=Fixture("T003_CYLINDER");
+        Assert.Equal("A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65",Convert.ToHexString(SHA256.HashData(bytes)));
+        StepMeshPreviewResult ViaViewer(byte[] b)
+        {
+            using var stream=new MemoryStream(b);
+            return StepMeshPreviewService.CreateViewerFromStream(stream);
+        }
+        var actual=Assert.IsType<StepMeshPreview>(ViaViewer(bytes).Preview);
+        Assert.Equal(StepMeshPreviewService.ReviewedCylinderSourceFingerprint,actual.SourceSha256);
+        Assert.Equal(632,actual.Mesh.TriangleCount);
+        Assert.Equal(4,actual.Faces.Count);
+        var headless=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateCylinderForProbe(bytes).Preview);
+        var hash=StepMeshContentFingerprint.Compute(headless.Mesh);
+        Assert.Equal(hash,StepMeshContentFingerprint.Compute(actual.Mesh));
+        string raw=Encoding.Latin1.GetString(bytes);
+        Assert.DoesNotContain('\r',raw);
+        var crlf=Encoding.Latin1.GetBytes(raw.Replace("\n","\r\n",StringComparison.Ordinal));
+        Assert.Equal("FE93E3382D5A735B650746E289A2736497464642BC77ACA0DB08C7EE5CE0E240",Convert.ToHexString(SHA256.HashData(crlf)));
+        var header=Encoding.Latin1.GetBytes(raw.Replace("SwSTEP 2.0","SwSTEP 2.1",StringComparison.Ordinal));
+        foreach(var variant in new[]{crlf,header})
+        {
+            Assert.NotEqual(actual.SourceSha256,Convert.ToHexString(SHA256.HashData(variant)));
+            var checkedVariant=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateCylinderForProbe(variant).Preview);
+            Assert.Equal(hash,StepMeshContentFingerprint.Compute(checkedVariant.Mesh));
+            var rejected=ViaViewer(variant);
+            Assert.Null(rejected.Preview);
+            Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",rejected.DiagnosticCode);
+        }
+        var sphere=Fixture("T002_SPHERE");
+        Assert.True(StepCanonicalGeometryPreviewService.ImportCaptured(sphere).Succeeded);
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",ViaViewer(sphere).DiagnosticCode);
+    }
+
     private static MeshPoint Sub(MeshPoint a,MeshPoint b)=>new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
     private static MeshPoint Cross(MeshPoint a,MeshPoint b)=>new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);
     private static double Dot(MeshPoint a,MeshPoint b)=>a.X*b.X+a.Y*b.Y+a.Z*b.Z;
