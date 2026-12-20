@@ -34,8 +34,9 @@ public sealed class StepMeshPreviewResult
 }
 
 /// <summary>Isolated prototype producer, no filesystem, graphics or test dependency.
-/// Only guarded mm/rad single solids and bounded convex planar triangle/quad shells.
-/// No general tessellation, healing, hard resource limit or product import verdict.
+/// Default path: guarded mm/rad single solids and bounded convex planar triangle/quad shells.
+/// Separate opt-in headless planar shell experiment; no geometric validity, healing,
+/// hard resource limit or product import verdict.
 /// Cancellation between stages only; unknown failures propagate.</summary>
 public static class StepMeshPreviewService
 {
@@ -74,6 +75,19 @@ public static class StepMeshPreviewService
     public static StepMeshPreviewResult Create(ReadOnlySpan<byte> captured,
         CancellationToken cancellationToken = default)
     {
+        return CreateCore(captured, useGeneralPlanar: false, cancellationToken);
+    }
+
+    /// <summary>Explicit headless experiment for already controlled fixtures.
+    /// Not a general geometric validity verdict and not the Viewer path.
+    /// Uses the same guarded canonical import and source coverage binding.</summary>
+    public static StepMeshPreviewResult CreateGeneralPlanarForProbe(ReadOnlySpan<byte> captured,
+        CancellationToken cancellationToken = default) =>
+        CreateCore(captured, useGeneralPlanar: true, cancellationToken);
+
+    private static StepMeshPreviewResult CreateCore(ReadOnlySpan<byte> captured,
+        bool useGeneralPlanar, CancellationToken cancellationToken)
+    {
         var imported = StepCanonicalGeometryPreviewService.ImportCaptured(captured, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (imported.Geometry is not { } geometry)
@@ -82,12 +96,16 @@ public static class StepMeshPreviewService
         SolidMeshResult produced;
         try
         {
-            produced = PlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid());
+            produced = useGeneralPlanar
+                ? CanonicalPlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid(), cancellationToken)
+                : PlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid());
         }
-        catch (ArgumentException ex) when (IsKnownTessellationRejection(ex))
+        catch (ArgumentException ex) when (useGeneralPlanar
+            ? IsKnownGeneralPlanarRejection(ex) : IsKnownTessellationRejection(ex))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return new StepMeshPreviewResult("MESH_UNSUPPORTED_PLANAR_SOLID");
+            return new StepMeshPreviewResult(useGeneralPlanar
+                ? "MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID" : "MESH_UNSUPPORTED_PLANAR_SOLID");
         }
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -110,6 +128,21 @@ public static class StepMeshPreviewService
         cancellationToken.ThrowIfCancellationRequested();
         return new StepMeshPreviewResult(new StepMeshPreview(mesh, geometry, links));
     }
+
+    private static bool IsKnownGeneralPlanarRejection(ArgumentException exception) =>
+        exception.GetType() == typeof(ArgumentException) && exception.Message is
+            "GENERAL3D_INNER_SHELL" or "GENERAL3D_FACE_COUNT" or "GENERAL3D_OPEN_SHELL" or
+            "GENERAL3D_DUPLICATE_FACE" or "GENERAL3D_MESH_CAP" or "GENERAL3D_COINCIDENT_VERTEX" or
+            "GENERAL3D_EDGE_INCIDENCE" or "GENERAL3D_DISCONNECTED" or "GENERAL3D_VERTEX_LINK" or
+            "GENERAL3D_OUTWARD" or
+            "FACE3D_ORIENTATION" or "FACE3D_SURFACE" or "FACE3D_HOLE_CAP" or
+            "FACE3D_VERTEX_CAP" or "FACE3D_COORDINATE" or "FACE3D_EDGE_CURVE" or
+            "FACE3D_DUPLICATE" or "FACE3D_COPLANAR" or "FACE3D_EDGE_GEOMETRY" or
+            "FACE3D_WINDING" or "FACE3D_TRIANGLE" or "FACE3D_COVERAGE" or
+            "CONTOUR_BUDGET" or "CONTOUR_COORDINATE" or "CONTOUR_SCALE" or
+            "CONTOUR_COLLINEAR_TURN" or "CONTOUR_DUPLICATE" or "CONTOUR_INTERSECTION" or
+            "CONTOUR_HOLE_OUTSIDE" or "CONTOUR_AREA" or "CONTOUR_INCOMPLETE" or
+            "CONTOUR_INCIDENCE" or "CONTOUR_COVERAGE";
 
     private static bool IsKnownTessellationRejection(ArgumentException exception) =>
         exception.GetType() == typeof(ArgumentException) && exception.Message is

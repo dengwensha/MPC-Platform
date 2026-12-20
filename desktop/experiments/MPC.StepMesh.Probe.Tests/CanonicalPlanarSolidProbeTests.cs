@@ -1,0 +1,147 @@
+using System.Security.Cryptography;
+using System.Text;
+using MPC.Application.Step;
+using MPC.Geometry.Primitives;
+using MPC.Mesh.Contract;
+using MPC.StepMesh.Evidence;
+using MPC.StepMesh.Preview;
+using MPC.Topology;
+using MPC.Topology.Primitives;
+
+namespace MPC.StepMesh.Probe.Tests;
+
+public sealed class CanonicalPlanarSolidProbeTests
+{
+    private static byte[] Fixture(string name)=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+        "TestData","Step","Golden",name+".step"));
+
+    [Fact]
+    public void T101GuardedSourceProducesCompleteClosedMeshWithPocket()
+    {
+        byte[] bytes=Fixture("T101_BASIC_POCKET");
+        var preview=Produce(bytes);
+        var mesh=preview.Mesh;
+        Assert.Equal(11,preview.Faces.Count);
+        Assert.Equal(48,mesh.Positions.Count);
+        Assert.Equal(28,mesh.TriangleCount);
+        Assert.Equal(new MeshPoint(-50,-20,-40),mesh.Bounds.Minimum);
+        Assert.Equal(new MeshPoint(50,0,40),mesh.Bounds.Maximum);
+        Verify(bytes,preview,25200,136000);
+        var pocket=Assert.Single(preview.Faces.Where(f=>f.SourceFaceId=="#53"));
+        int[] indices=Enumerable.Range(0,mesh.TriangleCount)
+            .Where(i=>mesh.FaceIndices[i]==pocket.Ordinal)
+            .SelectMany(i=>mesh.TriangleIndices.Skip(i*3).Take(3)).ToArray();
+        Assert.Equal(24,indices.Length);
+        // Check the actual assembled face, independently clip against the hole.
+        var offsets=indices.Distinct().OrderBy(x=>x).ToArray();
+        Assert.Equal(8,offsets.Length);
+        var p=offsets.Select(i=>new ContourPoint(mesh.Positions[i].X,mesh.Positions[i].Z)).ToArray();
+        var local=indices.Select(i=>Array.IndexOf(offsets,i)).ToArray();
+        for(int i=0;i<local.Length;i+=3)(local[i+1],local[i+2])=(local[i+2],local[i+1]);
+        BoundedContourTriangulatorTests.AssertGeometry(p.Take(4).ToArray(),p.Skip(4).ToArray(),local,5600,
+            [new(-50,-40),new(50,-40),new(50,40),new(-50,40)],
+            [new(-30,-20),new(30,-20),new(30,20),new(-30,20)]);
+        var repeat=Produce(bytes);
+        Assert.Equal(preview.Faces.Select(f=>f.SourceFaceId),repeat.Faces.Select(f=>f.SourceFaceId));
+        Assert.Equal(StepMeshContentFingerprint.Compute(mesh),StepMeshContentFingerprint.Compute(repeat.Mesh));
+        // Existing interactive path still has its original bounded behavior.
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.Create(bytes).DiagnosticCode);
+    }
+
+    [Fact]
+    public void T001GeneralProbeMatchesGeometricOracleAndLegacyRemainsUnchanged()
+    {
+        byte[] bytes=Fixture("T001_PRISM");
+        var old=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.Create(bytes).Preview);
+        var general=Produce(bytes);
+        Assert.Equal(12,old.Mesh.TriangleCount);
+        Assert.Equal(12,general.Mesh.TriangleCount);
+        Assert.Equal(24,general.Mesh.Positions.Count);
+        Verify(bytes,general,23200,160000);
+        Assert.Equal(old.Mesh.Bounds,general.Mesh.Bounds);
+        Assert.Equal(StepMeshContentFingerprint.Compute(old.Mesh),
+            StepMeshContentFingerprint.Compute(Assert.IsType<StepMeshPreview>(StepMeshPreviewService.Create(bytes).Preview).Mesh));
+    }
+
+    [Fact]
+    public void GeneralProbeRejectsCurvedInconsistentEmptyAndCancelledInputs()
+    {
+        var cylinder=StepMeshPreviewService.CreateGeneralPlanarForProbe(Fixture("T003_CYLINDER"));
+        Assert.False(cylinder.Succeeded);
+        Assert.Null(cylinder.Preview);
+        Assert.Equal("MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID",cylinder.DiagnosticCode);
+        var empty=StepMeshPreviewService.CreateGeneralPlanarForProbe([]);
+        Assert.Null(empty.Preview);
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE",empty.DiagnosticCode);
+        string source=Encoding.Latin1.GetString(Fixture("T101_BASIC_POCKET"));
+        const string original="#53 = ADVANCED_FACE ( 'NONE', ( #185, #129 ), #55, .F. ) ;";
+        Assert.Contains(original,source);
+        var bad=StepMeshPreviewService.CreateGeneralPlanarForProbe(Encoding.Latin1.GetBytes(
+            source.Replace(original,original.Replace(".F.",".T.",StringComparison.Ordinal),StringComparison.Ordinal)));
+        Assert.False(bad.Succeeded);
+        Assert.Null(bad.Preview);
+        Assert.False(string.IsNullOrEmpty(bad.DiagnosticCode));
+        using var cts=new CancellationTokenSource();cts.Cancel();
+        Assert.Throws<OperationCanceledException>(()=>StepMeshPreviewService.CreateGeneralPlanarForProbe(
+            Fixture("T101_BASIC_POCKET"),cts.Token));
+    }
+
+    private static StepMeshPreview Produce(byte[] bytes)
+    {
+        var result=StepMeshPreviewService.CreateGeneralPlanarForProbe(bytes);
+        Assert.True(result.Succeeded,result.DiagnosticCode);
+        Assert.Null(result.DiagnosticCode);
+        return Assert.IsType<StepMeshPreview>(result.Preview);
+    }
+
+    private static void Verify(byte[] bytes,StepMeshPreview preview,double expectedArea,double expectedVolume)
+    {
+        var source=Assert.IsType<StepCanonicalGeometryPreview>(StepCanonicalGeometryPreviewService.ImportCaptured(bytes).Geometry);
+        var mesh=preview.Mesh;
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)),preview.SourceSha256);
+        Assert.Equal(source.Root,preview.SourceRoot);
+        Assert.Equal(MeshLengthUnit.Millimetre,mesh.Unit);
+        Assert.Equal(MeshCoordinateFrame.RightHandedZUp,mesh.Frame);
+        Assert.Equal(source.SourceFaces.Keys.OrderBy(x=>x),preview.Faces.Select(f=>f.SourceFaceId).OrderBy(x=>x));
+        Assert.Equal(Enumerable.Range(0,preview.Faces.Count),preview.Faces.Select(f=>f.Ordinal));
+        Assert.Equal(preview.Faces.Count,preview.Faces.Select(f=>f.CanonicalFaceId).Distinct().Count());
+        Assert.All(preview.Faces,f=>Assert.NotEqual(Guid.Empty,f.CanonicalFaceId));
+        var directed=new Dictionary<(MeshPoint,MeshPoint),int>();
+        var anchor=mesh.Positions[0];
+        double area=0,volume=0;
+        void Use(MeshPoint a,MeshPoint b)=>directed[(a,b)]=directed.GetValueOrDefault((a,b))+1;
+        for(int i=0;i<mesh.TriangleCount;i++)
+        {
+            var link=preview.Faces[mesh.FaceIndices[i]];
+            var face=source.SourceFaces[link.SourceFaceId];
+            var plane=Assert.IsType<Plane3D>(face.Surface);
+            double sign=face.Orientation==FaceOrientation.Forward?1:-1;
+            var n=new MeshPoint(sign*plane.Normal.X,sign*plane.Normal.Y,sign*plane.Normal.Z);
+            var boundary=new[]{face.OuterLoopUse}.Concat(face.InnerLoopUses)
+                .SelectMany(loop=>loop.Loop.EdgeUses).Select(use=>use.StartVertex.Position)
+                .Select(p=>new MeshPoint(p.X,p.Y,p.Z)).ToHashSet();
+            int ai=mesh.TriangleIndices[3*i],bi=mesh.TriangleIndices[3*i+1],ci=mesh.TriangleIndices[3*i+2];
+            var a=mesh.Positions[ai];var b=mesh.Positions[bi];var c=mesh.Positions[ci];
+            Assert.All(new[]{ai,bi,ci},j=>
+            {
+                Assert.Contains(mesh.Positions[j],boundary);
+                Assert.Equal(n,mesh.Normals[j]);
+            });
+            var cross=Cross(Sub(b,a),Sub(c,a));
+            Assert.True(Dot(cross,n)>0);
+            area+=Math.Sqrt(Dot(cross,cross))/2;
+            volume+=Dot(Sub(a,anchor),Cross(Sub(b,anchor),Sub(c,anchor)))/6;
+            Use(a,b);Use(b,c);Use(c,a);
+        }
+        Assert.All(directed,p=>
+        {
+            Assert.Equal(1,p.Value);
+            Assert.Equal(1,directed.GetValueOrDefault((p.Key.Item2,p.Key.Item1)));
+        });
+        Assert.InRange(Math.Abs(area-expectedArea),0,1e-7);
+        Assert.InRange(Math.Abs(volume-expectedVolume),0,1e-7);
+    }
+    private static MeshPoint Sub(MeshPoint a,MeshPoint b)=>new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
+    private static MeshPoint Cross(MeshPoint a,MeshPoint b)=>new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);
+    private static double Dot(MeshPoint a,MeshPoint b)=>a.X*b.X+a.Y*b.Y+a.Z*b.Z;
+}
