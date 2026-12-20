@@ -27,6 +27,9 @@ public sealed class MeshSnapshot
     // Deliberately small synthetic-probe limits, not product capacity budgets.
     public const int MaxPositions = 4096;
     public const int MaxTriangles = 8192;
+    // Explicit opt-in for the bounded dense headless prototype. Existing constructors retain their original cap.
+    public const int DensePrototypeMaxPositions = 65536;
+    public const int DensePrototypeMaxTriangles = 131072;
 
     private readonly ReadOnlyCollection<MeshPoint> _positions;
     private readonly ReadOnlyCollection<int> _triangleIndices;
@@ -48,6 +51,21 @@ public sealed class MeshSnapshot
         Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
         ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
         ReadOnlySpan<MeshPoint> normals = default, ReadOnlySpan<int> faceIndices = default)
+        : this(revision, unit, frame, positions, triangleIndices, normals, faceIndices, MaxPositions, MaxTriangles)
+    {
+    }
+
+    public static MeshSnapshot CreateDensePrototype(
+        Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
+        ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
+        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices) =>
+        new(revision, unit, frame, positions, triangleIndices, normals, faceIndices,
+            DensePrototypeMaxPositions, DensePrototypeMaxTriangles);
+
+    private MeshSnapshot(
+        Guid revision, MeshLengthUnit unit, MeshCoordinateFrame frame,
+        ReadOnlySpan<MeshPoint> positions, ReadOnlySpan<int> triangleIndices,
+        ReadOnlySpan<MeshPoint> normals, ReadOnlySpan<int> faceIndices, int maxPositions, int maxTriangles)
     {
         if (revision == Guid.Empty)
             throw new ArgumentException("MESH_REVISION", nameof(revision));
@@ -56,10 +74,10 @@ public sealed class MeshSnapshot
         if (!Enum.IsDefined(frame))
             throw new ArgumentException("MESH_FRAME", nameof(frame));
 
-        if (positions.Length is < 3 or > MaxPositions)
+        if (positions.Length < 3 || positions.Length > maxPositions)
             throw new ArgumentException("MESH_POSITION_COUNT", nameof(positions));
         if (triangleIndices.Length == 0 || triangleIndices.Length % 3 != 0 ||
-            triangleIndices.Length > MaxTriangles * 3)
+            triangleIndices.Length > maxTriangles * 3)
             throw new ArgumentException("MESH_INDEX_COUNT", nameof(triangleIndices));
         if (!normals.IsEmpty && normals.Length != positions.Length)
             throw new ArgumentException("MESH_NORMAL_COUNT", nameof(normals));
