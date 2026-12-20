@@ -50,7 +50,7 @@ internal static class Program
     private static int Run(bool smoke, StepViewerSmoke? stepSmoke)
     {
         bool automatic = smoke || stepSmoke is not null;
-        var app = new Application();
+        var app = new global::System.Windows.Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
         {
