@@ -119,6 +119,30 @@ public sealed class CanonicalPlanarFaceTessellatorTests
             CanonicalPlanarFaceTessellator.Create(reversed,Guid.NewGuid(),0,cts.Token));
     }
 
+    [Fact]
+    public void T103PocketFloorRetainsAllThreeIslandBoundaries()
+    {
+        var bytes=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Step","Golden",
+            "T103_MULTIPLE_ISLANDS.step"));
+        var result=StepCanonicalGeometryPreviewService.ImportCaptured(bytes);
+        Assert.True(result.Succeeded,result.DiagnosticCode);
+        var geometry=Assert.IsType<StepCanonicalGeometryPreview>(result.Geometry);
+        var face=geometry.SourceFaces["#407"];
+        Assert.Equal(3,face.InnerLoopUses.Count);
+        var mesh=CanonicalPlanarFaceTessellator.Create(face,Guid.NewGuid(),0).Mesh;
+        Assert.Equal(16,mesh.Positions.Count);
+        Assert.Equal(20,mesh.TriangleCount);
+        Assert.InRange(Math.Abs(VerifyFace(face,mesh)-5625),0,1e-7);
+        // Outward +Y corresponds to CCW in the X,-Z coordinate frame.
+        var p=mesh.Positions.Select(q=>new ContourPoint(q.X,-q.Z)).ToArray();
+        var holes=Enumerable.Range(0,3).Select(i=>p.Skip(4+4*i).Take(4).ToArray()).ToArray();
+        ContourPoint[] Rect(double x0,double y0,double x1,double y1)=>
+            [new(x0,y0),new(x1,y0),new(x1,y1),new(x0,y1)];
+        BoundedContourTriangulatorTests.AssertGeometryWithHoles(p.Take(4).ToArray(),holes,
+            mesh.TriangleIndices.ToArray(),5625,Rect(-45,-35,45,35),
+            [Rect(-37.5,-7.5,-22.5,7.5),Rect(-7.5,-7.5,7.5,7.5),Rect(22.5,-7.5,37.5,7.5)]);
+    }
+
     private static Loop LoopFrom(Point3D[] points)
     {
         var vertices=points.Select(p=>new Vertex(p)).ToArray();

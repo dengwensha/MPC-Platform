@@ -7,6 +7,7 @@ public readonly record struct ContourPoint(double X, double Y);
 public static class BoundedContourTriangulator
 {
     public const int MaxVertices = 32;
+    public const int MaxHoles = 3;
     private const double Epsilon = 1e-12; // dimensionless after local span normalization
 
     public static int[] Create(ReadOnlySpan<ContourPoint> outer,
@@ -16,10 +17,33 @@ public static class BoundedContourTriangulator
         Require(outer.Length >= 3 && outer.Length <= MaxVertices &&
             (hole.IsEmpty || hole.Length >= 3) && hole.Length <= MaxVertices - outer.Length,
             "CONTOUR_BUDGET");
+        return CreateWithHoles(outer, hole.IsEmpty ? Array.Empty<ContourPoint[]>() : new[]{hole.ToArray()},
+            cancellationToken);
+    }
+
+    // Preserve the original single-hole API and index order. Each inner loop
+    // is a strictly disjoint exclusion, not a nested island or a repair request.
+    public static int[] CreateWithHoles(ReadOnlySpan<ContourPoint> outer,
+        IReadOnlyList<ContourPoint[]> holes, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(holes);
+        Require(outer.Length >= 3 && outer.Length <= MaxVertices && holes.Count <= MaxHoles,
+            "CONTOUR_BUDGET");
+        int total = outer.Length;
+        var ranges = new List<(int Start,int Count)>(holes.Count);
+        foreach (var hole in holes)
+        {
+            int length=hole?.Length??0;
+            Require(length >= 3 && length <= MaxVertices-total,"CONTOUR_BUDGET");
+            ranges.Add((total,length));
+            total += length;
+        }
         // Copy before processing; preserve original index order even for reversed winding.
-        var p = new ContourPoint[outer.Length + hole.Length];
+        var p = new ContourPoint[total];
         outer.CopyTo(p);
-        hole.CopyTo(p.AsSpan(outer.Length));
+        for (int i=0;i<ranges.Count;i++)
+            holes[i].AsSpan().CopyTo(p.AsSpan(ranges[i].Start));
         Require(p.All(q => double.IsFinite(q.X) && double.IsFinite(q.Y) &&
             Math.Abs(q.X) <= 1e6 && Math.Abs(q.Y) <= 1e6), "CONTOUR_COORDINATE");
         double ox = p.Min(q => q.X), oy = p.Min(q => q.Y);
@@ -42,7 +66,7 @@ public static class BoundedContourTriangulator
             for (int j = i + 1; j < n; j++)
                 Require(DistanceSquared(p[i], p[j]) > Epsilon * Epsilon, "CONTOUR_DUPLICATE");
         AddLoop(0, m);
-        if (!hole.IsEmpty) AddLoop(m, n - m);
+        foreach (var (start,count) in ranges) AddLoop(start,count);
         var border = boundary.OrderBy(e => e.Item1).ThenBy(e => e.Item2).ToArray();
         for (int i = 0; i < border.Length; i++)
             for (int j = i + 1; j < border.Length; j++)
@@ -53,10 +77,20 @@ public static class BoundedContourTriangulator
             }
         for (int i = m; i < n; i++)
             Require(Location(p[i], p, 0, m) == 1, "CONTOUR_HOLE_OUTSIDE");
-        double area = Math.Abs(Area2(p, 0, m)) - (m == n ? 0 : Math.Abs(Area2(p, m, n - m)));
+        // Boundary crossing/touching was rejected above. Now reject containment
+        // between inner loops as well (nested holes are not this face domain).
+        for (int i=0;i<ranges.Count;i++)
+            for (int j=i+1;j<ranges.Count;j++)
+            {
+                var a=ranges[i]; var b=ranges[j];
+                Require(Location(p[a.Start],p,b.Start,b.Count)==-1 &&
+                    Location(p[b.Start],p,a.Start,a.Count)==-1,"CONTOUR_HOLE_OVERLAP");
+            }
+        double area = Math.Abs(Area2(p, 0, m)) -
+            ranges.Sum(r=>Math.Abs(Area2(p,r.Start,r.Count)));
         Require(area > Epsilon, "CONTOUR_AREA");
         bool InDomain(ContourPoint q) => Location(q, p, 0, m) == 1 &&
-            (m == n || Location(q, p, m, n - m) == -1);
+            ranges.All(r=>Location(q,p,r.Start,r.Count)==-1);
 
         // Greedy maximal non-crossing chords between original boundary vertices.
         // Bounded O(n^4) experiment; intentionally no Steiner points or healing.
@@ -106,7 +140,7 @@ public static class BoundedContourTriangulator
         }
         // Publish all-or-nothing. A near-degenerate/unsupported graph must not
         // drop the hole, a boundary segment, or part of the face.
-        Require(triangles.Count / 3 == n - 2 + (hole.IsEmpty ? 0 : 2), "CONTOUR_INCOMPLETE");
+        Require(triangles.Count / 3 == n - 2 + 2*ranges.Count, "CONTOUR_INCOMPLETE");
         Require(border.All(e => uses.TryGetValue(e, out var u) && u.Count == 1) &&
             uses.All(e => boundary.Contains(e.Key) ? e.Value.Count == 1 :
                 e.Value.Count == 2 && e.Value.Sign == 0), "CONTOUR_INCIDENCE");

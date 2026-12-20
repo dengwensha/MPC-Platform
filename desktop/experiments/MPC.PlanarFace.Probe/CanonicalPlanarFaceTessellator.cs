@@ -30,12 +30,15 @@ public static class CanonicalPlanarFaceTessellator
         Require(Enum.IsDefined(face.Orientation), "FACE3D_ORIENTATION");
         if (face.Surface is not Plane3D plane)
             throw new ArgumentException("FACE3D_SURFACE");
-        Require(face.InnerLoopUses.Count <= 1, "FACE3D_HOLE_CAP");
+        Require(face.InnerLoopUses.Count <= BoundedContourTriangulator.MaxHoles, "FACE3D_HOLE_CAP");
         int count = face.OuterLoopUse.Loop.EdgeUses.Count;
-        int innerCount = face.InnerLoopUses.Count == 0 ? 0 : face.InnerLoopUses[0].Loop.EdgeUses.Count;
-        Require(count >= 3 && count <= BoundedContourTriangulator.MaxVertices &&
-            (innerCount == 0 || innerCount >= 3) &&
-            innerCount <= BoundedContourTriangulator.MaxVertices - count, "FACE3D_VERTEX_CAP");
+        Require(count >= 3 && count <= BoundedContourTriangulator.MaxVertices, "FACE3D_VERTEX_CAP");
+        foreach(var inner in face.InnerLoopUses)
+        {
+            int innerCount=inner.Loop.EdgeUses.Count;
+            Require(innerCount>=3 && innerCount<=BoundedContourTriangulator.MaxVertices-count,"FACE3D_VERTEX_CAP");
+            count+=innerCount;
+        }
 
         var origin = Point(plane.Origin);
         Require(Bounded(origin), "FACE3D_COORDINATE");
@@ -75,8 +78,8 @@ public static class CanonicalPlanarFaceTessellator
         }
 
         var outer = Read(face.OuterLoopUse);
-        var hole = innerCount == 0 ? Array.Empty<MeshPoint>() : Read(face.InnerLoopUses[0]);
-        var positions = outer.Concat(hole).ToArray();
+        var holes = face.InnerLoopUses.Select(Read).ToArray();
+        var positions = outer.Concat(holes.SelectMany(h=>h)).ToArray();
         for (int i=0; i<positions.Length; i++)
             for (int j=i+1; j<positions.Length; j++)
                 Require(Length(Sub(positions[i],positions[j])) > PlanarFaceTessellator.DistanceTolerance, "FACE3D_DUPLICATE");
@@ -84,14 +87,14 @@ public static class CanonicalPlanarFaceTessellator
         ContourPoint[] Project(MeshPoint[] points) =>
             points.Select(p => new ContourPoint(Dot(Sub(p,anchor),u),Dot(Sub(p,anchor),v))).ToArray();
         var outer2 = Project(outer);
-        var hole2 = Project(hole);
+        var holes2 = holes.Select(Project).ToArray();
         double outerArea = Area2(outer2);
-        double holeArea = Area2(hole2);
+        var holeAreas = holes2.Select(Area2).ToArray();
         // Topology supplies direction: no silently reversing an inconsistent
         // loop. The numerical tessellator itself is winding-independent.
         Require(outerArea > PlanarFaceTessellator.TurnTolerance &&
-            (hole2.Length == 0 || holeArea < -PlanarFaceTessellator.TurnTolerance), "FACE3D_WINDING");
-        int[] indices = BoundedContourTriangulator.Create(outer2,hole2,cancellationToken);
+            holeAreas.All(a=>a < -PlanarFaceTessellator.TurnTolerance), "FACE3D_WINDING");
+        int[] indices = BoundedContourTriangulator.CreateWithHoles(outer2,holes2,cancellationToken);
         double actualArea = 0;
         for (int i=0; i<indices.Length; i+=3)
         {
@@ -101,7 +104,7 @@ public static class CanonicalPlanarFaceTessellator
             Require(signed > PlanarFaceTessellator.TurnTolerance, "FACE3D_TRIANGLE");
             actualArea += signed;
         }
-        double expectedArea = outerArea + holeArea;
+        double expectedArea = outerArea + holeAreas.Sum();
         Require(expectedArea > PlanarFaceTessellator.TurnTolerance &&
             Math.Abs(actualArea-expectedArea) <= Math.Max(1e-8, expectedArea*1e-10), "FACE3D_COVERAGE");
         cancellationToken.ThrowIfCancellationRequested();

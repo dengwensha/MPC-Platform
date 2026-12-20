@@ -201,6 +201,25 @@ public sealed class CanonicalPlanarSolidProbeTests
         Assert.Equal("MESH_UNSUPPORTED_ORTHOGONAL_SOLID",rejected.DiagnosticCode);
     }
 
+    [Fact]
+    public void T103OrthogonalSolidPreservesThreeIslandsAndCompleteSourceMapping()
+    {
+        var bytes=Fixture("T103_MULTIPLE_ISLANDS");
+        var result=StepMeshPreviewService.CreateOrthogonalForProbe(bytes);
+        Assert.True(result.Succeeded,result.DiagnosticCode);
+        var preview=Assert.IsType<StepMeshPreview>(result.Preview);
+        Assert.Equal(26,preview.Faces.Count);
+        Assert.Equal(120,preview.Mesh.Positions.Count);
+        Assert.Equal(76,preview.Mesh.TriangleCount);
+        Verify(bytes,preview,29100,107125);
+        var floor=Assert.Single(preview.Faces.Where(f=>f.SourceFaceId=="#407"));
+        Assert.Equal(20,preview.Mesh.FaceIndices.Count(i=>i==floor.Ordinal));
+        var repeat=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateOrthogonalForProbe(bytes).Preview);
+        Assert.Equal(StepMeshContentFingerprint.Compute(preview.Mesh),StepMeshContentFingerprint.Compute(repeat.Mesh));
+        using var stream=new MemoryStream(bytes);
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.CreateViewerFromStream(stream).DiagnosticCode);
+    }
+
     private static StepMeshPreview Produce(byte[] bytes)
     {
         var result=StepMeshPreviewService.CreateGeneralPlanarForProbe(bytes);

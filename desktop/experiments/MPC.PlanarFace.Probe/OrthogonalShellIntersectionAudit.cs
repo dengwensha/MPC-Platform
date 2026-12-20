@@ -32,7 +32,7 @@ public static class OrthogonalShellIntersectionAudit
             double[] normal=[plane.Normal.X,plane.Normal.Y,plane.Normal.Z];
             int axis=Array.FindIndex(normal,n=>Math.Abs(n)==1);
             Require(axis>=0 && normal.Where((_,i)=>i!=axis).All(n=>n==0),"ORTHO_AXIS");
-            Require(Enum.IsDefined(face.Orientation)&&face.InnerLoopUses.Count<=1,"ORTHO_FACE_SCOPE");
+            Require(Enum.IsDefined(face.Orientation)&&face.InnerLoopUses.Count<=BoundedContourTriangulator.MaxHoles,"ORTHO_FACE_SCOPE");
             int sign=(normal[axis]>0?1:-1)*(face.Orientation==FaceOrientation.Forward?1:-1);
             double level=Coordinate(plane.Origin,axis);
             var loops=new List<Point3D[]>();
@@ -90,7 +90,7 @@ public static class OrthogonalShellIntersectionAudit
                     double x=(grid[u][i]+grid[u][i+1])/2;
                     double y=(grid[v][j]+grid[v][j+1])/2;
                     if(!Inside(region.Loops[0],u,v,x,y)||
-                        (region.Loops.Length==2&&Inside(region.Loops[1],u,v,x,y)))continue;
+                        region.Loops.Skip(1).Any(loop=>Inside(loop,u,v,x,y)))continue;
                     Require(cells.Count<MaxPatches,"ORTHO_PATCH_CAP");
                     int id=cells.Count;
                     Require(cells.Add((a,level,i,j)),"ORTHO_COPLANAR_OVERLAP");
@@ -116,7 +116,7 @@ public static class OrthogonalShellIntersectionAudit
                     volume+=cellArea*region.Sign*(region.Level-grid[a][0])/3;
                 }
             double expected=Area(region.Loops[0],u,v)-
-                (region.Loops.Length==2?Area(region.Loops[1],u,v):0);
+                region.Loops.Skip(1).Sum(loop=>Area(loop,u,v));
             Require(expected>0 && Math.Abs(covered-expected)<=Math.Max(1e-8,expected*1e-10),"ORTHO_FACE_COVERAGE");
             area+=covered;
         }

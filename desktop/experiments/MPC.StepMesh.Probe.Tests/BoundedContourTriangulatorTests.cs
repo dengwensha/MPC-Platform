@@ -104,6 +104,34 @@ public sealed class BoundedContourTriangulatorTests(ITestOutputHelper output)
             BoundedContourTriangulator.Create(overBudget)).Message);
     }
 
+    [Fact]
+    public void ThreeDisjointHolesPreserveAllBoundariesAndExcludeTheirInteriors()
+    {
+        var outer=Rectangle(0,0,20,10);
+        ContourPoint[][] holes=[Rectangle(2,2,5,5),Rectangle(8,3,11,6),Rectangle(14,2,18,7)];
+        var ix=BoundedContourTriangulator.CreateWithHoles(outer,holes);
+        Assert.Equal(20,ix.Length/3);
+        AssertGeometryWithHoles(outer,holes,ix,162,outer,holes);
+        Assert.Equal(ix,BoundedContourTriangulator.CreateWithHoles(outer,holes));
+        var reversed=holes.Select(h=>h.Reverse().ToArray()).ToArray();
+        AssertGeometryWithHoles(outer.Reverse().ToArray(),reversed,
+            BoundedContourTriangulator.CreateWithHoles(outer.Reverse().ToArray(),reversed),162,outer,holes);
+    }
+
+    [Fact]
+    public void MultipleHolesCannotOverlapTouchNestOrExceedCap()
+    {
+        var outer=Rectangle(0,0,20,20);
+        var hole=Rectangle(2,2,8,8);
+        void Reject(ContourPoint[] other,string code)=>Assert.Equal(code,Assert.Throws<ArgumentException>(()=>
+            BoundedContourTriangulator.CreateWithHoles(outer,new[]{hole,other})).Message);
+        Reject(Rectangle(6,6,10,10),"CONTOUR_INTERSECTION");
+        Reject(Rectangle(8,3,10,6),"CONTOUR_INTERSECTION");
+        Reject(Rectangle(3,3,5,5),"CONTOUR_HOLE_OVERLAP");
+        Assert.Equal("CONTOUR_BUDGET",Assert.Throws<ArgumentException>(()=>
+            BoundedContourTriangulator.CreateWithHoles(outer,new[]{hole,hole,hole,hole})).Message);
+    }
+
     private static ContourPoint[] Rectangle(double x0,double y0,double x1,double y1) =>
         [new(x0,y0),new(x1,y0),new(x1,y1),new(x0,y1)];
 
@@ -112,14 +140,24 @@ public sealed class BoundedContourTriangulatorTests(ITestOutputHelper output)
     // Fixture coordinates are integral mm; 1e-7 mm² is far below fixture scale.
     internal static void AssertGeometry(ContourPoint[] outer, ContourPoint[] hole, int[] ix,
         double expectedArea, ContourPoint[] bounds, ContourPoint[] excluded)
+        => AssertGeometryWithHoles(outer,hole.Length==0?Array.Empty<ContourPoint[]>():new[]{hole},ix,
+            expectedArea,bounds,excluded.Length==0?Array.Empty<ContourPoint[]>():new[]{excluded});
+
+    internal static void AssertGeometryWithHoles(ContourPoint[] outer,ContourPoint[][] holes,int[] ix,
+        double expectedArea,ContourPoint[] bounds,ContourPoint[][] excluded)
     {
-        var p = outer.Concat(hole).ToArray();
+        var p = outer.Concat(holes.SelectMany(h=>h)).ToArray();
         var triangles = new List<ContourPoint[]>();
         var edges = new Dictionary<(int,int),int>();
         var border = new HashSet<(int,int)>();
         static (int,int) Key(int a,int b) => a < b ? (a,b) : (b,a);
         for (int i=0;i<outer.Length;i++) border.Add(Key(i,(i+1)%outer.Length));
-        for (int i=0;i<hole.Length;i++) border.Add(Key(outer.Length+i,outer.Length+(i+1)%hole.Length));
+        int offset=outer.Length;
+        foreach(var hole in holes)
+        {
+            for(int i=0;i<hole.Length;i++) border.Add(Key(offset+i,offset+(i+1)%hole.Length));
+            offset+=hole.Length;
+        }
         double area = 0;
         Assert.Equal(0,ix.Length%3);
         for (int i=0;i<ix.Length;i+=3)
@@ -130,7 +168,7 @@ public sealed class BoundedContourTriangulatorTests(ITestOutputHelper output)
             double triangleArea=Cross(t[0],t[1],t[2])/2;
             Assert.True(double.IsFinite(triangleArea) && triangleArea>0);
             Assert.InRange(Math.Abs(Area(Clip(t,bounds))-triangleArea),0,1e-7);
-            Assert.InRange(Area(Clip(t,excluded)),0,1e-7);
+            foreach(var hole in excluded) Assert.InRange(Area(Clip(t,hole)),0,1e-7);
             foreach (var other in triangles) Assert.InRange(Area(Clip(t,other)),0,1e-7);
             triangles.Add(t); area+=triangleArea;
             foreach(var key in new[]{Key(a,b),Key(b,c),Key(c,a)})

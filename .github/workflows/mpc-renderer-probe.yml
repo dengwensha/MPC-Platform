@@ -21,6 +21,7 @@ on:
       - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step'
 permissions:
   contents: read
 jobs:
@@ -330,7 +331,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "29" -or $c.executed -ne "29" -or $c.passed -ne "29") { throw "Expected exactly twenty-nine isolated mesh cases." }
+            if ($c.total -ne "33" -or $c.executed -ne "33" -or $c.passed -ne "33") { throw "Expected exactly thirty-three isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
@@ -347,7 +348,7 @@ jobs:
                 -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
             Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 29/29"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 33/33"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

@@ -169,7 +169,7 @@ public static class StepMeshPreviewService
             "FACE3D_WINDING" or "FACE3D_TRIANGLE" or "FACE3D_COVERAGE" or
             "CONTOUR_BUDGET" or "CONTOUR_COORDINATE" or "CONTOUR_SCALE" or
             "CONTOUR_COLLINEAR_TURN" or "CONTOUR_DUPLICATE" or "CONTOUR_INTERSECTION" or
-            "CONTOUR_HOLE_OUTSIDE" or "CONTOUR_AREA" or "CONTOUR_INCOMPLETE" or
+            "CONTOUR_HOLE_OUTSIDE" or "CONTOUR_HOLE_OVERLAP" or "CONTOUR_AREA" or "CONTOUR_INCOMPLETE" or
             "CONTOUR_INCIDENCE" or "CONTOUR_COVERAGE";
 
     private static bool IsKnownOrthogonalRejection(ArgumentException exception) =>
