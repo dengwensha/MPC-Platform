@@ -3,6 +3,7 @@ using System.Text;
 using MPC.Application.Step;
 using MPC.Geometry.Primitives;
 using MPC.Mesh.Contract;
+using MPC.PlanarFace.Probe;
 using MPC.StepMesh.Evidence;
 using MPC.StepMesh.Preview;
 using MPC.Topology;
