@@ -23,7 +23,8 @@ internal static class Program
         bool stepSmoke = args.Length == 5 && args[0] == "--viewer-step-smoke";
         bool lifecycleSmoke = args.Length == 3 && args[0] == "--viewer-lifecycle-smoke";
         bool stressSmoke = args.Length == 3 && args[0] == "--viewer-stress-smoke";
-        if (args.Length != 0 && !smoke && !stepSmoke && !lifecycleSmoke && !stressSmoke)
+        bool errorSmoke = args.Length == 3 && args[0] == "--viewer-error-smoke";
+        if (args.Length != 0 && !smoke && !stepSmoke && !lifecycleSmoke && !stressSmoke && !errorSmoke)
         {
             Console.Error.WriteLine("VIEWER_UNSUPPORTED_ARGUMENT");
             return 2;
@@ -35,7 +36,8 @@ internal static class Program
         {
             int code = Run(smoke, stepSmoke ? new StepViewerSmoke(args[1], args[2], args[3], args[4]) : null,
                 lifecycleSmoke ? new ViewerLifecycleSmoke(args[1], args[2]) : null,
-                stressSmoke ? new ViewerStressSmoke(args[1], args[2]) : null);
+                stressSmoke ? new ViewerStressSmoke(args[1], args[2]) : null,
+                errorSmoke ? new ViewerErrorSmoke(args[1], args[2]) : null);
             if (smoke && code == 0)
                 Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
             if (stepSmoke && code == 0)
@@ -44,21 +46,23 @@ internal static class Program
                 Console.WriteLine("VIEWER_LIFECYCLE_SMOKE_PASS disposed=1");
             if (stressSmoke && code == 0)
                 Console.WriteLine("VIEWER_STRESS_SMOKE_PASS cycles=20 disposed=1");
+            if (errorSmoke && code == 0)
+                Console.WriteLine("VIEWER_ERROR_SMOKE_PASS errors=2 recoveries=2 disposed=1");
             return code;
         }
         catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
         {
             Console.Error.WriteLine("VIEWER_START_OR_LIFETIME_FAILED " + error.GetType().Name);
-            if ((stepSmoke || lifecycleSmoke || stressSmoke) && error is InvalidOperationException && error.Message.StartsWith("VIEWER_", StringComparison.Ordinal))
+            if ((stepSmoke || lifecycleSmoke || stressSmoke || errorSmoke) && error is InvalidOperationException && error.Message.StartsWith("VIEWER_", StringComparison.Ordinal))
                 Console.Error.WriteLine(error.Message);
             return 1;
         }
     }
 
     private static int Run(bool smoke, StepViewerSmoke? stepSmoke, ViewerLifecycleSmoke? lifecycleSmoke,
-        ViewerStressSmoke? stressSmoke)
+        ViewerStressSmoke? stressSmoke, ViewerErrorSmoke? errorSmoke)
     {
-        bool automatic = smoke || stepSmoke is not null || lifecycleSmoke is not null || stressSmoke is not null;
+        bool automatic = smoke || stepSmoke is not null || lifecycleSmoke is not null || stressSmoke is not null || errorSmoke is not null;
         var app = new global::System.Windows.Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -80,7 +84,8 @@ internal static class Program
             // Keep the overlay hidden in normal use; smoke needs real frame statistics.
             ShowTriangleCountInfo = automatic
         };
-        var window = new ViewerWindow(viewport, lifecycleSmoke is null ? null : lifecycleSmoke.Read);
+        var window = new ViewerWindow(viewport, errorSmoke is not null ? errorSmoke.Read :
+            lifecycleSmoke is not null ? lifecycleSmoke.Read : null);
         int frames = 0;
         int phase = 0;
         int phaseFrame = 0;
@@ -147,6 +152,14 @@ internal static class Program
                     return;
                 }
 
+                if (errorSmoke is not null && errorSmoke.Advance(window, viewport, observed, host.RenderStatistics?.NumTriangles))
+                {
+                    completed = true;
+                    timer.Stop();
+                    window.Close();
+                    return;
+                }
+
                 if (smoke && observed > phaseFrame)
                 {
                     var triangles = host.RenderStatistics?.NumTriangles;
@@ -177,12 +190,12 @@ internal static class Program
                 }
             }
 
-            if (!completed && elapsed.ElapsedMilliseconds >= (stressSmoke is not null ? 120000 : stepSmoke is null && lifecycleSmoke is null ? 30000 : 60000) && (automatic || !ready))
+            if (!completed && elapsed.ElapsedMilliseconds >= (stressSmoke is not null ? 120000 : stepSmoke is null && lifecycleSmoke is null && errorSmoke is null ? 30000 : 60000) && (automatic || !ready))
             {
                 timer.Stop();
                 window.StopForRenderFailure();
                 Interlocked.Exchange(ref renderFailed, 1);
-                Console.Error.WriteLine($"VIEWER_FRAME_TIMEOUT phase={stepSmoke?.Phase ?? lifecycleSmoke?.Phase ?? stressSmoke?.Phase ?? phase} frames={observed} phaseFrame={phaseFrame} " +
+                Console.Error.WriteLine($"VIEWER_FRAME_TIMEOUT phase={stepSmoke?.Phase ?? lifecycleSmoke?.Phase ?? stressSmoke?.Phase ?? errorSmoke?.Phase ?? phase} frames={observed} phaseFrame={phaseFrame} " +
                     $"triangles={host?.RenderStatistics?.NumTriangles} meshVisible={window.IsMeshVisible} " +
                     $"state={window.ViewModel.State}");
                 if (automatic)
@@ -196,6 +209,8 @@ internal static class Program
             lifecycleSmoke.VerifyClosed(window);
         if (stressSmoke is not null && completed && Volatile.Read(ref renderFailed) == 0)
             stressSmoke.VerifyClosed(window);
+        if (errorSmoke is not null && completed && Volatile.Read(ref renderFailed) == 0)
+            errorSmoke.VerifyClosed(window);
         return Volatile.Read(ref renderFailed) != 0 || (automatic && !completed) ? 1 : 0;
     }
 

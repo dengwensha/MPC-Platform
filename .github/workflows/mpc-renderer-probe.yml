@@ -686,6 +686,26 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer stress changed worktree." }
+      - name: Verify Viewer file I/O and unexpected error recovery
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $missing = Join-Path $evidence "absent-file.step"
+          if (Test-Path $missing) { throw "Expected absent STEP input." }
+          $log = Join-Path $evidence "viewer-error.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-error-smoke $prism $missing | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer error runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_ERROR_PATH_PASS code=VIEWER_FILE_IO triangles=0 outstanding=0 safe_message=1", "VIEWER_ERROR_PATH_PASS code=VIEWER_UNEXPECTED triangles=0 outstanding=0 safe_message=1", "VIEWER_ERROR_RECOVERY_PASS kind=file_io triangles=12 source=$hash", "VIEWER_ERROR_RECOVERY_PASS kind=unexpected triangles=12 source=$hash", "VIEWER_ERROR_SMOKE_PASS errors=2 recoveries=2 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate error evidence: $marker" }
+          }
+          if (Test-Path $missing) { throw "Missing input was unexpectedly created." }
+          if (Select-String -Path $log -SimpleMatch "UNEXPECTED_INTERNAL_DETAIL_DO_NOT_DISPLAY") { throw "Raw exception detail exposed." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer error test changed worktree." }
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
