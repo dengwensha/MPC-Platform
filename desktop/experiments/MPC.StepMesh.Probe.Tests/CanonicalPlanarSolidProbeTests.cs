@@ -216,8 +216,41 @@ public sealed class CanonicalPlanarSolidProbeTests
         Assert.Equal(20,preview.Mesh.FaceIndices.Count(i=>i==floor.Ordinal));
         var repeat=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateOrthogonalForProbe(bytes).Preview);
         Assert.Equal(StepMeshContentFingerprint.Compute(preview.Mesh),StepMeshContentFingerprint.Compute(repeat.Mesh));
-        using var stream=new MemoryStream(bytes);
-        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.CreateViewerFromStream(stream).DiagnosticCode);
+        Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",StepMeshPreviewService.Create(bytes).DiagnosticCode);
+    }
+
+    [Fact]
+    public void ViewerAdmitsOnlyExactVerifiedT103BytesThroughAuditedProducer()
+    {
+        var bytes=Fixture("T103_MULTIPLE_ISLANDS");
+        Assert.Equal("B54769A3969B6FFD9EF582F1C0791C682561300CF79C15F4883095CD2A065CD4",
+            Convert.ToHexString(SHA256.HashData(bytes)));
+        Assert.Equal(StepMeshPreviewService.ReviewedIslandsSourceFingerprint,Convert.ToHexString(SHA256.HashData(bytes)));
+        StepMeshPreviewResult ViaViewer(byte[] input)
+        {
+            using var stream=new MemoryStream(input);
+            return StepMeshPreviewService.CreateViewerFromStream(stream);
+        }
+        var actual=Assert.IsType<StepMeshPreview>(ViaViewer(bytes).Preview);
+        Assert.Equal(76,actual.Mesh.TriangleCount);
+        Assert.Equal(26,actual.Faces.Count);
+        Verify(bytes,actual,29100,107125);
+        var headless=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateOrthogonalForProbe(bytes).Preview);
+        var content=StepMeshContentFingerprint.Compute(headless.Mesh);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(actual.Mesh));
+        string raw=Encoding.Latin1.GetString(bytes);
+        Assert.DoesNotContain('\r',raw);
+        var crlf=Encoding.Latin1.GetBytes(raw.Replace("\n","\r\n",StringComparison.Ordinal));
+        var changed=Encoding.Latin1.GetBytes(raw.Replace("SwSTEP 2.0","SwSTEP 2.1",StringComparison.Ordinal));
+        foreach(var variant in new[]{crlf,changed})
+        {
+            Assert.NotEqual(actual.SourceSha256,Convert.ToHexString(SHA256.HashData(variant)));
+            var verified=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateOrthogonalForProbe(variant).Preview);
+            Assert.Equal(content,StepMeshContentFingerprint.Compute(verified.Mesh));
+            var rejected=ViaViewer(variant);
+            Assert.Null(rejected.Preview);
+            Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",rejected.DiagnosticCode);
+        }
     }
 
     private static StepMeshPreview Produce(byte[] bytes)

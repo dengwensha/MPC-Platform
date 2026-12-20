@@ -20,7 +20,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         bool smoke = args.Length == 1 && args[0] == "--viewer-smoke";
-        bool stepSmoke = args.Length == 5 && args[0] == "--viewer-step-smoke";
+        bool stepSmoke = (args.Length is 5 or 6) && args[0] == "--viewer-step-smoke";
+        bool islandsSmoke = stepSmoke && args.Length == 6;
         bool lifecycleSmoke = args.Length == 3 && args[0] == "--viewer-lifecycle-smoke";
         bool stressSmoke = args.Length == 3 && args[0] == "--viewer-stress-smoke";
         bool errorSmoke = args.Length == 3 && args[0] == "--viewer-error-smoke";
@@ -35,14 +36,16 @@ internal static class Program
         // viewport and effects manager have completed their lifetimes.
         try
         {
-            int code = Run(smoke, stepSmoke ? new StepViewerSmoke(args[1], args[2], args[3], args[4]) : null,
+            int code = Run(smoke, stepSmoke ? new StepViewerSmoke(args[1], args[2], args[3], args[^1], islandsSmoke ? args[4] : null) : null,
                 lifecycleSmoke ? new ViewerLifecycleSmoke(args[1], args[2]) : null,
                 stressSmoke || resourceSmoke ? new ViewerStressSmoke(args[1], args[2], resourceSmoke) : null,
                 errorSmoke ? new ViewerErrorSmoke(args[1], args[2]) : null, resourceSmoke);
             if (smoke && code == 0)
                 Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
             if (stepSmoke && code == 0)
-                Console.WriteLine("VIEWER_STEP_SMOKE_PASS loaded=3 rejected=2 disposed=1");
+                Console.WriteLine(islandsSmoke
+                    ? "VIEWER_STEP_SMOKE_PASS loaded=5 rejected=3 disposed=1"
+                    : "VIEWER_STEP_SMOKE_PASS loaded=3 rejected=2 disposed=1");
             if (lifecycleSmoke && code == 0)
                 Console.WriteLine("VIEWER_LIFECYCLE_SMOKE_PASS disposed=1");
             if (stressSmoke && code == 0)

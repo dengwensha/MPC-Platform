@@ -331,7 +331,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "33" -or $c.executed -ne "33" -or $c.passed -ne "33") { throw "Expected exactly thirty-three isolated mesh cases." }
+            if ($c.total -ne "34" -or $c.executed -ne "34" -or $c.passed -ne "34") { throw "Expected exactly thirty-four isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
@@ -348,7 +348,7 @@ jobs:
                 -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
             Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 33/33"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 34/34"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -438,6 +438,18 @@ jobs:
           if not pocket_pin or pocket_pin.group(1) != sha(pocket_blob) or pocket_pin.group(1) == sha(pocket_blob.replace(b"\n", b"\r\n")):
               raise SystemExit("Viewer T101 pin must bind only reviewed raw bytes.")
           print("T101_REVIEWED_SOURCE_AUDIT_PASS " + sha(pocket_blob))
+          islands = "tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step"
+          islands_blob_id = git("rev-parse", "HEAD:" + islands).decode().strip()
+          islands_blob = git("cat-file", "blob", islands_blob_id)
+          if islands_blob_id != "d8e6b315187b51c97937f6b3db04e835bd3f4b8a" or b"\r" in islands_blob:
+              raise SystemExit("Verified LF-only T103 blob changed.")
+          islands_attrs = git("check-attr", "text", "eol", "--", islands).decode().splitlines()
+          if islands_attrs != [islands + ": text: unset", islands + ": eol: unspecified"] or pathlib.Path(islands).read_bytes() != islands_blob:
+              raise SystemExit("T103 checkout must preserve verified bytes.")
+          islands_pin = re.search(r'ReviewedIslandsSourceFingerprint = "([0-9A-F]{64})";', preview)
+          if not islands_pin or islands_pin.group(1) != sha(islands_blob) or islands_pin.group(1) == sha(islands_blob.replace(b"\n", b"\r\n")):
+              raise SystemExit("Viewer T103 pin must bind only verified raw bytes.")
+          print("T103_REVIEWED_SOURCE_AUDIT_PASS " + sha(islands_blob))
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -469,7 +481,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -506,6 +518,9 @@ jobs:
               "reviewed_pocket_pin": pocket_pin.group(1),
               "reviewed_pocket_blob_id": pocket_blob_id,
               "reviewed_pocket_checkout_sha256": sha(pathlib.Path(pocket).read_bytes()),
+              "reviewed_islands_pin": islands_pin.group(1),
+              "reviewed_islands_blob_id": islands_blob_id,
+              "reviewed_islands_checkout_sha256": sha(pathlib.Path(islands).read_bytes()),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
@@ -645,15 +660,17 @@ jobs:
           $prism = Join-Path $golden "T001_PRISM.step"
           $cylinder = Join-Path $golden "T003_CYLINDER.step"
           $pocket = Join-Path $golden "T101_BASIC_POCKET.step"
+          $islands = Join-Path $golden "T103_MULTIPLE_ISLANDS.step"
           $log = Join-Path $evidence "viewer-step.log"
-          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $cylinder $pocket $evidence | Tee-Object -FilePath $log
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $cylinder $pocket $islands $evidence | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Standalone STEP runtime failed." }
           $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
           $pocketHash = (Get-FileHash $pocket -Algorithm SHA256).Hash
-          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS cylinder triangles=0", "VIEWER_REAL_STEP_FRAME_PASS pocket triangles=28 source=$pocketHash", "VIEWER_STEP_REJECTION_PASS after-pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_POCKET_IMAGE_PASS", "VIEWER_STEP_SMOKE_PASS loaded=3 rejected=2 disposed=1")) {
+          $islandsHash = (Get-FileHash $islands -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS cylinder triangles=0", "VIEWER_REAL_STEP_FRAME_PASS pocket triangles=28 source=$pocketHash", "VIEWER_STEP_REJECTION_PASS after-pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_POCKET_IMAGE_PASS", "VIEWER_REAL_STEP_FRAME_PASS islands triangles=76 source=$islandsHash", "VIEWER_ISLANDS_IMAGE_PASS", "VIEWER_STEP_REJECTION_PASS after-islands triangles=0", "VIEWER_REAL_STEP_FRAME_PASS after-islands-reload triangles=12 source=$hash", "VIEWER_STEP_SMOKE_PASS loaded=5 rejected=3 disposed=1")) {
             if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate STEP evidence: $marker" }
           }
-          foreach ($name in @("viewer-t001.png", "viewer-t101.png")) {
+          foreach ($name in @("viewer-t001.png", "viewer-t101.png", "viewer-t103.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing Viewer image: $name" }
           }
           git diff --check
@@ -846,7 +863,7 @@ jobs:
               throw "Publish copy mismatch: $relative"
             }
           }
-          foreach ($name in @("T001_PRISM.step", "T003_CYLINDER.step", "T101_BASIC_POCKET.step")) {
+          foreach ($name in @("T001_PRISM.step", "T003_CYLINDER.step", "T101_BASIC_POCKET.step", "T103_MULTIPLE_ISLANDS.step")) {
             $source = Join-Path $golden $name
             $target = Join-Path $fixtures $name
             Copy-Item -LiteralPath $source -Destination $target
@@ -871,15 +888,15 @@ jobs:
           2. Create a fresh evidence folder outside the extracted package.
              $ev = Join-Path (Split-Path -Parent (Get-Location).Path) ("mpc-hardware-evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
              New-Item -ItemType Directory -Path $ev | Out-Null
-             dotnet ./app/MPC.Viewer.dll --viewer-step-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER.step ./fixtures/T101_BASIC_POCKET.step $ev 2>&1 | Tee-Object (Join-Path $ev "step.log")
+             dotnet ./app/MPC.Viewer.dll --viewer-step-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER.step ./fixtures/T101_BASIC_POCKET.step ./fixtures/T103_MULTIPLE_ISLANDS.step $ev 2>&1 | Tee-Object (Join-Path $ev "step.log")
              if ($LASTEXITCODE -ne 0) { throw "STEP smoke failed" }
              dotnet ./app/MPC.Viewer.dll --viewer-resource-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER.step 2>&1 | Tee-Object (Join-Path $ev "resource.log")
              if ($LASTEXITCODE -ne 0) { throw "Resource smoke failed" }
           3. Launch with no arguments: dotnet ./app/MPC.Viewer.dll
-             Open T001, inspect orientation and orbit/pan/zoom, then open T003 and T101.
-             Check T003 understandable rejection/empty old scene, T101 visible pocket, orbit/pan/zoom, reload T001, close cleanly.
+             Open T001, inspect orientation and orbit/pan/zoom, then open T003, T101 and T103.
+             Check T003 understandable rejection/empty old scene, T101 visible pocket, T103 three raised islands, orbit/pan/zoom, reload T001, close cleanly.
              Record results and a screenshot. Save GPU model/driver, OS and runtime with logs.
-          4. Acceptance: correct real T001 frame (12 triangles), T101 pocket frame (28 triangles), two T003 rejections,
+          4. Acceptance: correct real T001 frame (12 triangles), T101 pocket frame (28 triangles), T103 islands frame (76 triangles), three T003 rejections and T001 recovery,
              200 resource cycles, 21 samples, outstanding=0, disposed=1, and actual
              VIEWER_RESOURCE_ENV driver=Hardware. WARP is not hardware evidence.
              GPU inventory alone is not proof of the active adapter; record which

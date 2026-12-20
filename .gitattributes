@@ -1,3 +1,4 @@
 # Preserve the exact reviewed STEP fixture bytes; do not affect other fixtures.
 tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step -text
 tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step -text
+tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step -text

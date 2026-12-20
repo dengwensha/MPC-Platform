@@ -10,7 +10,7 @@ namespace MPC.Viewer;
 
 // CI-only orchestration. Uses exactly the same asynchronous file-loading
 // action as the Open STEP button. No mesh JSON or prebuilt geometry input.
-internal sealed class StepViewerSmoke(string prism, string cylinder, string pocket, string evidenceDirectory)
+internal sealed class StepViewerSmoke(string prism, string cylinder, string pocket, string evidenceDirectory, string? islands)
 {
     private int phase;
     private int previousFrame;
@@ -32,19 +32,27 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
         if (frames <= previousFrame)
             return false;
 
-        if (phase is 1 or 3 or 4)
+        if (phase is 1 or 3 or 4 or 6 or 8)
         {
             if (window.ViewModel.State != ViewerState.PreviewVisible || window.LastSourceFingerprint is null)
                 throw new InvalidOperationException("VIEWER_STEP_EXPECTED_PREVIEW");
-            int expected = phase == 4 ? 28 : 12;
+            int expected = phase == 4 ? 28 : phase == 6 ? 76 : 12;
             if (triangles != expected || !window.IsMeshVisible || !window.IsMeshRenderable)
                 return false;
-            string label = phase == 1 ? "first" : phase == 3 ? "reload" : "pocket";
+            string label = phase switch
+            {
+                1 => "first", 3 => "reload", 4 => "pocket", 6 => "islands", 8 => "after-islands-reload",
+                _ => throw new InvalidOperationException("VIEWER_STEP_UNEXPECTED_PHASE")
+            };
             Console.WriteLine($"VIEWER_REAL_STEP_FRAME_PASS {label} triangles={expected} source={window.LastSourceFingerprint}");
             if (phase == 1)
                 Capture(viewport, evidenceDirectory, "viewer-t001.png", "VIEWER_STEP_IMAGE_PASS");
             if (phase == 4)
                 Capture(viewport, evidenceDirectory, "viewer-t101.png", "VIEWER_POCKET_IMAGE_PASS");
+            if (phase == 6)
+                Capture(viewport, evidenceDirectory, "viewer-t103.png", "VIEWER_ISLANDS_IMAGE_PASS");
+            if (phase == 8)
+                return true;
             Begin(window, phase == 3 ? pocket : cylinder, frames);
             return false;
         }
@@ -55,10 +63,20 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
             throw new InvalidOperationException("VIEWER_STEP_EXPECTED_REJECTION");
         if (triangles != 0)
             return false;
-        Console.WriteLine($"VIEWER_STEP_REJECTION_PASS {(phase == 2 ? "cylinder" : "after-pocket")} triangles=0");
+        string rejection = phase switch
+        {
+            2 => "cylinder", 5 => "after-pocket", 7 => "after-islands",
+            _ => throw new InvalidOperationException("VIEWER_STEP_UNEXPECTED_PHASE")
+        };
+        Console.WriteLine($"VIEWER_STEP_REJECTION_PASS {rejection} triangles=0");
         if (phase == 5)
-            return true;
-        Begin(window, prism, frames);
+        {
+            if (islands is null)
+                return true;
+            Begin(window, islands, frames);
+        }
+        else
+            Begin(window, prism, frames);
         return false;
     }
 
