@@ -4,15 +4,23 @@ on:
     branches: [feature/MPC-UI-01-A02-desktop-foundation]
     paths:
       - 'desktop/experiments/MPC.Renderer.Probe/**'
+      - 'desktop/MPC.Viewer/**'
+      - 'desktop/MPC.Viewer.Presentation/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/**'
+      - 'desktop/experiments/MPC.StepMesh.Preview/**'
+      - 'src/MPC.Application/Step/GuardedCanonicalGeometryService.cs'
+      - 'src/MPC.Application/Step/StepCanonicalGeometryPreviewService.cs'
+      - 'src/MPC.Connectors.Step/Readers/StepHeaderReader.cs'
       - 'tests/MPC.Application.Tests/Step/GuardedCanonicalGeometryProbeTests.cs'
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
       - '.gitattributes'
       - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step'
 permissions:
   contents: read
 jobs:
@@ -115,6 +123,8 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_MESH_CONTENT_IDENTITY_PASS $($data.MeshContentSha256)" -Quiet)) { throw "Missing matching mesh content identity evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_EVIDENCE_REJECTIONS_PASS 6/6" -Quiet)) { throw "Missing content hash rejection evidence." }
       - name: Render a real rotated STEP negative control
         run: |
           $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
@@ -296,12 +306,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Application regression failed." }
           [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "application-isolated.trx") -Raw
           $c = $trx.TestRun.ResultSummary.Counters
-          if ($c.total -ne "548" -or $c.executed -ne "548" -or $c.passed -ne "548") { throw "Expected 548 isolated Application cases." }
+          if ($c.total -ne "556" -or $c.executed -ne "556" -or $c.passed -ne "556") { throw "Expected 556 isolated Application cases." }
           $assets = Get-Content tests/MPC.Application.Tests/obj/project.assets.json -Raw | ConvertFrom-Json
-          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
+          if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match '^MPC\.(Mesh\.Contract|PlanarFace\.Probe|StepMesh\.Probe\.Tests|StepMesh\.Preview)/' }).Count -ne 0) { throw "Desktop dependency leaked into Application tests." }
           $csproj = Get-Content $project -Raw
           if ($csproj -match 'desktop[/\\]' -or $csproj -match 'ExperimentalMesh') { throw "Desktop source link leaked into Application tests." }
-          Write-Host "APPLICATION_TEST_ISOLATION_PASS 548/548"
+          Write-Host "APPLICATION_TEST_ISOLATION_PASS 556/556"
       - name: Build and run separate net10 STEP mesh proof
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "step-mesh-evidence"
@@ -320,12 +330,24 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "2" -or $c.executed -ne "2" -or $c.passed -ne "2") { throw "Expected exactly two isolated mesh cases." }
+            if ($c.total -ne "12" -or $c.executed -ne "12" -or $c.passed -ne "12") { throw "Expected exactly twelve isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
-            foreach ($name in @("MPC.Application.Tests", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe")) {
+            foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 2/2"
+            $projectNames = @($assets.libraries.PSObject.Properties | Where-Object { $_.Value.type -eq "project" } | ForEach-Object { ($_.Name -split '/')[0] })
+            if (@($projectNames | Where-Object { $_ -like '*.Tests' }).Count -ne 0) { throw "Unexpected test project dependency." }
+            $manifest = Get-Content bin/Release/net10.0/MPC.StepMesh.Probe.Tests.deps.json -Raw | ConvertFrom-Json
+            if (@($manifest.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'MPC.Application.Tests/*' }).Count -ne 0 -or
+                (Test-Path bin/Release/net10.0/MPC.Application.Tests.dll)) { throw "Application test assembly leaked into mesh consumer." }
+            $producerAssets = Get-Content ../MPC.StepMesh.Preview/obj/project.assets.json -Raw | ConvertFrom-Json
+            $producerNames = @($producerAssets.libraries.PSObject.Properties.Name | ForEach-Object { ($_ -split '/')[0] })
+            if (@($producerNames | Where-Object { $_ -match '(^MPC\.Renderer\.|^HelixToolkit|^SharpDX|\.Tests$)' }).Count -ne 0) { throw "Graphics or test dependency leaked into mesh producer." }
+            if (@($manifest.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'MPC.StepMesh.Preview/*' }).Count -ne 1 -or
+                -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
+            Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
+            Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 12/12"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -336,7 +358,9 @@ jobs:
               $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
               $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
           (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
+          if ($data.SchemaVersion -ne 2 -or $data.MeshContentFingerprintVersion -ne 1 -or $data.MeshContentSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "Invalid ordered mesh content identity." }
           Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
+          Write-Host "STEP_MESH_CONTENT_SHA256 $($data.MeshContentSha256)"
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw "Build changed reviewed tracked files." }
       - name: Preserve guarded STEP mesh evidence
@@ -402,13 +426,54 @@ jobs:
               raise SystemExit("Renderer pin must bind only the reviewed raw blob, not CRLF.")
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
-          # Scope guard: no other tracked STEP fixture may acquire a text/EOL override.
-          for path in fixture_paths:
-              if path == fixture:
-                  continue
-              other = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if other != [path + ": text: unspecified", path + ": eol: unspecified"]:
-                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {other}")
+          # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
+          # Preserve existing attributes, including evidence/control fixtures (some are binary).
+          def checkout_relation(raw, actual):
+              if actual == raw:
+                  return "exact"
+              if actual == raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"):
+                  return "crlf-only"
+              if actual == raw.replace(b"\r\n", b"\n"):
+                  return "lf-only"
+              raise ValueError("Unexpected non-EOL byte change")
+
+          for raw, actual, expected in [
+              (b"a\nb\n", b"a\nb\n", "exact"),
+              (b"a\nb\n", b"a\r\nb\r\n", "crlf-only"),
+              (b"a\r\nb\r\n", b"a\nb\n", "lf-only"),
+              (b"\xff\n", b"\xff\n", "exact"),
+          ]:
+              if checkout_relation(raw, actual) != expected:
+                  raise SystemExit("Fixture relation positive control failed.")
+          try:
+              checkout_relation(b"a\n", b"b\r\n")
+          except ValueError:
+              print("STEP_FIXTURE_NON_EOL_NEGATIVE_CONTROL_PASS")
+          else:
+              raise SystemExit("Fixture relation accepted non-EOL byte change.")
+
+          fixture_inventory = []
+          for path in sorted(fixture_paths):
+              attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
+              if path != fixture and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+                  raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
+              raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
+              raw = git("cat-file", "blob", raw_id)
+              if git("hash-object", "--stdin", data=raw).decode().strip() != raw_id:
+                  raise SystemExit(f"Git blob identity mismatch: {path}")
+              actual = pathlib.Path(path).read_bytes()
+              row = {
+                  "path": path, "git_blob_id": raw_id,
+                  "blob_bytes": len(raw), "blob_sha256": sha(raw),
+                  "checkout_bytes": len(actual), "checkout_sha256": sha(actual),
+                  "checkout_relation": checkout_relation(raw, actual),
+                  "attributes": attrs_for_path,
+              }
+              fixture_inventory.append(row)
+              print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
+          if len(fixture_inventory) != 20:
+              raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
+          print("STEP_FIXTURE_INVENTORY_PASS 20/20")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -427,12 +492,13 @@ jobs:
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
+              "tracked_step_fingerprint_inventory": fixture_inventory,
               "fixture_reference_paths": references.stdout.decode("utf-8").splitlines(),
           }
           output = pathlib.Path(os.environ["RUNNER_TEMP"], "step-source-audit")
           output.mkdir(exist_ok=True)
           (output / "source-audit.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths")}, indent=2))
+          print(json.dumps({k: v for k, v in evidence.items() if k not in ("tracked_step_paths", "fixture_reference_paths", "tracked_step_fingerprint_inventory")}, indent=2))
           print(f"STEP_SOURCE_AUDIT_PASS: {len(fixture_paths)} tracked STEP paths; reviewed raw blob = checkout = renderer pin; CRLF rejected")
           PY
           git diff --exit-code
@@ -452,16 +518,47 @@ jobs:
           project=MPC.StepMesh.Probe.Tests.csproj
           dotnet restore "$project"
           dotnet build "$project" -c Release --no-restore --warnaserror
-          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
+          export MPC_STEP_MESH_EVIDENCE_DIR="$RUNNER_TEMP/step-source-audit"
+          dotnet test "$project" -c Release --no-build --no-restore --filter 'FullyQualifiedName~T001_LineEndingsPreserveGuardedGeometry|FullyQualifiedName~T001_GuardedCanonicalSolidProducesMillimetreRenderMesh' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=source-audit.trx' --results-directory "$RUNNER_TEMP"
           python - <<'PY'
+          import hashlib
+          import json
           import os
           import pathlib
+          import re
+          import struct
           import xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"], "source-audit.trx")).getroot()
           counters = root.find(".//{*}Counters")
-          if counters is None or any(counters.get(key) != "1" for key in ("total", "executed", "passed")):
-              raise SystemExit("Expected exactly one executed and passed equivalence test.")
+          if counters is None or any(counters.get(key) != "2" for key in ("total", "executed", "passed")):
+              raise SystemExit("Expected both isolated evidence and equivalence tests.")
+          for name in ("T001_LineEndingsPreserveGuardedGeometry", "T001_GuardedCanonicalSolidProducesMillimetreRenderMesh"):
+              results = [r for r in root.findall(".//{*}UnitTestResult") if (r.get("testName") or "").split(".")[-1] == name]
+              if len(results) != 1 or results[0].get("outcome") != "Passed":
+                  raise SystemExit(f"Missing passed test: {name}")
+          evidence = pathlib.Path(os.environ["MPC_STEP_MESH_EVIDENCE_DIR"], "t001-step-mesh.json")
+          data = json.loads(evidence.read_bytes())
+          if data.get("SchemaVersion") != 2 or data.get("MeshContentFingerprintVersion") != 1 or not re.fullmatch(r"[0-9A-F]{64}", data.get("MeshContentSha256", "")):
+              raise SystemExit("Missing mesh content identity.")
+          # Independent binary encoding oracle: do not merely trust producer/consumer agreement.
+          domain = b"MPC.OrderedMeshContent"
+          encoded = bytearray([len(domain)]) + domain + struct.pack("<iii", 1, 2, 1)
+          if data["LengthUnit"] != "Millimetre" or data["Frame"] != "RightHandedZUp":
+              raise SystemExit("Unexpected mesh unit/frame.")
+          for field in ("Positions", "TriangleIndices", "Normals", "FaceIndices"):
+              values = data[field]
+              encoded.extend(struct.pack("<i", len(values)))
+              for value in values:
+                  if field in ("Positions", "Normals"):
+                      encoded.extend(struct.pack("<ddd", *(0.0 if value[axis] == 0 else value[axis] for axis in ("X", "Y", "Z"))))
+                  else:
+                      encoded.extend(struct.pack("<i", value))
+          if hashlib.sha256(encoded).hexdigest().upper() != data["MeshContentSha256"]:
+              raise SystemExit("Independent mesh content fingerprint mismatch.")
+          print("STEP_MESH_CONTENT_ORACLE_PASS")
           print("STEP_EOL_EQUIVALENCE_TEST_PASS 1/1")
+          print("STEP_MESH_CONTENT_SHA256 " + data["MeshContentSha256"])
+          print("STEP_MESH_TRANSFER_SHA256 " + hashlib.sha256(evidence.read_bytes()).hexdigest().upper())
           PY
           git diff --check
           test -z "$(git status --porcelain)"
@@ -472,4 +569,156 @@ jobs:
           name: mpc-step-source-audit-${{ matrix.os }}
           path: ${{ runner.temp }}/step-source-audit/
           if-no-files-found: error
+          retention-days: 30
+  viewer-foundation:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/MPC.Viewer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build and publish standalone Viewer with reviewed package versions
+        run: |
+          $expected = (Get-Content ../global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Unexpected SDK: $actual" }
+          dotnet restore MPC.Viewer.csproj --source https://api.nuget.org/v3/index.json --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          if ($LASTEXITCODE -ne 0) { throw "Viewer restore or package audit failed." }
+          dotnet build MPC.Viewer.csproj -c Release --no-restore --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build failed." }
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          if (Test-Path $publish) { throw "Expected clean publish destination." }
+          dotnet publish MPC.Viewer.csproj -c Release --no-restore --self-contained false -p:UseAppHost=false --warnaserror -o $publish
+          if ($LASTEXITCODE -ne 0) { throw "Viewer publish failed." }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build changed tracked files." }
+      - name: Verify resolved Viewer and presentation dependencies
+        run: |
+          python ./Verify-ViewerDependencies.py
+          if ($LASTEXITCODE -ne 0) { throw "Viewer dependency boundary drifted." }
+      - name: Observe and close actual standalone Viewer
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $log = Join-Path $env:RUNNER_TEMP "viewer-foundation.log"
+          # Run the published assembly, not an experiment binary or STEP evidence.
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-smoke | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer runtime or disposal failed." }
+          foreach ($marker in @("VIEWER_EMPTY_FRAME_PASS", "VIEWER_MESH_FRAME_PASS triangles=1", "VIEWER_CLEARED_FRAME_PASS triangles=0", "VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer runtime changed worktree." }
+      - name: Open actual STEP files through standalone Viewer
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $pocket = Join-Path $golden "T101_BASIC_POCKET.step"
+          $log = Join-Path $evidence "viewer-step.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $cylinder $pocket $evidence | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Standalone STEP runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS cylinder triangles=0", "VIEWER_STEP_REJECTION_PASS pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_STEP_SMOKE_PASS loaded=2 rejected=2 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate STEP evidence: $marker" }
+          }
+          if (-not (Test-Path (Join-Path $evidence "viewer-t001.png") -PathType Leaf)) { throw "Missing Viewer image." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer STEP runtime changed worktree." }
+      - name: Verify Viewer cancellation, supersession and close drain
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-lifecycle.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-lifecycle-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer lifecycle runtime failed." }
+          foreach ($marker in @("VIEWER_DISPATCHER_HEARTBEAT_PASS ticks=3 interval_ms=100", "VIEWER_LATEST_REQUEST_PASS submitted=3 producers=2 stale_previews=0", "VIEWER_CANCEL_PASS stale_previews=0 triangles=0", "VIEWER_CANCEL_RECOVERY_PASS triangles=12", "VIEWER_CLOSE_DRAIN_PASS producers=5 outstanding=0 late_previews=0", "VIEWER_LIFECYCLE_SMOKE_PASS disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate lifecycle evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer lifecycle changed worktree." }
+      - name: Measure twenty Viewer load and clear cycles
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-stress.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-stress-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer stress runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          for ($i = 1; $i -le 20; $i++) {
+            $cycle = "{0:D2}" -f $i
+            foreach ($marker in @("VIEWER_STRESS_LOAD_PASS cycle=$cycle triangles=12 source=$hash", "VIEWER_STRESS_CLEAR_PASS cycle=$cycle triangles=0 slot=1 outstanding=0")) {
+              if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate stress evidence: $marker" }
+            }
+          }
+          foreach ($i in @(0, 5, 10, 15, 20)) {
+            $cycle = "{0:D2}" -f $i
+            if (@(Select-String -Path $log -Pattern "^VIEWER_STRESS_SAMPLE cycle=$cycle managed_bytes=[1-9][0-9]* private_bytes=[1-9][0-9]* working_set_bytes=[1-9][0-9]* handles=[1-9][0-9]*$").Count -ne 1) { throw "Missing or invalid resource sample: $cycle" }
+          }
+          foreach ($marker in @("VIEWER_STRESS_CLOSE_PASS cycles=20 outstanding=0", "VIEWER_STRESS_SMOKE_PASS cycles=20 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate close evidence: $marker" }
+          }
+          foreach ($prefix in @("VIEWER_STRESS_LOAD_PASS", "VIEWER_STRESS_CLEAR_PASS")) {
+            if (@(Select-String -Path $log -SimpleMatch $prefix).Count -ne 20) { throw "Unexpected stress cycle count: $prefix" }
+          }
+          if (@(Select-String -Path $log -SimpleMatch "VIEWER_STRESS_SAMPLE").Count -ne 5) { throw "Unexpected resource sample count." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer stress changed worktree." }
+      - name: Verify Viewer file I/O and unexpected error recovery
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $missing = Join-Path $evidence "absent-file.step"
+          if (Test-Path $missing) { throw "Expected absent STEP input." }
+          $log = Join-Path $evidence "viewer-error.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-error-smoke $prism $missing | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer error runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_ERROR_PATH_PASS code=VIEWER_FILE_IO triangles=0 outstanding=0 safe_message=1", "VIEWER_ERROR_PATH_PASS code=VIEWER_UNEXPECTED triangles=0 outstanding=0 safe_message=1", "VIEWER_ERROR_RECOVERY_PASS kind=file_io triangles=12 source=$hash", "VIEWER_ERROR_RECOVERY_PASS kind=unexpected triangles=12 source=$hash", "VIEWER_ERROR_SMOKE_PASS errors=2 recoveries=2 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate error evidence: $marker" }
+          }
+          if (Test-Path $missing) { throw "Missing input was unexpectedly created." }
+          if (Select-String -Path $log -SimpleMatch "UNEXPECTED_INTERNAL_DETAIL_DO_NOT_DISPLAY") { throw "Raw exception detail exposed." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer error test changed worktree." }
+      - name: Preserve Viewer STEP evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-step-evidence
+          path: ${{ runner.temp }}/viewer-step-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Preserve Viewer smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-foundation-evidence
+          path: ${{ runner.temp }}/viewer-foundation.log
+          if-no-files-found: warn
           retention-days: 30

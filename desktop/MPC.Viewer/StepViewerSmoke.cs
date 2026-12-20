@@ -1,0 +1,102 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using HelixToolkit.Wpf.SharpDX;
+using MPC.Viewer.Presentation;
+
+namespace MPC.Viewer;
+
+// CI-only orchestration. Uses exactly the same asynchronous file-loading
+// action as the Open STEP button. No mesh JSON or prebuilt geometry input.
+internal sealed class StepViewerSmoke(string prism, string cylinder, string pocket, string evidenceDirectory)
+{
+    private int phase;
+    private int previousFrame;
+    private Task? pending;
+    internal int Phase => phase;
+
+    internal bool Advance(ViewerWindow window, Viewport3DX viewport, int frames, int? triangles)
+    {
+        if (phase == 0)
+        {
+            if (triangles == 0 && !window.IsMeshVisible && window.ViewModel.State == ViewerState.Ready)
+                Begin(window, prism, frames);
+            return false;
+        }
+
+        if (pending is not { IsCompleted: true } finished)
+            return false;
+        finished.GetAwaiter().GetResult();
+        if (frames <= previousFrame)
+            return false;
+
+        if (phase is 1 or 3)
+        {
+            if (window.ViewModel.State != ViewerState.PreviewVisible || window.LastSourceFingerprint is null)
+                throw new InvalidOperationException("VIEWER_STEP_EXPECTED_PREVIEW");
+            if (triangles != 12 || !window.IsMeshVisible || !window.IsMeshRenderable)
+                return false;
+            string label = phase == 1 ? "first" : "reload";
+            Console.WriteLine($"VIEWER_REAL_STEP_FRAME_PASS {label} triangles=12 source={window.LastSourceFingerprint}");
+            if (phase == 1)
+                Capture(viewport, evidenceDirectory);
+            Begin(window, phase == 1 ? cylinder : pocket, frames);
+            return false;
+        }
+
+        if (window.ViewModel.State != ViewerState.LoadFailed ||
+            window.LastDiagnosticCode != "MESH_UNSUPPORTED_PLANAR_SOLID" ||
+            window.LastSourceFingerprint is not null || window.IsMeshVisible)
+            throw new InvalidOperationException("VIEWER_STEP_EXPECTED_REJECTION");
+        if (triangles != 0)
+            return false;
+        Console.WriteLine($"VIEWER_STEP_REJECTION_PASS {(phase == 2 ? "cylinder" : "pocket")} triangles=0");
+        if (phase == 4)
+            return true;
+        Begin(window, prism, frames);
+        return false;
+    }
+
+    private void Begin(ViewerWindow window, string path, int frames)
+    {
+        previousFrame = frames;
+        phase++;
+        pending = window.LoadStepAsync(path);
+    }
+
+    private static void Capture(Viewport3DX viewport, string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var bitmap = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(viewport)
+            ?? throw new InvalidOperationException("VIEWER_STEP_CAPTURE_MISSING");
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        int width = converted.PixelWidth, height = converted.PixelHeight;
+        if (width < 100 || height < 100)
+            throw new InvalidOperationException("VIEWER_STEP_CAPTURE_SIZE");
+        int stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        converted.CopyPixels(pixels, stride, 0);
+        int blue = 0, center = 0;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = y * stride + x * 4;
+            if (pixels[i] > 45 && pixels[i] > pixels[i + 1] + 30 && pixels[i] > pixels[i + 2] + 30)
+            {
+                blue++;
+                if (x >= width / 4 && x < 3 * width / 4 && y >= height / 4 && y < 3 * height / 4)
+                    center++;
+            }
+        }
+        long total = (long)width * height;
+        if (blue < total / 100 || center < total / 200)
+            throw new InvalidOperationException("VIEWER_STEP_CAPTURE_NO_MODEL");
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(Path.Combine(directory, "viewer-t001.png"));
+        encoder.Save(file);
+        Console.WriteLine($"VIEWER_STEP_IMAGE_PASS width={width} height={height} blue={blue} center={center}");
+    }
+}
