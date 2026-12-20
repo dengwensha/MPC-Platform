@@ -8,11 +8,13 @@ using MPC.Viewer.Presentation;
 
 namespace MPC.Viewer;
 
-// CI only: 20 real STEP import/rejection pairs on the same viewport.
+// Smoke/measurement modes: real STEP import/rejection pairs on the same viewport.
 // Resource counters are observations, not a leak verdict or a product limit.
 internal sealed class ViewerStressSmoke
 {
-    private const int Cycles = 20;
+    private readonly int targetCycles;
+    private readonly bool extended;
+    private Task? samplePending;
     private readonly string prism;
     private readonly string cylinder;
     private readonly string expectedHash;
@@ -23,8 +25,10 @@ internal sealed class ViewerStressSmoke
     private int phase;
     internal int Phase => phase;
 
-    internal ViewerStressSmoke(string prism, string cylinder)
+    internal ViewerStressSmoke(string prism, string cylinder, bool extended = false)
     {
+        this.extended = extended;
+        targetCycles = extended ? 200 : 20;
         this.prism = prism;
         this.cylinder = cylinder;
         expectedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(prism)));
@@ -41,7 +45,31 @@ internal sealed class ViewerStressSmoke
             slot = initial;
             CheckSlot(viewport);
             Require(slot!.Geometry is null && !window.IsMeshVisible, "INITIAL_EMPTY");
+            if (extended)
+            {
+                BeginSample();
+                return false;
+            }
             Measure(0);
+            Begin(window, prism, frames);
+            phase = 1;
+            return false;
+        }
+
+        if (phase == 4)
+        {
+            if (samplePending is not { IsCompleted: true } sampled)
+                return false;
+            sampled.GetAwaiter().GetResult();
+            CheckSlot(viewport);
+            Require(window.OutstandingLoads == 0 && slot!.Geometry is null && !window.IsMeshVisible && triangles == 0,
+                "SAMPLE_NOT_QUIESCENT");
+            samplePending = null;
+            if (cycles == targetCycles)
+            {
+                phase = 3;
+                return true;
+            }
             Begin(window, prism, frames);
             phase = 1;
             return false;
@@ -80,9 +108,14 @@ internal sealed class ViewerStressSmoke
             return false;
         cycles++;
         Console.WriteLine($"VIEWER_STRESS_CLEAR_PASS cycle={cycles:D2} triangles=0 slot=1 outstanding=0");
-        if (cycles % 5 == 0)
+        if (extended && cycles % 10 == 0)
+        {
+            BeginSample();
+            return false;
+        }
+        if (!extended && cycles % 5 == 0)
             Measure(cycles);
-        if (cycles == Cycles)
+        if (cycles == targetCycles)
         {
             phase = 3;
             return true;
@@ -94,12 +127,12 @@ internal sealed class ViewerStressSmoke
 
     internal void VerifyClosed(ViewerWindow window)
     {
-        Require(phase == 3 && cycles == Cycles && window.IsClosing &&
+        Require(phase == 3 && cycles == targetCycles && samplePending is null && window.IsClosing &&
             window.OutstandingLoads == 0 && pending is { IsCompletedSuccessfully: true },
             "CLOSE");
         slot = null;
         pending = null;
-        Console.WriteLine("VIEWER_STRESS_CLOSE_PASS cycles=20 outstanding=0");
+        Console.WriteLine($"VIEWER_STRESS_CLOSE_PASS cycles={targetCycles} outstanding=0");
     }
 
     private void Begin(ViewerWindow window, string path, int frames)
@@ -111,6 +144,30 @@ internal sealed class ViewerStressSmoke
     private void CheckSlot(Viewport3DX viewport)
     {
         Require(viewport.Items.Count == 3 && ReferenceEquals(viewport.Items[2], slot), "SLOT_CHANGED");
+    }
+
+    private void BeginSample()
+    {
+        // No new load until this observation is finished. Keep forced GC and
+        // finalizer waiting off the dispatcher, so rendering can drain.
+        Require(samplePending is null, "SAMPLE_OVERLAP");
+        int cycle = cycles;
+        samplePending = Task.Run(() => MeasureAfterCollection(cycle));
+        phase = 4;
+    }
+
+    private static void MeasureAfterCollection(int cycle)
+    {
+        // Diagnostic mode only: this changes GC behavior and is not a normal
+        // interaction latency or continuous-memory benchmark.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        using var process = Process.GetCurrentProcess();
+        process.Refresh();
+        string stage = cycle < 20 ? "warmup" : cycle == 20 ? "baseline" : "measurement";
+        Console.WriteLine($"VIEWER_RESOURCE_SAMPLE cycle={cycle:D3} stage={stage} managed_bytes={GC.GetTotalMemory(false)} " +
+            $"private_bytes={process.PrivateMemorySize64} working_set_bytes={process.WorkingSet64} handles={process.HandleCount}");
     }
 
     private static void Measure(int cycle)

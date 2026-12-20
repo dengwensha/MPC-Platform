@@ -24,7 +24,8 @@ internal static class Program
         bool lifecycleSmoke = args.Length == 3 && args[0] == "--viewer-lifecycle-smoke";
         bool stressSmoke = args.Length == 3 && args[0] == "--viewer-stress-smoke";
         bool errorSmoke = args.Length == 3 && args[0] == "--viewer-error-smoke";
-        if (args.Length != 0 && !smoke && !stepSmoke && !lifecycleSmoke && !stressSmoke && !errorSmoke)
+        bool resourceSmoke = args.Length == 3 && args[0] == "--viewer-resource-smoke";
+        if (args.Length != 0 && !smoke && !stepSmoke && !lifecycleSmoke && !stressSmoke && !errorSmoke && !resourceSmoke)
         {
             Console.Error.WriteLine("VIEWER_UNSUPPORTED_ARGUMENT");
             return 2;
@@ -36,8 +37,8 @@ internal static class Program
         {
             int code = Run(smoke, stepSmoke ? new StepViewerSmoke(args[1], args[2], args[3], args[4]) : null,
                 lifecycleSmoke ? new ViewerLifecycleSmoke(args[1], args[2]) : null,
-                stressSmoke ? new ViewerStressSmoke(args[1], args[2]) : null,
-                errorSmoke ? new ViewerErrorSmoke(args[1], args[2]) : null);
+                stressSmoke || resourceSmoke ? new ViewerStressSmoke(args[1], args[2], resourceSmoke) : null,
+                errorSmoke ? new ViewerErrorSmoke(args[1], args[2]) : null, resourceSmoke);
             if (smoke && code == 0)
                 Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
             if (stepSmoke && code == 0)
@@ -46,6 +47,8 @@ internal static class Program
                 Console.WriteLine("VIEWER_LIFECYCLE_SMOKE_PASS disposed=1");
             if (stressSmoke && code == 0)
                 Console.WriteLine("VIEWER_STRESS_SMOKE_PASS cycles=20 disposed=1");
+            if (resourceSmoke && code == 0)
+                Console.WriteLine("VIEWER_RESOURCE_SMOKE_PASS cycles=200 samples=21 disposed=1");
             if (errorSmoke && code == 0)
                 Console.WriteLine("VIEWER_ERROR_SMOKE_PASS errors=2 recoveries=2 disposed=1");
             return code;
@@ -53,14 +56,14 @@ internal static class Program
         catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
         {
             Console.Error.WriteLine("VIEWER_START_OR_LIFETIME_FAILED " + error.GetType().Name);
-            if ((stepSmoke || lifecycleSmoke || stressSmoke || errorSmoke) && error is InvalidOperationException && error.Message.StartsWith("VIEWER_", StringComparison.Ordinal))
+            if ((stepSmoke || lifecycleSmoke || stressSmoke || errorSmoke || resourceSmoke) && error is InvalidOperationException && error.Message.StartsWith("VIEWER_", StringComparison.Ordinal))
                 Console.Error.WriteLine(error.Message);
             return 1;
         }
     }
 
     private static int Run(bool smoke, StepViewerSmoke? stepSmoke, ViewerLifecycleSmoke? lifecycleSmoke,
-        ViewerStressSmoke? stressSmoke, ViewerErrorSmoke? errorSmoke)
+        ViewerStressSmoke? stressSmoke, ViewerErrorSmoke? errorSmoke, bool resourceSmoke)
     {
         bool automatic = smoke || stepSmoke is not null || lifecycleSmoke is not null || stressSmoke is not null || errorSmoke is not null;
         var app = new global::System.Windows.Application();
@@ -124,6 +127,8 @@ internal static class Program
                 {
                     ready = true;
                     window.ViewModel.UpdateState(ViewerState.Ready);
+                    if (resourceSmoke)
+                        Console.WriteLine($"VIEWER_RESOURCE_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
                 }
 
                 if (stepSmoke is not null && stepSmoke.Advance(window, viewport, observed, host.RenderStatistics?.NumTriangles))
@@ -190,7 +195,7 @@ internal static class Program
                 }
             }
 
-            if (!completed && elapsed.ElapsedMilliseconds >= (stressSmoke is not null ? 120000 : stepSmoke is null && lifecycleSmoke is null && errorSmoke is null ? 30000 : 60000) && (automatic || !ready))
+            if (!completed && elapsed.ElapsedMilliseconds >= (resourceSmoke ? 300000 : stressSmoke is not null ? 120000 : stepSmoke is null && lifecycleSmoke is null && errorSmoke is null ? 30000 : 60000) && (automatic || !ready))
             {
                 timer.Stop();
                 window.StopForRenderFailure();

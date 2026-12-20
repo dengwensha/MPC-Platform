@@ -706,6 +706,194 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer error test changed worktree." }
+      - name: Collect Viewer 200-cycle resource baseline
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-resource.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-resource-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer resource measurement failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          for ($i = 1; $i -le 200; $i++) {
+            $cycle = "{0:D2}" -f $i
+            foreach ($marker in @("VIEWER_STRESS_LOAD_PASS cycle=$cycle triangles=12 source=$hash", "VIEWER_STRESS_CLEAR_PASS cycle=$cycle triangles=0 slot=1 outstanding=0")) {
+              if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate resource cycle: $marker" }
+            }
+          }
+          foreach ($prefix in @("VIEWER_STRESS_LOAD_PASS", "VIEWER_STRESS_CLEAR_PASS")) {
+            if (@(Select-String -Path $log -SimpleMatch $prefix).Count -ne 200) { throw "Unexpected resource cycle count: $prefix" }
+          }
+          for ($i = 0; $i -le 200; $i += 10) {
+            $cycle = "{0:D3}" -f $i
+            $stage = if ($i -lt 20) { "warmup" } elseif ($i -eq 20) { "baseline" } else { "measurement" }
+            $pattern = "^VIEWER_RESOURCE_SAMPLE cycle=$cycle stage=$stage managed_bytes=[1-9][0-9]* private_bytes=[1-9][0-9]* working_set_bytes=[1-9][0-9]* handles=[1-9][0-9]*$"
+            if (@(Select-String -Path $log -Pattern $pattern).Count -ne 1) { throw "Missing or invalid resource sample: $cycle" }
+          }
+          if (@(Select-String -Path $log -SimpleMatch "VIEWER_RESOURCE_SAMPLE").Count -ne 21) { throw "Unexpected sample count." }
+          if (@(Select-String -Path $log -Pattern "^VIEWER_RESOURCE_ENV driver=\S+ runtime=\S+ process64=True logical_processors=[1-9][0-9]*$").Count -ne 1) { throw "Missing resource environment." }
+          foreach ($marker in @("VIEWER_STRESS_CLOSE_PASS cycles=200 outstanding=0", "VIEWER_RESOURCE_SMOKE_PASS cycles=200 samples=21 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing resource close evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer resource measurement changed worktree." }
+      - name: Enforce provisional WARP resource regression guardrails
+        run: |
+          $ErrorActionPreference = "Stop"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $log = Join-Path $evidence "viewer-resource.log"
+          $report = Join-Path $evidence "viewer-resource-guardrails.log"
+          # PV01-A01/A02: two 200-cycle WARP runs on 3a5e998. These are
+          # diagnostic regression limits, NOT product memory or GPU budgets.
+          # Compare every post-warmup sample to cycle 020 and to an absolute
+          # ceiling (to catch a shifted baseline). Allow host/GC variability.
+          $budgets = @(
+            @{ Name = "managed_bytes"; Growth = 1MB; Ceiling = 8MB },
+            @{ Name = "private_bytes"; Growth = 32MB; Ceiling = 128MB },
+            @{ Name = "working_set_bytes"; Growth = 48MB; Ceiling = 256MB },
+            @{ Name = "handles"; Growth = 16; Ceiling = 800 }
+          )
+          function Test-ResourceLimit([long]$Baseline, [long]$Peak, [long]$Growth, [long]$Ceiling) {
+            return (($Peak - $Baseline) -le $Growth -and $Peak -le $Ceiling)
+          }
+          # Negative controls: each bound is exercised independently, and
+          # exact-boundary values must pass. A high baseline must not bypass
+          # the ceiling. These tests run before the real measurements.
+          foreach ($budget in $budgets) {
+            $growth = [long]$budget.Growth
+            $ceiling = [long]$budget.Ceiling
+            if ($ceiling -le ($growth + 1)) { throw "Invalid guardrail: $($budget.Name)" }
+            if (-not (Test-ResourceLimit 1 (1 + $growth) $growth $ceiling)) { throw "Growth boundary rejected: $($budget.Name)" }
+            if (Test-ResourceLimit 1 (2 + $growth) $growth $ceiling) { throw "Growth negative control not rejected: $($budget.Name)" }
+            if (-not (Test-ResourceLimit $ceiling $ceiling $growth $ceiling)) { throw "Ceiling boundary rejected: $($budget.Name)" }
+            if (Test-ResourceLimit ($ceiling + 1) ($ceiling + 1) $growth $ceiling) { throw "Ceiling negative control not rejected: $($budget.Name)" }
+          }
+          "VIEWER_GUARDRAIL_SELFTEST_PASS controls=16" | Tee-Object -FilePath $report
+          if (@(Select-String -Path $log -Pattern "^VIEWER_RESOURCE_ENV driver=Warp runtime=\S+ process64=True logical_processors=[1-9][0-9]*$").Count -ne 1) {
+            throw "Resource guardrails calibrated on WARP only; environment is not comparable."
+          }
+          $pattern = "^VIEWER_RESOURCE_SAMPLE cycle=(?<cycle>[0-9]{3}) stage=(?<stage>\w+) managed_bytes=(?<managed_bytes>[1-9][0-9]*) private_bytes=(?<private_bytes>[1-9][0-9]*) working_set_bytes=(?<working_set_bytes>[1-9][0-9]*) handles=(?<handles>[1-9][0-9]*)$"
+          $samples = @(foreach ($line in Get-Content -LiteralPath $log) {
+            $match = [regex]::Match($line, $pattern)
+            if ($match.Success -and [int]$match.Groups["cycle"].Value -ge 20) {
+              $sample = @{ cycle = [int]$match.Groups["cycle"].Value }
+              foreach ($budget in $budgets) { $sample[$budget.Name] = [long]$match.Groups[$budget.Name].Value }
+              $sample
+            }
+          })
+          $samples = @($samples | Sort-Object { $_.cycle })
+          if ($samples.Count -ne 19) { throw "Expected 19 post-warmup samples." }
+          for ($i = 0; $i -lt 19; $i++) {
+            if ($samples[$i].cycle -ne (20 + 10 * $i)) { throw "Unexpected post-warmup sample cycle." }
+          }
+          $failures = @()
+          foreach ($budget in $budgets) {
+            $name = $budget.Name
+            $baseline = [long]$samples[0][$name]
+            $endpoint = [long]$samples[-1][$name]
+            $peak = [long](($samples | ForEach-Object { $_[$name] } | Measure-Object -Maximum).Maximum)
+            $delta = $peak - $baseline
+            $pass = Test-ResourceLimit $baseline $peak $budget.Growth $budget.Ceiling
+            "VIEWER_GUARDRAIL metric=$name baseline=$baseline endpoint=$endpoint peak=$peak peak_growth=$delta growth_limit=$($budget.Growth) ceiling=$($budget.Ceiling) pass=$pass" | Tee-Object -FilePath $report -Append
+            if (-not $pass) { $failures += $name }
+          }
+          if ($failures.Count -gt 0) { throw "WARP resource regression guardrail exceeded: $($failures -join ', ')" }
+          "VIEWER_GUARDRAIL_PASS metrics=4 samples=19" | Tee-Object -FilePath $report -Append
+      - name: Prepare internal physical GPU validation package
+        run: |
+          $ErrorActionPreference = "Stop"
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $package = Join-Path $env:RUNNER_TEMP "viewer-physical-validation"
+          $app = Join-Path $package "app"
+          $fixtures = Join-Path $package "fixtures"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          if (Test-Path $package) { throw "Expected clean physical package path." }
+          New-Item -ItemType Directory -Path $app, $fixtures | Out-Null
+          Get-ChildItem -LiteralPath $publish -Force | Copy-Item -Destination $app -Recurse -Force
+          foreach ($name in @("MPC.Viewer.dll", "MPC.Viewer.deps.json", "MPC.Viewer.runtimeconfig.json")) {
+            if (-not (Test-Path (Join-Path $app $name) -PathType Leaf)) { throw "Missing published component: $name" }
+          }
+          $sourceFiles = @(Get-ChildItem -LiteralPath $publish -Recurse -File -Force)
+          $copiedFiles = @(Get-ChildItem -LiteralPath $app -Recurse -File -Force)
+          if ($sourceFiles.Count -ne $copiedFiles.Count) { throw "Publish copy count mismatch." }
+          foreach ($file in $sourceFiles) {
+            $relative = [IO.Path]::GetRelativePath($publish, $file.FullName)
+            $copy = Join-Path $app $relative
+            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+              throw "Publish copy mismatch: $relative"
+            }
+          }
+          foreach ($name in @("T001_PRISM.step", "T003_CYLINDER.step", "T101_BASIC_POCKET.step")) {
+            $source = Join-Path $golden $name
+            $target = Join-Path $fixtures $name
+            Copy-Item -LiteralPath $source -Destination $target
+            if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+              throw "Fixture copy mismatch: $name"
+            }
+          }
+          @'
+          MPC Viewer — internal prototype physical GPU test only
+          NOT an installer, production release or distribution/license approval.
+          Use a trusted Windows x64 machine with .NET 10 Desktop Runtime already installed.
+          Extract the complete artifact to a new folder and open PowerShell there.
+          No administrator rights, SDK, SOLIDWORKS or repository checkout needed.
+          Do not run unknown STEP files; only the included trusted fixtures are in scope.
+
+          1. Check prerequisites and provenance:
+             dotnet --list-runtimes
+             Get-Content ./manifest.json
+             $m = Get-Content ./manifest.json -Raw | ConvertFrom-Json
+             foreach ($f in $m.files) { if ((Get-FileHash -LiteralPath $f.path).Hash -ne $f.sha256) { throw "Hash mismatch: $($f.path)" } }
+             Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
+          2. Create a fresh evidence folder outside the extracted package.
+             $ev = Join-Path (Split-Path -Parent (Get-Location).Path) ("mpc-hardware-evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
+             New-Item -ItemType Directory -Path $ev | Out-Null
+             dotnet ./app/MPC.Viewer.dll --viewer-step-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER.step ./fixtures/T101_BASIC_POCKET.step $ev 2>&1 | Tee-Object (Join-Path $ev "step.log")
+             if ($LASTEXITCODE -ne 0) { throw "STEP smoke failed" }
+             dotnet ./app/MPC.Viewer.dll --viewer-resource-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER.step 2>&1 | Tee-Object (Join-Path $ev "resource.log")
+             if ($LASTEXITCODE -ne 0) { throw "Resource smoke failed" }
+          3. Launch with no arguments: dotnet ./app/MPC.Viewer.dll
+             Open T001, inspect orientation and orbit/pan/zoom, then open T003 and T101.
+             Check understandable rejection, empty old scene, reload T001, close cleanly.
+             Record results and a screenshot. Save GPU model/driver, OS and runtime with logs.
+          4. Acceptance: correct real T001 frame (12 triangles), two expected rejections,
+             200 resource cycles, 21 samples, outstanding=0, disposed=1, and actual
+             VIEWER_RESOURCE_ENV driver=Hardware. WARP is not hardware evidence.
+             GPU inventory alone is not proof of the active adapter; record which
+             device Windows attributes to the Viewer when multiple GPUs exist.
+             The WARP-specific A03 resource limits are not hardware product limits.
+             Record failures as observed, do not weaken gates or change machine settings.
+          '@ | Set-Content -LiteralPath (Join-Path $package "README.txt") -Encoding utf8
+          $checkout = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $checkout -notmatch "^[0-9a-f]{40}$") { throw "Missing checkout SHA." }
+          $files = @(Get-ChildItem -LiteralPath $package -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+            @{ path = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          })
+          $manifest = [ordered]@{
+            schema = 1
+            purpose = "internal physical GPU prototype validation only"
+            checkout_sha = $checkout
+            candidate_sha = "${{ github.event.pull_request.head.sha }}"
+            run_id = $env:GITHUB_RUN_ID
+            run_attempt = $env:GITHUB_RUN_ATTEMPT
+            framework = "net10.0-windows framework-dependent"
+            files = $files
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package "manifest.json") -Encoding utf8
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Physical validation package changed worktree." }
+          "VIEWER_PHYSICAL_PACKAGE_PASS publish_files=$($copiedFiles.Count) fixtures=3 manifest_files=$($files.Count) checkout=$checkout"
+      - name: Upload internal physical GPU validation package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-physical-validation-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/viewer-physical-validation/
+          if-no-files-found: error
+          retention-days: 7
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
