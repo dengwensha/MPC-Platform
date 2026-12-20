@@ -110,7 +110,7 @@ public sealed class BoundedContourTriangulatorTests(ITestOutputHelper output)
     // Independent fixture oracle: polygon clipping of each triangle against a
     // convex rectangle and every other triangle, plus exact indexed edge counts.
     // Fixture coordinates are integral mm; 1e-7 mm² is far below fixture scale.
-    private static void AssertGeometry(ContourPoint[] outer, ContourPoint[] hole, int[] ix,
+    internal static void AssertGeometry(ContourPoint[] outer, ContourPoint[] hole, int[] ix,
         double expectedArea, ContourPoint[] bounds, ContourPoint[] excluded)
     {
         var p = outer.Concat(hole).ToArray();
