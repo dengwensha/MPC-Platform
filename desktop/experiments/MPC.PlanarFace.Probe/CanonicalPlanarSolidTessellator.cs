@@ -113,6 +113,32 @@ internal static class CanonicalPlanarSolidTessellator
             associations.ToArray()),Array.AsReadOnly(ids));
     }
 
+    // Called ONLY after Create has successfully validated the same canonical
+    // shell. Compare the triangles against an independent grid decomposition;
+    // no second import, coordinate mutation, or partial mesh publication.
+    internal static void VerifyOrthogonal(Solid solid, MeshSnapshot mesh, CancellationToken cancellationToken)
+    {
+        var audit=OrthogonalShellIntersectionAudit.CheckAfterFaceValidation(solid.OuterShell.Faces.ToArray(),
+            cancellationToken);
+        var anchor=mesh.Positions[0];
+        double area=0,volume=0;
+        for(int i=0;i<mesh.TriangleIndices.Count;i+=3)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var a=mesh.Positions[mesh.TriangleIndices[i]];
+            var b=mesh.Positions[mesh.TriangleIndices[i+1]];
+            var c=mesh.Positions[mesh.TriangleIndices[i+2]];
+            var cross=Cross(Sub(b,a),Sub(c,a));
+            area+=Math.Sqrt(Dot(cross,cross))/2;
+            volume+=Dot(Sub(a,anchor),Cross(Sub(b,anchor),Sub(c,anchor)))/6;
+        }
+        static bool Agrees(double actual,double expected)=>double.IsFinite(actual)&&double.IsFinite(expected)&&
+            Math.Abs(actual-expected)<=Math.Max(1e-7,Math.Abs(expected)*1e-10);
+        if(!Agrees(area,audit.Area)||!Agrees(volume,audit.SignedVolume))
+            throw new InvalidOperationException("ORTHO_MESH_MEASURE_MISMATCH");
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
     private static HashSet<int> Reach(int start,Func<int,IEnumerable<int>> neighbors)
     {
         var seen=new HashSet<int>{start};var queue=new Queue<int>();queue.Enqueue(start);

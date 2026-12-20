@@ -121,6 +121,86 @@ public sealed class CanonicalPlanarSolidProbeTests
         Assert.Equal(StepMeshContentFingerprint.Compute(old.Mesh),StepMeshContentFingerprint.Compute(current.Mesh));
     }
 
+    [Fact]
+    public void OrthogonalAdmissionUsesGeometryNotReviewedSourceBytes()
+    {
+        var pocket=Fixture("T101_BASIC_POCKET");
+        string raw=Encoding.Latin1.GetString(pocket);
+        var variants=new[]{pocket,
+            Encoding.Latin1.GetBytes(raw.Replace("\n","\r\n",StringComparison.Ordinal)),
+            Encoding.Latin1.GetBytes(raw.Replace("SwSTEP 2.0","SwSTEP 2.1",StringComparison.Ordinal))};
+        var fingerprints=new HashSet<string>();
+        string? contentHash=null;
+        foreach(var bytes in variants)
+        {
+            var result=StepMeshPreviewService.CreateOrthogonalForProbe(bytes);
+            Assert.True(result.Succeeded,result.DiagnosticCode);
+            Assert.Null(result.DiagnosticCode);
+            var preview=Assert.IsType<StepMeshPreview>(result.Preview);
+            Assert.Equal(28,preview.Mesh.TriangleCount);
+            Assert.Equal(11,preview.Faces.Count);
+            Verify(bytes,preview,25200,136000);
+            Assert.True(fingerprints.Add(preview.SourceSha256));
+            var hash=StepMeshContentFingerprint.Compute(preview.Mesh);
+            contentHash??=hash;
+            Assert.Equal(contentHash,hash);
+        }
+        var prism=Fixture("T001_PRISM");
+        var checkedPrism=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.CreateOrthogonalForProbe(prism).Preview);
+        Assert.Equal(12,checkedPrism.Mesh.TriangleCount);
+        Verify(prism,checkedPrism,23200,160000);
+    }
+
+    [Fact]
+    public void OrthogonalAdmissionRejectsCurvesBadInputAndCancellation()
+    {
+        var cylinder=StepMeshPreviewService.CreateOrthogonalForProbe(Fixture("T003_CYLINDER"));
+        Assert.Null(cylinder.Preview);
+        Assert.Equal("MESH_UNSUPPORTED_ORTHOGONAL_SOLID",cylinder.DiagnosticCode);
+        var empty=StepMeshPreviewService.CreateOrthogonalForProbe([]);
+        Assert.Null(empty.Preview);
+        Assert.Equal("GEOMETRY_CAPTURE_SIZE",empty.DiagnosticCode);
+        string source=Encoding.Latin1.GetString(Fixture("T101_BASIC_POCKET"));
+        const string original="#53 = ADVANCED_FACE ( 'NONE', ( #185, #129 ), #55, .F. ) ;";
+        Assert.Contains(original,source);
+        var bad=StepMeshPreviewService.CreateOrthogonalForProbe(Encoding.Latin1.GetBytes(
+            source.Replace(original,original.Replace(".F.",".T.",StringComparison.Ordinal),StringComparison.Ordinal)));
+        Assert.False(bad.Succeeded);
+        Assert.Null(bad.Preview);
+        Assert.False(string.IsNullOrEmpty(bad.DiagnosticCode));
+        using var cts=new CancellationTokenSource();cts.Cancel();
+        Assert.Throws<OperationCanceledException>(()=>StepMeshPreviewService.CreateOrthogonalForProbe(
+            Fixture("T101_BASIC_POCKET"),cts.Token));
+    }
+
+    [Fact]
+    public void OrthogonalGateRejectsObliqueButOtherwiseSupportedPrism()
+    {
+        // Rotate the entire source coordinate frame (all points/directions)
+        // around Z using a proper rigid rotation, not a malformed solid.
+        string source=Encoding.Latin1.GetString(Fixture("T001_PRISM"));
+        int changed=0;
+        string rotated=System.Text.RegularExpressions.Regex.Replace(source,
+            @"((?:CARTESIAN_POINT|DIRECTION)\s*\(\s*'NONE',\s*\(\s*)([-+0-9.Ee]+)\s*,\s*([-+0-9.Ee]+)\s*,\s*([-+0-9.Ee]+)",
+            match=>
+            {
+                double Read(int i)=>double.Parse(match.Groups[i].Value,System.Globalization.CultureInfo.InvariantCulture);
+                double x=Read(2),y=Read(3),z=Read(4);
+                changed++;
+                return match.Groups[1].Value+
+                    FormattableString.Invariant($"{0.6*x-0.8*y:F17}, {0.8*x+0.6*y:F17}, {z:F17}");
+            });
+        Assert.True(changed>20);
+        byte[] bytes=Encoding.Latin1.GetBytes(rotated);
+        var general=StepMeshPreviewService.CreateGeneralPlanarForProbe(bytes);
+        Assert.True(general.Succeeded,general.DiagnosticCode);
+        Assert.Equal(12,Assert.IsType<StepMeshPreview>(general.Preview).Mesh.TriangleCount);
+        var rejected=StepMeshPreviewService.CreateOrthogonalForProbe(bytes);
+        Assert.False(rejected.Succeeded);
+        Assert.Null(rejected.Preview);
+        Assert.Equal("MESH_UNSUPPORTED_ORTHOGONAL_SOLID",rejected.DiagnosticCode);
+    }
+
     private static StepMeshPreview Produce(byte[] bytes)
     {
         var result=StepMeshPreviewService.CreateGeneralPlanarForProbe(bytes);

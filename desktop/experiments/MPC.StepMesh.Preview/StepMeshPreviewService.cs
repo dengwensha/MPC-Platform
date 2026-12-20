@@ -98,8 +98,16 @@ public static class StepMeshPreviewService
         CancellationToken cancellationToken = default) =>
         CreateCore(captured, useGeneralPlanar: true, cancellationToken);
 
+    /// <summary>Headless exact orthogonal experiment. Same canonical import and
+    /// topology/face checks followed by an independent geometric grid audit.
+    /// Not a Viewer admission route or general B-Rep validity verdict.</summary>
+    public static StepMeshPreviewResult CreateOrthogonalForProbe(ReadOnlySpan<byte> captured,
+        CancellationToken cancellationToken = default) =>
+        CreateCore(captured, useGeneralPlanar: true, cancellationToken, requireOrthogonalAudit: true);
+
     private static StepMeshPreviewResult CreateCore(ReadOnlySpan<byte> captured,
-        bool useGeneralPlanar, CancellationToken cancellationToken, bool allowReviewedPocket = false)
+        bool useGeneralPlanar, CancellationToken cancellationToken, bool allowReviewedPocket = false,
+        bool requireOrthogonalAudit = false)
     {
         var imported = StepCanonicalGeometryPreviewService.ImportCaptured(captured, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -115,13 +123,17 @@ public static class StepMeshPreviewService
             produced = useGeneralPlanar
                 ? CanonicalPlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid(), cancellationToken)
                 : PlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid());
+            if (requireOrthogonalAudit)
+                CanonicalPlanarSolidTessellator.VerifyOrthogonal(geometry.Assembly.Solid, produced.Mesh, cancellationToken);
         }
         catch (ArgumentException ex) when (useGeneralPlanar
-            ? IsKnownGeneralPlanarRejection(ex) : IsKnownTessellationRejection(ex))
+            ? IsKnownGeneralPlanarRejection(ex) || (requireOrthogonalAudit && IsKnownOrthogonalRejection(ex))
+            : IsKnownTessellationRejection(ex))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return new StepMeshPreviewResult(useGeneralPlanar
-                ? "MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID" : "MESH_UNSUPPORTED_PLANAR_SOLID");
+            return new StepMeshPreviewResult(requireOrthogonalAudit
+                ? "MESH_UNSUPPORTED_ORTHOGONAL_SOLID"
+                : useGeneralPlanar ? "MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID" : "MESH_UNSUPPORTED_PLANAR_SOLID");
         }
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -159,6 +171,15 @@ public static class StepMeshPreviewService
             "CONTOUR_COLLINEAR_TURN" or "CONTOUR_DUPLICATE" or "CONTOUR_INTERSECTION" or
             "CONTOUR_HOLE_OUTSIDE" or "CONTOUR_AREA" or "CONTOUR_INCOMPLETE" or
             "CONTOUR_INCIDENCE" or "CONTOUR_COVERAGE";
+
+    private static bool IsKnownOrthogonalRejection(ArgumentException exception) =>
+        exception.GetType() == typeof(ArgumentException) && exception.Message is
+            "ORTHO_FACE_CAP" or "ORTHO_SURFACE" or "ORTHO_AXIS" or "ORTHO_FACE_SCOPE" or
+            "ORTHO_VERTEX_CAP" or "ORTHO_BOUNDARY" or "ORTHO_EDGE_AXIS" or "ORTHO_COORDINATE" or
+            "ORTHO_GRID_CAP" or "ORTHO_GRID_DIMENSION" or "ORTHO_LEVEL_SEPARATION" or "ORTHO_PATCH_CAP" or
+            "ORTHO_COPLANAR_OVERLAP" or "ORTHO_FACE_COVERAGE" or "ORTHO_EMPTY_GRID" or
+            "ORTHO_GRID_EDGE_INCIDENCE" or "ORTHO_GRID_VERTEX_LINK" or "ORTHO_GRID_DISCONNECTED" or
+            "ORTHO_OUTWARD";
 
     private static bool IsKnownTessellationRejection(ArgumentException exception) =>
         exception.GetType() == typeof(ArgumentException) && exception.Message is
