@@ -706,6 +706,40 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer error test changed worktree." }
+      - name: Collect Viewer 200-cycle resource baseline
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-resource.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-resource-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer resource measurement failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          for ($i = 1; $i -le 200; $i++) {
+            $cycle = "{0:D2}" -f $i
+            foreach ($marker in @("VIEWER_STRESS_LOAD_PASS cycle=$cycle triangles=12 source=$hash", "VIEWER_STRESS_CLEAR_PASS cycle=$cycle triangles=0 slot=1 outstanding=0")) {
+              if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate resource cycle: $marker" }
+            }
+          }
+          foreach ($prefix in @("VIEWER_STRESS_LOAD_PASS", "VIEWER_STRESS_CLEAR_PASS")) {
+            if (@(Select-String -Path $log -SimpleMatch $prefix).Count -ne 200) { throw "Unexpected resource cycle count: $prefix" }
+          }
+          for ($i = 0; $i -le 200; $i += 10) {
+            $cycle = "{0:D3}" -f $i
+            $stage = if ($i -lt 20) { "warmup" } elseif ($i -eq 20) { "baseline" } else { "measurement" }
+            $pattern = "^VIEWER_RESOURCE_SAMPLE cycle=$cycle stage=$stage managed_bytes=[1-9][0-9]* private_bytes=[1-9][0-9]* working_set_bytes=[1-9][0-9]* handles=[1-9][0-9]*$"
+            if (@(Select-String -Path $log -Pattern $pattern).Count -ne 1) { throw "Missing or invalid resource sample: $cycle" }
+          }
+          if (@(Select-String -Path $log -SimpleMatch "VIEWER_RESOURCE_SAMPLE").Count -ne 21) { throw "Unexpected sample count." }
+          if (@(Select-String -Path $log -Pattern "^VIEWER_RESOURCE_ENV driver=\S+ runtime=\S+ process64=True logical_processors=[1-9][0-9]*$").Count -ne 1) { throw "Missing resource environment." }
+          foreach ($marker in @("VIEWER_STRESS_CLOSE_PASS cycles=200 outstanding=0", "VIEWER_RESOURCE_SMOKE_PASS cycles=200 samples=21 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing resource close evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer resource measurement changed worktree." }
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
