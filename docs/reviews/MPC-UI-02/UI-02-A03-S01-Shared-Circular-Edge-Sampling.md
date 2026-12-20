@@ -1,0 +1,12 @@
+# MPC-UI-02-A03-S01 — Shared circular-edge sampling
+2026-12-20 | NEW BUILD | BUILD JUSTIFIED
+
+Start 214b59656a2f65cfe1d19fb64994358631b64b18, merge abd369af2ddc61074d32c9f10098661731dedd99, zero file differences. Runs 50635382811/50635382731: 8/8 jobs, 34/34 isolated, 2298/2298 full regression, Release 0 warnings. T103 actual Viewer frame 76 triangles, image 984x557 blue=52046 center=47388, 5 loads/3 clean rejections/disposed=1. PNG not independently inspected; WARP not physical GPU.
+
+## Discovery and scope
+T003 raw STEP: faces #89/#101 cylindrical, #10/#55 planar, radius 50 mm, height 50 mm, four half-circle shared edges (#40/#76/#97/#109), two straight axial edges (#67/#80). Each arc curve normal +Z and EDGE_CURVE SAME_SENSE=true. StepEdgeCurveMapper rejects false; Circle3D retains center, oriented normal and radius, Edge retains start/end, EdgeUse and LoopUse carry direction. No generic trim domain/evaluator. Legacy planar producer rejects curves. A shared directed polyline seam is needed before face tessellation; cap and side must consume one sample set rather than independently generate vertices.
+
+Implement headless half-circle sampling only: use projected canonical endpoint radial vectors and normal for frame and positive sweep; admit near-antipodal endpoints, preserve original vertices, no source reparse or snap. Stable chord sagitta 2r sin²(sweep/(4N)) plus endpoint displacement and a conservative floating reserve, cap 256 segments/edge; reject impossible tolerance rather than degrade. Test tolerance 0.01 mm (prototype only, not product/CAM accuracy); radius 50 needs 79 segments/half circle, 158 per full ring. Directional copies reverse without resampling; binding uses canonical reference identity. No general circular trims, same-sense mapping changes, cylindrical surfaces, cap meshing or Viewer widening.
+
+## Acceptance
+37/37 isolated cases: canonical T003 four shared arcs and two caps/two sides, paired opposite directed samples, distinct semicircles at each elevation, analytic radial/chord midpoint deviation <=0.01 mm; tilted numerical fixture, refinement, immutable samples, strict edge association, invalid input/cancellation and cap rejection. Full regression unchanged. CI pending. No local or physical execution. #175 draft, #156/main unchanged, no merge. Next: bounded closed-cylinder cap/side mesh using these same samples, independent area/volume and closure checks, later controlled Viewer integration.
