@@ -111,7 +111,7 @@ public sealed class CanonicalCylinderSolidProbeTests
             Fixture("T003_CYLINDER"),cts.Token));
     }
     [Fact]
-    public void ViewerAdmitsExactT003ButRejectsUnpinnedVariantsAndSphere()
+    public void ViewerAdmitsExactT003ButRejectsUnpinnedVariantsAndUnpinnedSphere()
     {
         var bytes=Fixture("T003_CYLINDER");
         Assert.Equal("A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65",Convert.ToHexString(SHA256.HashData(bytes)));
@@ -141,7 +141,8 @@ public sealed class CanonicalCylinderSolidProbeTests
             Assert.Null(rejected.Preview);
             Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",rejected.DiagnosticCode);
         }
-        var sphere=Fixture("T002_SPHERE");
+        var sphere=Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(Fixture("T002_SPHERE"))
+            .Replace("\n","\r\n",StringComparison.Ordinal));
         Assert.True(StepCanonicalGeometryPreviewService.ImportCaptured(sphere).Succeeded);
         Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",ViaViewer(sphere).DiagnosticCode);
     }

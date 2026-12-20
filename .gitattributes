@@ -3,3 +3,4 @@ tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step -text
 tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step -text
 tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step -text
 tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step -text
+tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step -text

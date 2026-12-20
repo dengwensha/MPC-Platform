@@ -108,7 +108,9 @@ public sealed class CanonicalPlanarSolidProbeTests
         var crlf=Encoding.Latin1.GetBytes(raw.Replace("\n","\r\n",StringComparison.Ordinal));
         var changed=Encoding.Latin1.GetBytes(raw.Replace("SwSTEP 2.0","SwSTEP 2.1",StringComparison.Ordinal));
         Assert.NotEqual(Convert.ToHexString(SHA256.HashData(reviewed)),Convert.ToHexString(SHA256.HashData(changed)));
-        foreach(var bytes in new[]{crlf,changed,Fixture("T002_SPHERE")})
+        var unpinnedSphere=Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(Fixture("T002_SPHERE"))
+            .Replace("\n","\r\n",StringComparison.Ordinal));
+        foreach(var bytes in new[]{crlf,changed,unpinnedSphere})
         {
             Assert.True(StepCanonicalGeometryPreviewService.ImportCaptured(bytes).Succeeded);
             var rejected=ViaViewer(bytes);

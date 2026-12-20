@@ -45,6 +45,7 @@ public static class StepMeshPreviewService
     public const string ReviewedPocketSourceFingerprint = "F1A8A662CCC67DE88A5EF9BAE4A01B5B15FFB5D9CCB6A3E4DE1CC677A6E42049";
     public const string ReviewedIslandsSourceFingerprint = "B54769A3969B6FFD9EF582F1C0791C682561300CF79C15F4883095CD2A065CD4";
     public const string ReviewedCylinderSourceFingerprint = "A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65";
+    public const string ReviewedSphereSourceFingerprint = "AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193";
     /// <summary>Capture from the caller-owned readable stream, starting at its
     /// current position, up to MaxCaptureBytes + one overflow sentinel.
     /// Does not seek, inspect Length, close the stream, or open files.
@@ -56,7 +57,7 @@ public static class StepMeshPreviewService
         Capture(source, allowReviewedFixtures: false, cancellationToken);
 
     // Same bounded capture and canonical import. Only exact verified
-    // fixture fingerprints enable their audited planar or cylinder producers.
+    // fixture fingerprints enable their audited planar, cylinder or sphere producers.
     public static StepMeshPreviewResult CreateViewerFromStream(Stream source,
         CancellationToken cancellationToken = default) =>
         Capture(source, allowReviewedFixtures: true, cancellationToken);
@@ -132,6 +133,7 @@ public static class StepMeshPreviewService
         useGeneralPlanar |= reviewed;
         requireOrthogonalAudit |= reviewed;
         useCylinder |= allowReviewedFixtures && string.Equals(geometry.Fingerprint, ReviewedCylinderSourceFingerprint, StringComparison.Ordinal);
+        useSphere |= allowReviewedFixtures && string.Equals(geometry.Fingerprint, ReviewedSphereSourceFingerprint, StringComparison.Ordinal);
 
         SolidMeshResult produced;
         try

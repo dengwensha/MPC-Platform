@@ -333,7 +333,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "46" -or $c.executed -ne "46" -or $c.passed -ne "46") { throw "Expected exactly forty-six isolated mesh cases." }
+            if ($c.total -ne "47" -or $c.executed -ne "47" -or $c.passed -ne "47") { throw "Expected exactly forty-seven isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
@@ -350,7 +350,7 @@ jobs:
                 -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
             Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 46/46"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 47/47"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -466,6 +466,20 @@ jobs:
           if sha(cylinder_blob.replace(b"\n", b"\r\n")) != "FE93E3382D5A735B650746E289A2736497464642BC77ACA0DB08C7EE5CE0E240":
               raise SystemExit("Historical Windows rejection bytes drifted.")
           print("T003_REVIEWED_SOURCE_AUDIT_PASS " + sha(cylinder_blob))
+          sphere = "tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step"
+          sphere_blob_id = git("rev-parse", "HEAD:" + sphere).decode().strip()
+          sphere_blob = git("cat-file", "blob", sphere_blob_id)
+          if sphere_blob_id != "4135c6ed2e995ea90308ad65e854b528f79f4719" or b"\r" in sphere_blob:
+              raise SystemExit("Verified LF-only T002 blob changed.")
+          sphere_attrs = git("check-attr", "text", "eol", "--", sphere).decode().splitlines()
+          if sphere_attrs != [sphere + ": text: unset", sphere + ": eol: unspecified"] or pathlib.Path(sphere).read_bytes() != sphere_blob:
+              raise SystemExit("T002 checkout must preserve verified bytes.")
+          sphere_pin = re.search(r'ReviewedSphereSourceFingerprint = "([0-9A-F]{64})";', preview)
+          if not sphere_pin or sphere_pin.group(1) != sha(sphere_blob) or sphere_pin.group(1) == sha(sphere_blob.replace(b"\n", b"\r\n")):
+              raise SystemExit("Viewer T002 pin must bind only verified raw bytes.")
+          if sha(sphere_blob.replace(b"\n", b"\r\n")) != "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15":
+              raise SystemExit("Historical Windows T002 rejection bytes drifted.")
+          print("T002_REVIEWED_SOURCE_AUDIT_PASS " + sha(sphere_blob))
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -497,7 +511,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -540,6 +554,9 @@ jobs:
               "reviewed_cylinder_pin": cylinder_pin.group(1),
               "reviewed_cylinder_blob_id": cylinder_blob_id,
               "reviewed_cylinder_checkout_sha256": sha(pathlib.Path(cylinder).read_bytes()),
+              "reviewed_sphere_pin": sphere_pin.group(1),
+              "reviewed_sphere_blob_id": sphere_blob_id,
+              "reviewed_sphere_checkout_sha256": sha(pathlib.Path(sphere).read_bytes()),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
@@ -687,17 +704,37 @@ jobs:
           if ($raw.Contains("`r")) { throw "Expected LF-only T003." }
           [IO.File]::WriteAllBytes($negative, [Text.Encoding]::Latin1.GetBytes($raw.Replace("`n", "`r`n")))
           if ((Get-FileHash $negative -Algorithm SHA256).Hash -ne "FE93E3382D5A735B650746E289A2736497464642BC77ACA0DB08C7EE5CE0E240") { throw "Historical rejection input drifted." }
+          $sphereNegative = Join-Path $evidence "T002_SPHERE_CRLF.step"
+          $sphereRaw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($sphere))
+          if ($sphereRaw.Contains("`r")) { throw "Expected LF-only T002." }
+          [IO.File]::WriteAllBytes($sphereNegative, [Text.Encoding]::Latin1.GetBytes($sphereRaw.Replace("`n", "`r`n")))
+          if ((Get-FileHash $sphereNegative -Algorithm SHA256).Hash -ne "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15") { throw "Historical T002 rejection input drifted." }
           $log = Join-Path $evidence "viewer-step.log"
-          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $negative $pocket $islands $cylinder $sphere $evidence | Tee-Object -FilePath $log
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-step-smoke $prism $negative $pocket $islands $cylinder $sphere $sphereNegative $evidence | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw "Standalone STEP runtime failed." }
           $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
           $pocketHash = (Get-FileHash $pocket -Algorithm SHA256).Hash
           $islandsHash = (Get-FileHash $islands -Algorithm SHA256).Hash
           $cylinderHash = (Get-FileHash $cylinder -Algorithm SHA256).Hash
-          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS unpinned-cylinder triangles=0", "VIEWER_REAL_STEP_FRAME_PASS pocket triangles=28 source=$pocketHash", "VIEWER_STEP_REJECTION_PASS after-pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_POCKET_IMAGE_PASS", "VIEWER_REAL_STEP_FRAME_PASS islands triangles=76 source=$islandsHash", "VIEWER_ISLANDS_IMAGE_PASS", "VIEWER_STEP_REJECTION_PASS after-islands triangles=0", "VIEWER_REAL_STEP_FRAME_PASS after-islands-reload triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS cylinder triangles=632 source=$cylinderHash", "VIEWER_CYLINDER_IMAGE_PASS", "VIEWER_STEP_REJECTION_PASS sphere-after-cylinder triangles=0", "VIEWER_REAL_STEP_FRAME_PASS after-cylinder-reload triangles=12 source=$hash", "VIEWER_STEP_SMOKE_PASS loaded=7 rejected=4 disposed=1")) {
+          $sphereHash = (Get-FileHash $sphere -Algorithm SHA256).Hash
+          foreach ($marker in @("VIEWER_REAL_STEP_FRAME_PASS first triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS reload triangles=12 source=$hash", "VIEWER_STEP_REJECTION_PASS unpinned-cylinder triangles=0", "VIEWER_REAL_STEP_FRAME_PASS pocket triangles=28 source=$pocketHash", "VIEWER_STEP_REJECTION_PASS after-pocket triangles=0", "VIEWER_STEP_IMAGE_PASS", "VIEWER_POCKET_IMAGE_PASS", "VIEWER_REAL_STEP_FRAME_PASS islands triangles=76 source=$islandsHash", "VIEWER_ISLANDS_IMAGE_PASS", "VIEWER_STEP_REJECTION_PASS after-islands triangles=0", "VIEWER_REAL_STEP_FRAME_PASS after-islands-reload triangles=12 source=$hash", "VIEWER_REAL_STEP_FRAME_PASS cylinder triangles=632 source=$cylinderHash", "VIEWER_CYLINDER_IMAGE_PASS", "VIEWER_REAL_STEP_FRAME_PASS sphere triangles=99224 source=$sphereHash", "VIEWER_SPHERE_IMAGE_PASS", "VIEWER_STEP_REJECTION_PASS after-sphere triangles=0", "VIEWER_REAL_STEP_FRAME_PASS after-sphere-reload triangles=12 source=$hash", "VIEWER_STEP_SMOKE_PASS loaded=8 rejected=4 disposed=1")) {
             if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate STEP evidence: $marker" }
           }
-          foreach ($name in @("viewer-t001.png", "viewer-t101.png", "viewer-t103.png", "viewer-t003.png")) {
+          # Initial dense-scene guardrails, NOT product limits or measured GPU memory.
+          # Scope: one load, three point-in-time process samples (not transient peaks).
+          if (@(Select-String -Path $log -Pattern '^VIEWER_DENSE_ENV driver=Warp runtime=\S+ process64=True$').Count -ne 1) { throw "Missing dense WARP environment." }
+          $elapsed = @(Select-String -Path $log -Pattern '^VIEWER_DENSE_FIRST_FRAME elapsed_ms=([1-9][0-9]*)$')
+          if ($elapsed.Count -ne 1 -or [long]$elapsed[0].Matches[0].Groups[1].Value -gt 30000) { throw "Dense first frame missing or over 30s." }
+          $denseSamples = @(foreach ($stage in @("baseline", "visible", "reloaded")) {
+            $matchesForStage = @(Select-String -Path $log -Pattern "^VIEWER_DENSE_SAMPLE stage=$stage managed_bytes=([1-9][0-9]*) private_bytes=([1-9][0-9]*) working_set_bytes=([1-9][0-9]*) handles=([1-9][0-9]*)$")
+            if ($matchesForStage.Count -ne 1) { throw "Missing dense sample: $stage" }
+            [long]$matchesForStage[0].Matches[0].Groups[2].Value
+          })
+          if (@(Select-String -Path $log -SimpleMatch "VIEWER_DENSE_SAMPLE").Count -ne 3) { throw "Unexpected dense sample count." }
+          $sampleMax = [long](($denseSamples | Measure-Object -Maximum).Maximum)
+          if ($sampleMax -gt 512MB -or ($sampleMax - $denseSamples[0]) -gt 256MB) { throw "Dense sampled private memory guardrail exceeded." }
+          "VIEWER_DENSE_GUARDRAIL_PASS samples=3 first_frame_ms=$($elapsed[0].Matches[0].Groups[1].Value) sampled_private_max=$sampleMax" | Tee-Object -FilePath (Join-Path $evidence "viewer-dense-guardrail.log")
+          foreach ($name in @("viewer-t001.png", "viewer-t101.png", "viewer-t103.png", "viewer-t003.png", "viewer-t002.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing Viewer image: $name" }
           }
           git diff --check
@@ -905,6 +942,10 @@ jobs:
           $packagedNegative = Join-Path $fixtures "T003_CYLINDER_CRLF.step"
           Copy-Item -LiteralPath $negative -Destination $packagedNegative
           if ((Get-FileHash $packagedNegative -Algorithm SHA256).Hash -ne "FE93E3382D5A735B650746E289A2736497464642BC77ACA0DB08C7EE5CE0E240") { throw "Historical package input drifted." }
+          $sphereNegative = Join-Path $env:RUNNER_TEMP "viewer-step-evidence/T002_SPHERE_CRLF.step"
+          $packagedSphereNegative = Join-Path $fixtures "T002_SPHERE_CRLF.step"
+          Copy-Item -LiteralPath $sphereNegative -Destination $packagedSphereNegative
+          if ((Get-FileHash $packagedSphereNegative -Algorithm SHA256).Hash -ne "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15") { throw "Historical T002 package input drifted." }
           @'
           MPC Viewer — internal prototype physical GPU test only
           NOT an installer, production release or distribution/license approval.
@@ -922,15 +963,15 @@ jobs:
           2. Create a fresh evidence folder outside the extracted package.
              $ev = Join-Path (Split-Path -Parent (Get-Location).Path) ("mpc-hardware-evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
              New-Item -ItemType Directory -Path $ev | Out-Null
-             dotnet ./app/MPC.Viewer.dll --viewer-step-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER_CRLF.step ./fixtures/T101_BASIC_POCKET.step ./fixtures/T103_MULTIPLE_ISLANDS.step ./fixtures/T003_CYLINDER.step ./fixtures/T002_SPHERE.step $ev 2>&1 | Tee-Object (Join-Path $ev "step.log")
+             dotnet ./app/MPC.Viewer.dll --viewer-step-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER_CRLF.step ./fixtures/T101_BASIC_POCKET.step ./fixtures/T103_MULTIPLE_ISLANDS.step ./fixtures/T003_CYLINDER.step ./fixtures/T002_SPHERE.step ./fixtures/T002_SPHERE_CRLF.step $ev 2>&1 | Tee-Object (Join-Path $ev "step.log")
              if ($LASTEXITCODE -ne 0) { throw "STEP smoke failed" }
              dotnet ./app/MPC.Viewer.dll --viewer-resource-smoke ./fixtures/T001_PRISM.step ./fixtures/T003_CYLINDER_CRLF.step 2>&1 | Tee-Object (Join-Path $ev "resource.log")
              if ($LASTEXITCODE -ne 0) { throw "Resource smoke failed" }
           3. Launch with no arguments: dotnet ./app/MPC.Viewer.dll
              Open T001, inspect orientation and orbit/pan/zoom, then open T003, T101, T103 and T002.
-             Check T002 and T003_CYLINDER_CRLF understandable rejection/empty old scene, T003 cylinder, T101 visible pocket, T103 three raised islands, orbit/pan/zoom, reload T001, close cleanly.
+             Check T002_SPHERE_CRLF and T003_CYLINDER_CRLF for understandable rejection/empty old scene; T002 sphere, T003 cylinder, T101 visible pocket, T103 three raised islands, orbit/pan/zoom, reload T001, close cleanly.
              Record results and a screenshot. Save GPU model/driver, OS and runtime with logs.
-          4. Acceptance: correct real T001 frame (12 triangles), T101 pocket frame (28 triangles), T103 islands frame (76 triangles), T003 cylinder frame (632 triangles), four controlled rejections and T001 recovery,
+          4. Acceptance: correct real T001 frame (12 triangles), T101 pocket frame (28 triangles), T103 islands frame (76 triangles), T003 cylinder frame (632 triangles), T002 sphere frame (99224 triangles), four controlled rejections and T001 recovery, three dense samples and first-frame timing,
              200 resource cycles, 21 samples, outstanding=0, disposed=1, and actual
              VIEWER_RESOURCE_ENV driver=Hardware. WARP is not hardware evidence.
              GPU inventory alone is not proof of the active adapter; record which
