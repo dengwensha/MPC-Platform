@@ -106,9 +106,14 @@ public static class StepMeshPreviewService
         CancellationToken cancellationToken = default) =>
         CreateCore(captured, useGeneralPlanar: true, cancellationToken, requireOrthogonalAudit: true);
 
+    /// <summary>Explicit headless right-cylinder experiment, not Viewer admission.</summary>
+    public static StepMeshPreviewResult CreateCylinderForProbe(ReadOnlySpan<byte> captured,
+        CancellationToken cancellationToken = default) =>
+        CreateCore(captured, useGeneralPlanar: false, cancellationToken, useCylinder: true);
+
     private static StepMeshPreviewResult CreateCore(ReadOnlySpan<byte> captured,
         bool useGeneralPlanar, CancellationToken cancellationToken, bool allowReviewedPlanar = false,
-        bool requireOrthogonalAudit = false)
+        bool requireOrthogonalAudit = false, bool useCylinder = false)
     {
         var imported = StepCanonicalGeometryPreviewService.ImportCaptured(captured, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -124,19 +129,21 @@ public static class StepMeshPreviewService
         SolidMeshResult produced;
         try
         {
-            produced = useGeneralPlanar
-                ? CanonicalPlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid(), cancellationToken)
-                : PlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid());
+            produced = useCylinder
+                ? CanonicalCylinderSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid(), cancellationToken)
+                : useGeneralPlanar
+                    ? CanonicalPlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid(), cancellationToken)
+                    : PlanarSolidTessellator.Create(geometry.Assembly.Solid, Guid.NewGuid());
             if (requireOrthogonalAudit)
                 CanonicalPlanarSolidTessellator.VerifyOrthogonal(geometry.Assembly.Solid, produced.Mesh, cancellationToken);
         }
-        catch (ArgumentException ex) when (useGeneralPlanar
-            ? IsKnownGeneralPlanarRejection(ex) || (requireOrthogonalAudit && IsKnownOrthogonalRejection(ex))
+        catch (ArgumentException ex) when (useCylinder ? IsKnownCylinderRejection(ex) :
+            useGeneralPlanar ? IsKnownGeneralPlanarRejection(ex) || (requireOrthogonalAudit && IsKnownOrthogonalRejection(ex))
             : IsKnownTessellationRejection(ex))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return new StepMeshPreviewResult(requireOrthogonalAudit
-                ? "MESH_UNSUPPORTED_ORTHOGONAL_SOLID"
+            return new StepMeshPreviewResult(useCylinder ? "MESH_UNSUPPORTED_CYLINDER_SOLID" :
+                requireOrthogonalAudit ? "MESH_UNSUPPORTED_ORTHOGONAL_SOLID"
                 : useGeneralPlanar ? "MESH_UNSUPPORTED_GENERAL_PLANAR_SOLID" : "MESH_UNSUPPORTED_PLANAR_SOLID");
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -184,6 +191,13 @@ public static class StepMeshPreviewService
             "ORTHO_COPLANAR_OVERLAP" or "ORTHO_FACE_COVERAGE" or "ORTHO_EMPTY_GRID" or
             "ORTHO_GRID_EDGE_INCIDENCE" or "ORTHO_GRID_VERTEX_LINK" or "ORTHO_GRID_DISCONNECTED" or
             "ORTHO_OUTWARD";
+
+    private static bool IsKnownCylinderRejection(ArgumentException exception) =>
+        exception.GetType() == typeof(ArgumentException) && exception.Message is
+            "CYL_SCOPE" or "CYL_SURFACE" or "CYL_HEIGHT" or "CYL_AXIS" or "CYL_CAP_NORMAL" or
+            "CYL_BOUNDARY" or "CYL_TOPOLOGY" or "CYL_CIRCLE" or "CYL_LINE" or "CYL_SAMPLING" or
+            "CYL_RADIUS" or "CYL_WINDING" or "CYL_RING" or "CYL_RING_ALIGNMENT" or "CYL_MESH_CLOSURE" or "CYL_MEASURE" or
+            "ARC_TOLERANCE" or "ARC_CURVE" or "ARC_COORDINATE" or "ARC_ENDPOINT" or "ARC_SWEEP" or "ARC_SEGMENT_CAP";
 
     private static bool IsKnownTessellationRejection(ArgumentException exception) =>
         exception.GetType() == typeof(ArgumentException) && exception.Message is
