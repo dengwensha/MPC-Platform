@@ -40,6 +40,9 @@ public sealed class StepMeshPreviewResult
 /// Cancellation between stages only; unknown failures propagate.</summary>
 public static class StepMeshPreviewService
 {
+    // Only the independently checked fixture may enter the new nonconvex
+    // Viewer route. This is a reviewed-byte prototype allowlist, not a shape claim.
+    public const string ReviewedPocketSourceFingerprint = "F1A8A662CCC67DE88A5EF9BAE4A01B5B15FFB5D9CCB6A3E4DE1CC677A6E42049";
     /// <summary>Capture from the caller-owned readable stream, starting at its
     /// current position, up to MaxCaptureBytes + one overflow sentinel.
     /// Does not seek, inspect Length, close the stream, or open files.
@@ -47,7 +50,17 @@ public static class StepMeshPreviewService
     /// read or parser. Call off the UI thread. I/O and resource failures propagate.
     /// The caller must provide an exclusive, stable stream during capture.</summary>
     public static StepMeshPreviewResult CreateFromStream(Stream source,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Capture(source, allowReviewedPocket: false, cancellationToken);
+
+    // Same bounded capture and canonical import; only the exact reviewed
+    // pocket fingerprint permits the experimental planar solid producer.
+    public static StepMeshPreviewResult CreateViewerFromStream(Stream source,
+        CancellationToken cancellationToken = default) =>
+        Capture(source, allowReviewedPocket: true, cancellationToken);
+
+    private static StepMeshPreviewResult Capture(Stream source, bool allowReviewedPocket,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
@@ -69,7 +82,7 @@ public static class StepMeshPreviewService
         if (count > limit)
             return new StepMeshPreviewResult("GEOMETRY_CAPTURE_SIZE");
 
-        return Create(buffer.AsSpan(0, count), cancellationToken);
+        return CreateCore(buffer.AsSpan(0, count), useGeneralPlanar: false, cancellationToken, allowReviewedPocket);
     }
 
     public static StepMeshPreviewResult Create(ReadOnlySpan<byte> captured,
@@ -86,12 +99,15 @@ public static class StepMeshPreviewService
         CreateCore(captured, useGeneralPlanar: true, cancellationToken);
 
     private static StepMeshPreviewResult CreateCore(ReadOnlySpan<byte> captured,
-        bool useGeneralPlanar, CancellationToken cancellationToken)
+        bool useGeneralPlanar, CancellationToken cancellationToken, bool allowReviewedPocket = false)
     {
         var imported = StepCanonicalGeometryPreviewService.ImportCaptured(captured, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (imported.Geometry is not { } geometry)
             return new StepMeshPreviewResult(imported.DiagnosticCode!);
+
+        useGeneralPlanar = useGeneralPlanar || (allowReviewedPocket &&
+            string.Equals(geometry.Fingerprint, ReviewedPocketSourceFingerprint, StringComparison.Ordinal));
 
         SolidMeshResult produced;
         try

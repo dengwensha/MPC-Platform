@@ -87,6 +87,40 @@ public sealed class CanonicalPlanarSolidProbeTests
             Fixture("T101_BASIC_POCKET"),cts.Token));
     }
 
+    [Fact]
+    public void ViewerRouteAllowsOnlyReviewedPocketBytesAndRetainsLegacyControls()
+    {
+        var reviewed=Fixture("T101_BASIC_POCKET");
+        Assert.Equal("F1A8A662CCC67DE88A5EF9BAE4A01B5B15FFB5D9CCB6A3E4DE1CC677A6E42049",
+            Convert.ToHexString(SHA256.HashData(reviewed)));
+        StepMeshPreviewResult ViaViewer(byte[] b)
+        {
+            using var stream=new MemoryStream(b);
+            return StepMeshPreviewService.CreateViewerFromStream(stream);
+        }
+        var actual=Assert.IsType<StepMeshPreview>(ViaViewer(reviewed).Preview);
+        Assert.Equal(28,actual.Mesh.TriangleCount);
+        Assert.Equal(StepMeshPreviewService.ReviewedPocketSourceFingerprint,actual.SourceSha256);
+        Assert.Equal(StepMeshContentFingerprint.Compute(Produce(reviewed).Mesh),
+            StepMeshContentFingerprint.Compute(actual.Mesh));
+        string raw=Encoding.Latin1.GetString(reviewed);
+        Assert.DoesNotContain('\r',raw);
+        var crlf=Encoding.Latin1.GetBytes(raw.Replace("\n","\r\n",StringComparison.Ordinal));
+        var changed=Encoding.Latin1.GetBytes(raw.Replace("SwSTEP 2.0","SwSTEP 2.1",StringComparison.Ordinal));
+        Assert.NotEqual(Convert.ToHexString(SHA256.HashData(reviewed)),Convert.ToHexString(SHA256.HashData(changed)));
+        foreach(var bytes in new[]{crlf,changed,Fixture("T003_CYLINDER")})
+        {
+            Assert.True(StepCanonicalGeometryPreviewService.ImportCaptured(bytes).Succeeded);
+            var rejected=ViaViewer(bytes);
+            Assert.Null(rejected.Preview);
+            Assert.Equal("MESH_UNSUPPORTED_PLANAR_SOLID",rejected.DiagnosticCode);
+        }
+        var prism=Fixture("T001_PRISM");
+        var old=Assert.IsType<StepMeshPreview>(StepMeshPreviewService.Create(prism).Preview);
+        var current=Assert.IsType<StepMeshPreview>(ViaViewer(prism).Preview);
+        Assert.Equal(StepMeshContentFingerprint.Compute(old.Mesh),StepMeshContentFingerprint.Compute(current.Mesh));
+    }
+
     private static StepMeshPreview Produce(byte[] bytes)
     {
         var result=StepMeshPreviewService.CreateGeneralPlanarForProbe(bytes);

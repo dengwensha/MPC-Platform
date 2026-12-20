@@ -42,7 +42,7 @@ internal static class Program
             if (smoke && code == 0)
                 Console.WriteLine("VIEWER_FOUNDATION_PASS empty=1 mesh=1 cleared=1 disposed=1");
             if (stepSmoke && code == 0)
-                Console.WriteLine("VIEWER_STEP_SMOKE_PASS loaded=2 rejected=2 disposed=1");
+                Console.WriteLine("VIEWER_STEP_SMOKE_PASS loaded=3 rejected=2 disposed=1");
             if (lifecycleSmoke && code == 0)
                 Console.WriteLine("VIEWER_LIFECYCLE_SMOKE_PASS disposed=1");
             if (stressSmoke && code == 0)

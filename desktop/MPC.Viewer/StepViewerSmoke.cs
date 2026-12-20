@@ -32,17 +32,20 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
         if (frames <= previousFrame)
             return false;
 
-        if (phase is 1 or 3)
+        if (phase is 1 or 3 or 4)
         {
             if (window.ViewModel.State != ViewerState.PreviewVisible || window.LastSourceFingerprint is null)
                 throw new InvalidOperationException("VIEWER_STEP_EXPECTED_PREVIEW");
-            if (triangles != 12 || !window.IsMeshVisible || !window.IsMeshRenderable)
+            int expected = phase == 4 ? 28 : 12;
+            if (triangles != expected || !window.IsMeshVisible || !window.IsMeshRenderable)
                 return false;
-            string label = phase == 1 ? "first" : "reload";
-            Console.WriteLine($"VIEWER_REAL_STEP_FRAME_PASS {label} triangles=12 source={window.LastSourceFingerprint}");
+            string label = phase == 1 ? "first" : phase == 3 ? "reload" : "pocket";
+            Console.WriteLine($"VIEWER_REAL_STEP_FRAME_PASS {label} triangles={expected} source={window.LastSourceFingerprint}");
             if (phase == 1)
-                Capture(viewport, evidenceDirectory);
-            Begin(window, phase == 1 ? cylinder : pocket, frames);
+                Capture(viewport, evidenceDirectory, "viewer-t001.png", "VIEWER_STEP_IMAGE_PASS");
+            if (phase == 4)
+                Capture(viewport, evidenceDirectory, "viewer-t101.png", "VIEWER_POCKET_IMAGE_PASS");
+            Begin(window, phase == 3 ? pocket : cylinder, frames);
             return false;
         }
 
@@ -52,8 +55,8 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
             throw new InvalidOperationException("VIEWER_STEP_EXPECTED_REJECTION");
         if (triangles != 0)
             return false;
-        Console.WriteLine($"VIEWER_STEP_REJECTION_PASS {(phase == 2 ? "cylinder" : "pocket")} triangles=0");
-        if (phase == 4)
+        Console.WriteLine($"VIEWER_STEP_REJECTION_PASS {(phase == 2 ? "cylinder" : "after-pocket")} triangles=0");
+        if (phase == 5)
             return true;
         Begin(window, prism, frames);
         return false;
@@ -66,7 +69,7 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
         pending = window.LoadStepAsync(path);
     }
 
-    private static void Capture(Viewport3DX viewport, string directory)
+    private static void Capture(Viewport3DX viewport, string directory, string fileName, string marker)
     {
         Directory.CreateDirectory(directory);
         var bitmap = HelixToolkit.Wpf.SharpDX.ViewportExtensions.RenderBitmap(viewport)
@@ -95,8 +98,8 @@ internal sealed class StepViewerSmoke(string prism, string cylinder, string pock
             throw new InvalidOperationException("VIEWER_STEP_CAPTURE_NO_MODEL");
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(directory, "viewer-t001.png"));
+        using var file = File.Create(Path.Combine(directory, fileName));
         encoder.Save(file);
-        Console.WriteLine($"VIEWER_STEP_IMAGE_PASS width={width} height={height} blue={blue} center={center}");
+        Console.WriteLine($"{marker} width={width} height={height} blue={blue} center={center}");
     }
 }
