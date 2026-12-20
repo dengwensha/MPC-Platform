@@ -94,6 +94,47 @@ internal static class MeshAdapterProbeAssertions
         ExpectRejection(Create(points, indices, normals, MeshLengthUnit.Metre),
             "MESH_ADAPTER_UNSUPPORTED_INPUT");
         Console.WriteLine("GENERAL_MESH_ADAPTER_PASS positive=1 negative=6");
+        VerifySmoothMillimetreInput();
+    }
+
+    // Independent triangle: preserve the supplied non-identical unit normals.
+    // Explicitly reject excessive slope, reverse winding and a tilted flat normal.
+    private static void VerifySmoothMillimetreInput()
+    {
+        var revision = new Guid("bb0eeb26-301c-49bc-9dbc-c882c5d75030");
+        MeshPoint[] points = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+        int[] indices = [0, 1, 2];
+        double z = Math.Sqrt(1 - 0.02 * 0.02);
+        MeshPoint n = new(0, 0, 1), left = new(-0.02, 0, z), right = new(0.02, 0, z);
+        MeshSnapshot Create(MeshPoint[] ns, int[]? order = null) =>
+            new(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+                points, order ?? indices, ns, [7]);
+        MeshPoint[] smooth = [n, left, right];
+        var snapshot = Create(smooth);
+        var geometry = NeutralMeshAdapter.Convert(snapshot, out double error);
+        var rp = geometry.Positions ?? throw new InvalidOperationException("Missing positions.");
+        var ri = geometry.Indices ?? throw new InvalidOperationException("Missing indices.");
+        var rn = geometry.Normals ?? throw new InvalidOperationException("Missing normals.");
+        if (error != 0 || rp.Count != 3 || ri.Count != 3 || rn.Count != 3 ||
+            snapshot.Revision != revision || snapshot.FaceIndices[0] != 7)
+            throw new InvalidOperationException("SMOOTH_ADAPTER_CARDINALITY");
+        for (int i = 0; i < 3; i++)
+        {
+            var p = points[i];
+            var normal = smooth[i];
+            if (rp[i] != new Vector3((float)p.X, (float)p.Y, (float)p.Z) ||
+                ri[i] != indices[i] ||
+                rn[i] != new Vector3((float)normal.X, (float)normal.Y, (float)normal.Z) ||
+                snapshot.Normals[i] != normal || snapshot.Positions[i] != p ||
+                snapshot.TriangleIndices[i] != indices[i])
+                throw new InvalidOperationException("SMOOTH_ADAPTER_BUFFER");
+        }
+        ExpectRejection(Create([right, right, right]), "STEP_ADAPTER_FLOAT_WINDING");
+        ExpectRejection(Create([n, new(0, 0, -1), right]), "STEP_ADAPTER_FLOAT_WINDING");
+        ExpectRejection(Create([n, left, new(0.1, 0, Math.Sqrt(0.99))]), "STEP_ADAPTER_FLOAT_WINDING");
+        ExpectRejection(Create(smooth, [0, 2, 1]), "STEP_ADAPTER_FLOAT_WINDING");
+        ExpectRejection(Create([n, left, new(0, 0, 2)]), "STEP_ADAPTER_INVALID_NORMAL");
+        Console.WriteLine("SMOOTH_MESH_ADAPTER_PASS positive=1 negative=5");
     }
 
     private static void ExpectRejection(MeshSnapshot snapshot, string code)
