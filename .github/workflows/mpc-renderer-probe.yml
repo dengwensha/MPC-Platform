@@ -121,6 +121,7 @@ jobs:
           dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --step-ci | Tee-Object -FilePath (Join-Path $evidence "step-render.log")
           if ($LASTEXITCODE -ne 0) { throw "STEP frame or image control failed." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMOOTH_MESH_ADAPTER_PASS positive=1 negative=5").Count -ne 1) { throw "Missing or duplicate smooth normal adapter evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "DECLARED_NORMAL_POLICY_PASS positive=2 negative=4").Count -ne 1) { throw "Missing or duplicate declared normal policy evidence." }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }

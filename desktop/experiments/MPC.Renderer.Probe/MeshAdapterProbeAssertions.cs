@@ -60,7 +60,10 @@ internal static class MeshAdapterProbeAssertions
         MeshPoint[] normals = [n, n, n];
         MeshSnapshot Create(MeshPoint[] p, int[] i, MeshPoint[] ns,
             MeshLengthUnit unit = MeshLengthUnit.Millimetre) =>
-            new(revision, unit, MeshCoordinateFrame.RightHandedZUp, p, i, ns, [7]);
+            unit == MeshLengthUnit.Millimetre
+                ? new(revision, unit, MeshCoordinateFrame.RightHandedZUp, p, i, ns, [7],
+                    new MeshProvenance("probe.flat", "1", MeshNormalPolicy.Flat, MeshSurfaceDeviationPolicy.PlanarNotApplicable))
+                : new(revision, unit, MeshCoordinateFrame.RightHandedZUp, p, i, ns, [7]);
 
         var snapshot = Create(points, indices, normals);
         var geometry = NeutralMeshAdapter.Convert(snapshot, out double error);
@@ -84,7 +87,7 @@ internal static class MeshAdapterProbeAssertions
         }
 
         ExpectRejection(Create(points, [0, 2, 1], normals), "STEP_ADAPTER_FLOAT_WINDING");
-        ExpectRejection(Create(points, indices, [n, n, new(0, 0, 1)]), "STEP_ADAPTER_FLOAT_WINDING");
+        ExpectRejection(Create(points, indices, [n, n, new(0, 0, 1)]), "STEP_ADAPTER_NORMAL_POLICY");
         ExpectRejection(Create(points, indices, [new(0, 0, 2), new(0, 0, 2), new(0, 0, 2)]),
             "STEP_ADAPTER_INVALID_NORMAL");
         ExpectRejection(Create([new(1024.00003, 0, 0), new(1025, 0, 0), new(1024, 1, 1)],
@@ -95,6 +98,7 @@ internal static class MeshAdapterProbeAssertions
             "MESH_ADAPTER_UNSUPPORTED_INPUT");
         Console.WriteLine("GENERAL_MESH_ADAPTER_PASS positive=1 negative=6");
         VerifySmoothMillimetreInput();
+        VerifyDeclaredNormalPolicy();
     }
 
     // Independent triangle: preserve the supplied non-identical unit normals.
@@ -108,7 +112,8 @@ internal static class MeshAdapterProbeAssertions
         MeshPoint n = new(0, 0, 1), left = new(-0.02, 0, z), right = new(0.02, 0, z);
         MeshSnapshot Create(MeshPoint[] ns, int[]? order = null) =>
             new(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
-                points, order ?? indices, ns, [7]);
+                points, order ?? indices, ns, [7],
+                new MeshProvenance("probe.curved", "1", MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal, 0.01));
         MeshPoint[] smooth = [n, left, right];
         var snapshot = Create(smooth);
         var geometry = NeutralMeshAdapter.Convert(snapshot, out double error);
@@ -135,6 +140,39 @@ internal static class MeshAdapterProbeAssertions
         ExpectRejection(Create(smooth, [0, 2, 1]), "STEP_ADAPTER_FLOAT_WINDING");
         ExpectRejection(Create([n, left, new(0, 0, 2)]), "STEP_ADAPTER_INVALID_NORMAL");
         Console.WriteLine("SMOOTH_MESH_ADAPTER_PASS positive=1 negative=5");
+    }
+
+    private static void VerifyDeclaredNormalPolicy()
+    {
+        var revision = new Guid("e1f976e0-45f6-4ee4-aea0-4ea7dde2bcf5");
+        MeshPoint[] points = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+        int[] indices = [0, 1, 2];
+        MeshPoint n = new(0, 0, 1), left = new(-0.02, 0, Math.Sqrt(1 - 0.02 * 0.02));
+        var flat = new MeshProvenance("probe.flat", "1", MeshNormalPolicy.Flat, MeshSurfaceDeviationPolicy.PlanarNotApplicable);
+        var smooth = new MeshProvenance("probe.curved", "1", MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal, 0.01);
+        var incompatible = new MeshProvenance("probe.invalid", "1", MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.PlanarNotApplicable);
+        MeshSnapshot Tagged(MeshProvenance p, MeshPoint[] ns) => new(revision, MeshLengthUnit.Millimetre,
+            MeshCoordinateFrame.RightHandedZUp, points, indices, ns, [7], p);
+
+        // Identical normals are legal under either policy (smooth caps stay flat).
+        foreach (var p in new[] { flat, smooth })
+        {
+            var result = NeutralMeshAdapter.Convert(Tagged(p, [n,n,n]), out double error);
+            var values = result.Normals;
+            if (error != 0 || values is null || values.Count != 3 ||
+                values[0] != Vector3.UnitZ || values[1] != Vector3.UnitZ || values[2] != Vector3.UnitZ)
+                throw new InvalidOperationException("DECLARED_NORMAL_POLICY_BUFFER");
+        }
+
+        ExpectRejection(new MeshSnapshot(revision, MeshLengthUnit.Millimetre,
+            MeshCoordinateFrame.RightHandedZUp, points, indices, [n,n,n], [7]),
+            "STEP_ADAPTER_PROVENANCE_REQUIRED");
+        // This would pass the prior smooth dot threshold; the flat declaration prohibits it.
+        ExpectRejection(Tagged(flat, [n,left,n]), "STEP_ADAPTER_NORMAL_POLICY");
+        // Distinct doubles collapse to the same float; still reject the flat-policy violation.
+        ExpectRejection(Tagged(flat, [n,new(1e-50,0,1),n]), "STEP_ADAPTER_NORMAL_POLICY");
+        ExpectRejection(Tagged(incompatible, [n,n,n]), "STEP_ADAPTER_NORMAL_POLICY");
+        Console.WriteLine("DECLARED_NORMAL_POLICY_PASS positive=2 negative=4");
     }
 
     private static void ExpectRejection(MeshSnapshot snapshot, string code)
