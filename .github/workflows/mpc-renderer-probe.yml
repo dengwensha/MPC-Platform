@@ -127,7 +127,7 @@ jobs:
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_GEOMETRY_ORACLE_PASS" -Quiet)) { throw "Missing geometry oracle success evidence." }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_MESH_CONTENT_IDENTITY_PASS $($data.MeshContentSha256)" -Quiet)) { throw "Missing matching mesh content identity evidence." }
-          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_EVIDENCE_REJECTIONS_PASS 6/6" -Quiet)) { throw "Missing content hash rejection evidence." }
+          if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "STEP_EVIDENCE_REJECTIONS_PASS 9/9" -Quiet)) { throw "Missing content hash rejection evidence." }
       - name: Render a real rotated STEP negative control
         run: |
           $env:MPC_STEP_MESH_INPUT_DIR = Join-Path $env:RUNNER_TEMP "step-mesh-input"
@@ -333,7 +333,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "47" -or $c.executed -ne "47" -or $c.passed -ne "47") { throw "Expected exactly forty-seven isolated mesh cases." }
+            if ($c.total -ne "48" -or $c.executed -ne "48" -or $c.passed -ne "48") { throw "Expected exactly forty-eight isolated mesh cases." }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
@@ -350,7 +350,7 @@ jobs:
                 -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
             Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 47/47"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 48/48"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -361,7 +361,7 @@ jobs:
               $data.LengthUnit -cne "Millimetre" -or $data.Positions.Count -ne 24 -or
               $data.TriangleIndices.Count -ne 36 -or $data.Faces.Count -ne 6) { throw "STEP mesh evidence invariant failed." }
           (Get-FileHash $mesh -Algorithm SHA256).Hash | Set-Content (Join-Path $evidence "t001-step-mesh.sha256")
-          if ($data.SchemaVersion -ne 2 -or $data.MeshContentFingerprintVersion -ne 1 -or $data.MeshContentSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "Invalid ordered mesh content identity." }
+          if ($data.SchemaVersion -ne 3 -or $data.MeshContentFingerprintVersion -ne 1 -or $data.MeshContentSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "Invalid ordered mesh content identity." }
           Write-Host "MPC_T001_STEP_MESH_PASS source=$hash root=$($data.SourceRoot) triangles=12 area=$($data.Area) signed_volume=$($data.SignedVolume)"
           Write-Host "STEP_MESH_CONTENT_SHA256 $($data.MeshContentSha256)"
           git diff --exit-code
@@ -606,7 +606,7 @@ jobs:
                   raise SystemExit(f"Missing passed test: {name}")
           evidence = pathlib.Path(os.environ["MPC_STEP_MESH_EVIDENCE_DIR"], "t001-step-mesh.json")
           data = json.loads(evidence.read_bytes())
-          if data.get("SchemaVersion") != 2 or data.get("MeshContentFingerprintVersion") != 1 or not re.fullmatch(r"[0-9A-F]{64}", data.get("MeshContentSha256", "")):
+          if data.get("SchemaVersion") != 3 or data.get("MeshContentFingerprintVersion") != 1 or not re.fullmatch(r"[0-9A-F]{64}", data.get("MeshContentSha256", "")):
               raise SystemExit("Missing mesh content identity.")
           # Independent binary encoding oracle: do not merely trust producer/consumer agreement.
           domain = b"MPC.OrderedMeshContent"

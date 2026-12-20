@@ -172,12 +172,23 @@ public static class StepMeshPreviewService
         var raw = produced.Mesh;
         if (raw.Unit != MeshLengthUnit.UnitlessSynthetic)
             throw new InvalidOperationException("MESH_UNEXPECTED_UNIT");
+        // The chosen and completed route supplies the immutable producer declaration.
+        // Planar profiles do not assert zero geometric error. Curved profiles reuse
+        // the producer's existing millimetre chord/surface budget, not a new tolerance.
+        MeshProvenance provenance = useSphere
+            ? new("mpc.sphere", "1", MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal,
+                CanonicalSphereSolidTessellator.SurfaceTolerance)
+            : useCylinder
+                ? new("mpc.cylinder", "1", MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal,
+                    CanonicalCylinderSolidTessellator.ChordTolerance)
+                : new(requireOrthogonalAudit ? "mpc.planar.orthogonal" : useGeneralPlanar ? "mpc.planar.contour" : "mpc.planar.legacy",
+                    "1", MeshNormalPolicy.Flat, MeshSurfaceDeviationPolicy.PlanarNotApplicable);
         // No coordinate conversion: only bind mm after the actual admission guard.
         var mesh = useSphere
             ? MeshSnapshot.CreateDensePrototype(raw.Revision, MeshLengthUnit.Millimetre, raw.Frame,
-                raw.Positions.ToArray(), raw.TriangleIndices.ToArray(), raw.Normals.ToArray(), raw.FaceIndices.ToArray())
+                raw.Positions.ToArray(), raw.TriangleIndices.ToArray(), raw.Normals.ToArray(), raw.FaceIndices.ToArray(), provenance)
             : new MeshSnapshot(raw.Revision, MeshLengthUnit.Millimetre, raw.Frame,
-                raw.Positions.ToArray(), raw.TriangleIndices.ToArray(), raw.Normals.ToArray(), raw.FaceIndices.ToArray());
+                raw.Positions.ToArray(), raw.TriangleIndices.ToArray(), raw.Normals.ToArray(), raw.FaceIndices.ToArray(), provenance);
         cancellationToken.ThrowIfCancellationRequested();
         return new StepMeshPreviewResult(new StepMeshPreview(mesh, geometry, links));
     }
