@@ -740,6 +740,68 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer resource measurement changed worktree." }
+      - name: Enforce provisional WARP resource regression guardrails
+        run: |
+          $ErrorActionPreference = "Stop"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $log = Join-Path $evidence "viewer-resource.log"
+          $report = Join-Path $evidence "viewer-resource-guardrails.log"
+          # PV01-A01/A02: two 200-cycle WARP runs on 3a5e998. These are
+          # diagnostic regression limits, NOT product memory or GPU budgets.
+          # Compare every post-warmup sample to cycle 020 and to an absolute
+          # ceiling (to catch a shifted baseline). Allow host/GC variability.
+          $budgets = @(
+            @{ Name = "managed_bytes"; Growth = 1MB; Ceiling = 8MB },
+            @{ Name = "private_bytes"; Growth = 32MB; Ceiling = 128MB },
+            @{ Name = "working_set_bytes"; Growth = 48MB; Ceiling = 256MB },
+            @{ Name = "handles"; Growth = 16; Ceiling = 800 }
+          )
+          function Test-ResourceLimit([long]$Baseline, [long]$Peak, [long]$Growth, [long]$Ceiling) {
+            return (($Peak - $Baseline) -le $Growth -and $Peak -le $Ceiling)
+          }
+          # Negative controls: each bound is exercised independently, and
+          # exact-boundary values must pass. A high baseline must not bypass
+          # the ceiling. These tests run before the real measurements.
+          foreach ($budget in $budgets) {
+            $growth = [long]$budget.Growth
+            $ceiling = [long]$budget.Ceiling
+            if ($ceiling -le ($growth + 1)) { throw "Invalid guardrail: $($budget.Name)" }
+            if (-not (Test-ResourceLimit 1 (1 + $growth) $growth $ceiling)) { throw "Growth boundary rejected: $($budget.Name)" }
+            if (Test-ResourceLimit 1 (2 + $growth) $growth $ceiling) { throw "Growth negative control not rejected: $($budget.Name)" }
+            if (-not (Test-ResourceLimit $ceiling $ceiling $growth $ceiling)) { throw "Ceiling boundary rejected: $($budget.Name)" }
+            if (Test-ResourceLimit ($ceiling + 1) ($ceiling + 1) $growth $ceiling) { throw "Ceiling negative control not rejected: $($budget.Name)" }
+          }
+          "VIEWER_GUARDRAIL_SELFTEST_PASS controls=16" | Tee-Object -FilePath $report
+          if (@(Select-String -Path $log -Pattern "^VIEWER_RESOURCE_ENV driver=Warp runtime=\S+ process64=True logical_processors=[1-9][0-9]*$").Count -ne 1) {
+            throw "Resource guardrails calibrated on WARP only; environment is not comparable."
+          }
+          $pattern = "^VIEWER_RESOURCE_SAMPLE cycle=(?<cycle>[0-9]{3}) stage=(?<stage>\w+) managed_bytes=(?<managed_bytes>[1-9][0-9]*) private_bytes=(?<private_bytes>[1-9][0-9]*) working_set_bytes=(?<working_set_bytes>[1-9][0-9]*) handles=(?<handles>[1-9][0-9]*)$"
+          $samples = @(foreach ($line in Get-Content -LiteralPath $log) {
+            $match = [regex]::Match($line, $pattern)
+            if ($match.Success -and [int]$match.Groups["cycle"].Value -ge 20) {
+              $sample = @{ cycle = [int]$match.Groups["cycle"].Value }
+              foreach ($budget in $budgets) { $sample[$budget.Name] = [long]$match.Groups[$budget.Name].Value }
+              $sample
+            }
+          })
+          $samples = @($samples | Sort-Object { $_.cycle })
+          if ($samples.Count -ne 19) { throw "Expected 19 post-warmup samples." }
+          for ($i = 0; $i -lt 19; $i++) {
+            if ($samples[$i].cycle -ne (20 + 10 * $i)) { throw "Unexpected post-warmup sample cycle." }
+          }
+          $failures = @()
+          foreach ($budget in $budgets) {
+            $name = $budget.Name
+            $baseline = [long]$samples[0][$name]
+            $endpoint = [long]$samples[-1][$name]
+            $peak = [long](($samples | ForEach-Object { $_[$name] } | Measure-Object -Maximum).Maximum)
+            $delta = $peak - $baseline
+            $pass = Test-ResourceLimit $baseline $peak $budget.Growth $budget.Ceiling
+            "VIEWER_GUARDRAIL metric=$name baseline=$baseline endpoint=$endpoint peak=$peak peak_growth=$delta growth_limit=$($budget.Growth) ceiling=$($budget.Ceiling) pass=$pass" | Tee-Object -FilePath $report -Append
+            if (-not $pass) { $failures += $name }
+          }
+          if ($failures.Count -gt 0) { throw "WARP resource regression guardrail exceeded: $($failures -join ', ')" }
+          "VIEWER_GUARDRAIL_PASS metrics=4 samples=19" | Tee-Object -FilePath $report -Append
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
