@@ -1,0 +1,3 @@
+resource-owner-console.txt -text whitespace=cr-at-eol
+ci-package-manifest.json -text whitespace=cr-at-eol
+*.webp -text
