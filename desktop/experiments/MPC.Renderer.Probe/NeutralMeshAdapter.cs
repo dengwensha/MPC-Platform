@@ -59,7 +59,7 @@ internal static class NeutralMeshAdapter
         };
     }
 
-    // Flat millimetre meshes: keep original indices and supplied face normals.
+    // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
     private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, out double maxError)
     {
         var positions = new Vector3Collection(snapshot.Positions.Count);
@@ -85,9 +85,18 @@ internal static class NeutralMeshAdapter
             int a = indices[i], b = indices[i+1], c = indices[i+2];
             var cross = Vector3.Cross(positions[b]-positions[a], positions[c]-positions[a]);
             float length = cross.Length();
-            if (!float.IsFinite(length) || length == 0 ||
-                Vector3.Dot(cross / length, normals[a]) < 0.999999f ||
-                normals[a] != normals[b] || normals[a] != normals[c])
+            if (!float.IsFinite(length) || length == 0)
+                throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+
+            // Flat normals retain the original strict gate. Bounded smooth normals
+            // may differ per vertex (T003 chord half-angle ~1.14 degrees).
+            // Check every vertex against the geometric winding; never recalculate normals.
+            var geometric = cross / length;
+            bool flat = normals[a] == normals[b] && normals[a] == normals[c];
+            float minDot = flat ? 0.999999f : 0.9995f;
+            if (!(Vector3.Dot(geometric, normals[a]) >= minDot) ||
+                !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
+                !(Vector3.Dot(geometric, normals[c]) >= minDot))
                 throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
         }
         maxError = error;

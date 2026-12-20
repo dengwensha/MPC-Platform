@@ -128,7 +128,7 @@ internal sealed class ViewerWindow : Window
     {
         token.ThrowIfCancellationRequested();
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return StepMeshPreviewService.CreateFromStream(stream, token);
+        return StepMeshPreviewService.CreateViewerFromStream(stream, token);
     }
 
     internal void CancelLoad()
