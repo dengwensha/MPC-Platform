@@ -655,6 +655,37 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer lifecycle changed worktree." }
+      - name: Measure twenty Viewer load and clear cycles
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-stress.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-stress-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer stress runtime failed." }
+          $hash = (Get-FileHash $prism -Algorithm SHA256).Hash
+          for ($i = 1; $i -le 20; $i++) {
+            $cycle = "{0:D2}" -f $i
+            foreach ($marker in @("VIEWER_STRESS_LOAD_PASS cycle=$cycle triangles=12 source=$hash", "VIEWER_STRESS_CLEAR_PASS cycle=$cycle triangles=0 slot=1 outstanding=0")) {
+              if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate stress evidence: $marker" }
+            }
+          }
+          foreach ($i in @(0, 5, 10, 15, 20)) {
+            $cycle = "{0:D2}" -f $i
+            if (@(Select-String -Path $log -Pattern "^VIEWER_STRESS_SAMPLE cycle=$cycle managed_bytes=[1-9][0-9]* private_bytes=[1-9][0-9]* working_set_bytes=[1-9][0-9]* handles=[1-9][0-9]*$").Count -ne 1) { throw "Missing or invalid resource sample: $cycle" }
+          }
+          foreach ($marker in @("VIEWER_STRESS_CLOSE_PASS cycles=20 outstanding=0", "VIEWER_STRESS_SMOKE_PASS cycles=20 disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate close evidence: $marker" }
+          }
+          foreach ($prefix in @("VIEWER_STRESS_LOAD_PASS", "VIEWER_STRESS_CLEAR_PASS")) {
+            if (@(Select-String -Path $log -SimpleMatch $prefix).Count -ne 20) { throw "Unexpected stress cycle count: $prefix" }
+          }
+          if (@(Select-String -Path $log -SimpleMatch "VIEWER_STRESS_SAMPLE").Count -ne 5) { throw "Unexpected resource sample count." }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer stress changed worktree." }
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
