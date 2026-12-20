@@ -240,5 +240,7 @@ internal static class Program
         [new(-1, -1, 0), new(1, -1, 0), new(0, 1, 0)],
         [0, 1, 2],
         [new(0, 0, 1), new(0, 0, 1), new(0, 0, 1)],
-        [0]);
+        [0],
+        new MeshProvenance("probe.viewer-foundation", "1", MeshNormalPolicy.Flat,
+            MeshSurfaceDeviationPolicy.PlanarNotApplicable));
 }

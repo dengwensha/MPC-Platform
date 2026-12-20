@@ -62,6 +62,13 @@ internal static class NeutralMeshAdapter
     // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
     private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, out double maxError)
     {
+        var provenance = snapshot.Provenance ??
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
+        // This prototype accepts curved smooth profiles only when explicitly declared.
+        // Planar-only profiles cannot opt into a relaxed winding threshold.
+        if (provenance.NormalPolicy == MeshNormalPolicy.Smooth &&
+            provenance.SurfaceDeviationPolicy != MeshSurfaceDeviationPolicy.BoundedChordal)
+            throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
         var positions = new Vector3Collection(snapshot.Positions.Count);
         var normals = new Vector3Collection(snapshot.Normals.Count);
         var indices = new IntCollection(snapshot.TriangleIndices.Count);
@@ -88,12 +95,16 @@ internal static class NeutralMeshAdapter
             if (!float.IsFinite(length) || length == 0)
                 throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
 
-            // Flat normals retain the original strict gate. Bounded smooth normals
-            // may differ per vertex (T003 chord half-angle ~1.14 degrees).
-            // Check every vertex against the geometric winding; never recalculate normals.
+            // A flat declaration requires identical source normals, before float rounding.
+            // On smooth profiles, even the flat rendered facets (e.g. cylinder caps)
+            // retain the strict threshold. No normal recomputation or tolerance change.
+            bool declaredFlat = provenance.NormalPolicy == MeshNormalPolicy.Flat;
+            if (declaredFlat && (snapshot.Normals[a] != snapshot.Normals[b] ||
+                snapshot.Normals[a] != snapshot.Normals[c]))
+                throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
             var geometric = cross / length;
-            bool flat = normals[a] == normals[b] && normals[a] == normals[c];
-            float minDot = flat ? 0.999999f : 0.9995f;
+            bool renderedFlat = normals[a] == normals[b] && normals[a] == normals[c];
+            float minDot = declaredFlat || renderedFlat ? 0.999999f : 0.9995f;
             if (!(Vector3.Dot(geometric, normals[a]) >= minDot) ||
                 !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
                 !(Vector3.Dot(geometric, normals[c]) >= minDot))

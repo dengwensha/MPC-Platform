@@ -1,0 +1,7 @@
+# MPC-UI-02-A04-S03 — Enforce declared normal policy [HARDEN]
+
+Start: 170c8231431724f5cac1a8fa62e497d53bfdfd57. S02 Renderer 50673117445 and full 50673117438 PASS. DR5-N02 partial.
+
+Millimetre adapter now requires provenance and uses the declared normal policy. Flat requires identical source-double normals per triangle (before float conversion), then the original strict 0.999999f dot gate. Smooth needs explicit bounded-chordal policy; differing rendered normals retain 0.9995f, identical rendered normals retain 0.999999f (cylinder caps). Existing unit-length squared tolerance 1e-6 and float coordinate budget 1e-5 mm unchanged. Synthetic cube path is unchanged; legacy untagged mm cannot silently use smooth admission. No verification of a declared chordal budget by the renderer; producer's geometric oracle remains responsible. No new backend, production import path, fixture, tessellation, Core/Worker or package change.
+
+Existing adapter probes tagged intentionally; previous 1+6 and 1+5 checks retained with exact error on flat mismatch. New marker DECLARED_NORMAL_POLICY_PASS positive=2 negative=4 enforces flat and curved-cap acceptance, untagged rejection, non-identical flat normals that would pass legacy smooth threshold, double differences lost by float rounding, incompatible planar smooth declaration. New diagnostic codes mapped to safe user message. Existing 35 contract / 48 mesh / 9 evidence checks and full validation remain required. Local SDK unavailable; CI provides execution evidence. S04 to reconcile DR5-N02 and gates; no merge approval.

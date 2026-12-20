@@ -56,7 +56,7 @@ internal sealed class StepMeshEvidence
         Require(StringComparer.OrdinalIgnoreCase.Equals(actual, expectedHash), "STEP_EVIDENCE_HASH");
         using var document = JsonDocument.Parse(bytes);
         var root = document.RootElement;
-        Require(root.GetProperty("SchemaVersion").GetInt32() == 2 &&
+        Require(root.GetProperty("SchemaVersion").GetInt32() == 3 &&
             root.GetProperty("SourceSha256").GetString() == SourceFingerprint &&
             root.GetProperty("SourceRoot").GetString() == SourceRoot &&
             root.GetProperty("LengthUnit").GetString() == "Millimetre" &&
@@ -66,8 +66,18 @@ internal sealed class StepMeshEvidence
         MeshPoint[] normals = Points(root.GetProperty("Normals"), 24);
         int[] indices = Integers(root.GetProperty("TriangleIndices"), 36);
         int[] faceIndices = Integers(root.GetProperty("FaceIndices"), 12);
+        // T001 is a fixture-specific evidence path, not arbitrary producer admission.
+        Require(root.TryGetProperty("Provenance", out var producer) && producer.ValueKind == JsonValueKind.Object &&
+            producer.TryGetProperty("SchemaVersion", out var schema) && schema.ValueKind == JsonValueKind.Number &&
+            schema.TryGetInt32(out int schemaVersion) && schemaVersion == MeshProvenance.SchemaVersion &&
+            MatchesString(producer, "ProducerId", "mpc.planar.legacy") && MatchesString(producer, "ProducerVersion", "1") &&
+            MatchesString(producer, "NormalPolicy", "Flat") && MatchesString(producer, "SurfaceDeviationPolicy", "PlanarNotApplicable") &&
+            producer.TryGetProperty("MaximumChordalDeviationMillimetres", out var chord) && chord.ValueKind == JsonValueKind.Null,
+            "STEP_EVIDENCE_PROVENANCE");
+        var provenance = new MeshProvenance("mpc.planar.legacy", "1", MeshNormalPolicy.Flat,
+            MeshSurfaceDeviationPolicy.PlanarNotApplicable);
         var snapshot = new MeshSnapshot(revision, MeshLengthUnit.Millimetre,
-            MeshCoordinateFrame.RightHandedZUp, positions, indices, normals, faceIndices);
+            MeshCoordinateFrame.RightHandedZUp, positions, indices, normals, faceIndices, provenance);
         var bounds = root.GetProperty("Bounds");
         Require(Point(bounds.GetProperty("Minimum")) == snapshot.Bounds.Minimum &&
             Point(bounds.GetProperty("Maximum")) == snapshot.Bounds.Maximum, "STEP_EVIDENCE_BOUNDS");
@@ -109,6 +119,9 @@ internal sealed class StepMeshEvidence
             root.GetProperty("MeshContentSha256").GetString() == contentHash, "STEP_EVIDENCE_CONTENT_HASH");
         return new StepMeshEvidence(snapshot, actual, contentHash);
     }
+
+    private static bool MatchesString(JsonElement parent, string name, string value) =>
+        parent.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String && property.GetString() == value;
 
     private static MeshPoint[] Points(JsonElement array, int count)
     {
@@ -152,6 +165,15 @@ internal sealed class StepMeshEvidence
         var wrongContent = JsonNode.Parse(bytes)!.AsObject();
         wrongContent["MeshContentSha256"] = new string('0', 64);
         ExpectChanged(wrongContent, "STEP_EVIDENCE_CONTENT_HASH");
+        var missingProducer = JsonNode.Parse(bytes)!.AsObject();
+        missingProducer.Remove("Provenance");
+        ExpectChanged(missingProducer, "STEP_EVIDENCE_PROVENANCE");
+        var wrongProducer = JsonNode.Parse(bytes)!.AsObject();
+        wrongProducer["Provenance"]!["ProducerId"] = "mpc.sphere";
+        ExpectChanged(wrongProducer, "STEP_EVIDENCE_PROVENANCE");
+        var wrongChord = JsonNode.Parse(bytes)!.AsObject();
+        wrongChord["Provenance"]!["MaximumChordalDeviationMillimetres"] = 0.01;
+        ExpectChanged(wrongChord, "STEP_EVIDENCE_PROVENANCE");
         // A new revision and new transient canonical face GUIDs must affect
         // transport bytes, but neither may affect the ordered mesh content hash.
         var changedIds = JsonNode.Parse(bytes)!.AsObject();
@@ -164,7 +186,7 @@ internal sealed class StepMeshEvidence
         var reparsed = Parse(changed, changedHash);
         Require(original.MeshSha256 != reparsed.MeshSha256 &&
             original.MeshContentSha256 == reparsed.MeshContentSha256, "STEP_EVIDENCE_IDENTITY_SEPARATION");
-        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 6/6");
+        Console.WriteLine("STEP_EVIDENCE_REJECTIONS_PASS 9/9");
         Console.WriteLine($"STEP_MESH_CONTENT_IDENTITY_PASS {original.MeshContentSha256}");
     }
     private static void ExpectChanged(JsonObject root, string code)

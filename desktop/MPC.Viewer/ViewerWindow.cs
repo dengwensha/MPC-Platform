@@ -187,7 +187,8 @@ internal sealed class ViewerWindow : Window
                 {
                     IOException or UnauthorizedAccessException => "VIEWER_FILE_IO",
                     InvalidOperationException when error.Message is "STEP_ADAPTER_PRECISION" or
-                        "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" => error.Message,
+                        "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" or
+                        "STEP_ADAPTER_PROVENANCE_REQUIRED" or "STEP_ADAPTER_NORMAL_POLICY" => error.Message,
                     _ => "VIEWER_UNEXPECTED"
                 };
                 Console.Error.WriteLine("VIEWER_LOAD_EXCEPTION " + error.GetType().Name);

@@ -54,6 +54,8 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
             "GEOMETRY_ROOT" or "GEOMETRY_MAPPING" or "GEOMETRY_SHELL_SCOPE" or
                 "GEOMETRY_FACE_LINK" or "GEOMETRY_FACE_DUPLICATE" or "GEOMETRY_FACE_COVERAGE" or
                 "GEOMETRY_SEMANTIC_VALUE" => "STEP geometry is not supported by this prototype.",
+            "STEP_ADAPTER_PROVENANCE_REQUIRED" or "STEP_ADAPTER_NORMAL_POLICY" =>
+                "Model cannot be displayed with the current mesh validation policy.",
             "STEP_ADAPTER_PRECISION" or "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" =>
                 "Model cannot be displayed within the current renderer precision limits.",
             "VIEWER_FILE_IO" => "The selected file cannot be read.",

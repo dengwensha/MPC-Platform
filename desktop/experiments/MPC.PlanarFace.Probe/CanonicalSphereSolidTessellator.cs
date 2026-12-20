@@ -10,7 +10,7 @@ namespace MPC.PlanarFace.Probe;
 internal static class CanonicalSphereSolidTessellator
 {
     private const double SeamTolerance=0.0025;
-    private const double SurfaceTolerance=0.01;
+    internal const double SurfaceTolerance=0.01;
     private const double Epsilon=1e-8;
 
     internal static SolidMeshResult Create(Solid solid,Guid revision,CancellationToken token)

@@ -101,17 +101,73 @@ public sealed class GuardedStepMeshProbeTests
         if (!string.IsNullOrWhiteSpace(directory))
         {
             Directory.CreateDirectory(directory);
+            var provenance = Assert.IsType<MeshProvenance>(mesh.Provenance);
             var evidence = new
             {
-                SchemaVersion = 2, mesh.Revision, SourceSha256 = preview.SourceSha256,
+                SchemaVersion = 3, mesh.Revision, SourceSha256 = preview.SourceSha256,
                 MeshContentFingerprintVersion = StepMeshContentFingerprint.Version, MeshContentSha256 = contentHash,
                 SourceRoot = preview.SourceRoot, LengthUnit = mesh.Unit.ToString(), Frame = mesh.Frame.ToString(),
+                Provenance = new
+                {
+                    SchemaVersion = MeshProvenance.SchemaVersion, ProducerId = provenance.ProducerId,
+                    provenance.ProducerVersion, NormalPolicy = provenance.NormalPolicy.ToString(),
+                    SurfaceDeviationPolicy = provenance.SurfaceDeviationPolicy.ToString(),
+                    provenance.MaximumChordalDeviationMillimetres
+                },
                 mesh.Positions, mesh.TriangleIndices, mesh.Normals, mesh.FaceIndices,
                 Faces = identities, mesh.Bounds, Area = area, SignedVolume = volume
             };
             string json = JsonSerializer.Serialize(evidence, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(Path.Combine(directory, "t001-step-mesh.json"), json);
         }
+    }
+
+    [Fact]
+    public void SuccessfulViewerAndHeadlessRoutesCarryTheirActualProducerDeclarations()
+    {
+        static byte[] Fixture(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+            "TestData", "Step", "Golden", name + ".step"));
+
+        static void Check(StepMeshPreviewResult result, string id, MeshNormalPolicy normal, double? chord)
+        {
+            Assert.True(result.Succeeded, result.DiagnosticCode);
+            var preview = Assert.IsType<StepMeshPreview>(result.Preview);
+            var p = Assert.IsType<MeshProvenance>(preview.Mesh.Provenance);
+            Assert.Equal(id, p.ProducerId);
+            Assert.Equal("1", p.ProducerVersion);
+            Assert.Equal(normal, p.NormalPolicy);
+            Assert.Equal(chord is null ? MeshSurfaceDeviationPolicy.PlanarNotApplicable :
+                MeshSurfaceDeviationPolicy.BoundedChordal, p.SurfaceDeviationPolicy);
+            Assert.Equal(chord, p.MaximumChordalDeviationMillimetres);
+        }
+
+        foreach (var (name, id, normal, chord) in new (string, string, MeshNormalPolicy, double?)[]
+        {
+            ("T001_PRISM", "mpc.planar.legacy", MeshNormalPolicy.Flat, null),
+            ("T101_BASIC_POCKET", "mpc.planar.orthogonal", MeshNormalPolicy.Flat, null),
+            ("T103_MULTIPLE_ISLANDS", "mpc.planar.orthogonal", MeshNormalPolicy.Flat, null),
+            ("T003_CYLINDER", "mpc.cylinder", MeshNormalPolicy.Smooth, 0.01),
+            ("T002_SPHERE", "mpc.sphere", MeshNormalPolicy.Smooth, 0.01)
+        })
+        {
+            using var source = new MemoryStream(Fixture(name), writable: false);
+            Check(StepMeshPreviewService.CreateViewerFromStream(source), id, normal, chord);
+        }
+
+        var prism = Fixture("T001_PRISM");
+        var legacy = StepMeshPreviewService.Create(prism);
+        Check(legacy, "mpc.planar.legacy", MeshNormalPolicy.Flat, null);
+        Check(StepMeshPreviewService.CreateGeneralPlanarForProbe(prism), "mpc.planar.contour", MeshNormalPolicy.Flat, null);
+        Check(StepMeshPreviewService.CreateOrthogonalForProbe(prism), "mpc.planar.orthogonal", MeshNormalPolicy.Flat, null);
+        Check(StepMeshPreviewService.CreateCylinderForProbe(Fixture("T003_CYLINDER")), "mpc.cylinder", MeshNormalPolicy.Smooth, 0.01);
+        Check(StepMeshPreviewService.CreateSphereForProbe(Fixture("T002_SPHERE")), "mpc.sphere", MeshNormalPolicy.Smooth, 0.01);
+
+        // Adding a declaration does not change the v1 ordered-buffer identity.
+        var mesh = Assert.IsType<StepMeshPreview>(legacy.Preview).Mesh;
+        var untagged = new MeshSnapshot(mesh.Revision, mesh.Unit, mesh.Frame,
+            mesh.Positions.ToArray(), mesh.TriangleIndices.ToArray(), mesh.Normals.ToArray(), mesh.FaceIndices.ToArray());
+        Assert.Null(untagged.Provenance);
+        Assert.Equal(StepMeshContentFingerprint.Compute(untagged), StepMeshContentFingerprint.Compute(mesh));
     }
 
     [Fact]
