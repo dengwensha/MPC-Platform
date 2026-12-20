@@ -10,7 +10,8 @@ public enum ViewerState
     RenderFailed,
     Loading,
     Cancelled,
-    LoadFailed
+    LoadFailed,
+    Closing
 }
 
 // Presentation state only. No WPF, graphics, file access or geometry processing.
@@ -23,7 +24,7 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
     private string failureText = "Could not open STEP file.";
 
     public ViewerState State => state;
-    public bool CanOpen => state is ViewerState.Ready or ViewerState.PreviewVisible or ViewerState.Cancelled or ViewerState.LoadFailed;
+    public bool CanOpen => state is ViewerState.Ready or ViewerState.PreviewVisible or ViewerState.Cancelled or ViewerState.LoadFailed or ViewerState.Loading;
     public bool CanCancel => state == ViewerState.Loading;
 
     public string StatusText => state switch
@@ -35,6 +36,7 @@ public sealed class ViewerViewModel : INotifyPropertyChanged
         ViewerState.Loading => "Loading STEP model…",
         ViewerState.Cancelled => "Load cancelled — no model loaded",
         ViewerState.LoadFailed => failureText,
+        ViewerState.Closing => "Closing — waiting for the current load to finish…",
         _ => "Viewer unavailable"
     };
 

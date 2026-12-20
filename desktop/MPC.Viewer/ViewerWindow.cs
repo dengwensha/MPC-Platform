@@ -26,7 +26,13 @@ internal sealed class ViewerWindow : Window
     private readonly Viewport3DX viewport;
     private readonly MeshGeometryModel3D model;
     private CancellationTokenSource? activeLoad;
+    private readonly SemaphoreSlim loadGate = new(1, 1);
+    private readonly Func<string, CancellationToken, StepMeshPreviewResult> readStep;
+    private int outstandingLoads;
+    private bool closing;
     private bool closed;
+    internal int OutstandingLoads => outstandingLoads;
+    internal bool IsClosing => closing;
     internal string? LastSourceFingerprint { get; private set; }
     internal string? LastDiagnosticCode { get; private set; }
 
@@ -34,9 +40,10 @@ internal sealed class ViewerWindow : Window
     internal bool IsMeshVisible => model.IsRendering && model.Geometry is not null;
     internal bool IsMeshRenderable => model.SceneNode.IsAttached && model.SceneNode.IsRenderable;
 
-    internal ViewerWindow(Viewport3DX viewport)
+    internal ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, StepMeshPreviewResult>? readStep = null)
     {
         this.viewport = viewport;
+        this.readStep = readStep ?? ReadStep;
         Title = "MPC Viewer — Prototype";
         Width = 1000;
         Height = 680;
@@ -76,19 +83,31 @@ internal sealed class ViewerWindow : Window
         open.Click += async (_, _) =>
         {
             var dialog = new OpenFileDialog { Filter = "STEP files (*.step;*.stp)|*.step;*.stp", CheckFileExists = true, Multiselect = false };
-            if (dialog.ShowDialog(this) == true)
+            if (dialog.ShowDialog(this) == true && !closing && ViewModel.CanOpen)
                 await LoadStepAsync(dialog.FileName);
         };
         var cancel = new Button { Content = "Cancel load", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
         cancel.SetBinding(IsEnabledProperty, new Binding(nameof(ViewerViewModel.CanCancel)));
-        cancel.Click += (_, _) => activeLoad?.Cancel();
+        cancel.Click += (_, _) => CancelLoad();
         toolbar.Children.Add(open);
         toolbar.Children.Add(cancel);
         DockPanel.SetDock(toolbar, Dock.Top);
         layout.Children.Add(toolbar);
         layout.Children.Add(viewport);
         Content = layout;
-        Closed += (_, _) => { closed = true; activeLoad?.Cancel(); };
+        Closing += (_, e) =>
+        {
+            closing = true;
+            if (outstandingLoads == 0)
+                return;
+            // Do not dispose the viewport or exit its dispatcher while requests
+            // still own a worker or an asynchronous continuation.
+            e.Cancel = true;
+            IsEnabled = false;
+            ViewModel.UpdateState(ViewerState.Closing);
+            CancelLoad();
+        };
+        Closed += (_, _) => { closed = true; loadGate.Dispose(); };
     }
 
     internal void ShowMesh(MeshSnapshot snapshot)
@@ -103,28 +122,44 @@ internal sealed class ViewerWindow : Window
         ViewModel.UpdateState(ViewerState.PreviewVisible);
     }
 
-    // One active load. The Open action stays disabled until the cooperative
-    // operation completes, so no stale result can overtake a later request.
+    // A newer request cancels the previous one. Exactly one producer may
+    // run, even when an obsolete producer does not observe cancellation yet.
+    internal static StepMeshPreviewResult ReadStep(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return StepMeshPreviewService.CreateFromStream(stream, token);
+    }
+
+    internal void CancelLoad()
+    {
+        Dispatcher.VerifyAccess();
+        activeLoad?.Cancel();
+    }
+
+    private bool CanPublish(CancellationTokenSource request) =>
+        !closing && ReferenceEquals(activeLoad, request) && ViewModel.State != ViewerState.RenderFailed;
+
     internal async Task LoadStepAsync(string path)
     {
         Dispatcher.VerifyAccess();
-        if (closed || activeLoad is not null || !ViewModel.CanOpen)
+        if (closing || !ViewModel.CanOpen)
             throw new InvalidOperationException("VIEWER_LOAD_STATE");
         using var request = new CancellationTokenSource();
+        CancelLoad();
         activeLoad = request;
+        outstandingLoads++;
+        bool acquired = false;
         LastSourceFingerprint = null;
         LastDiagnosticCode = null;
         try
         {
             ClearMesh();
             ViewModel.UpdateState(ViewerState.Loading);
-            var result = await Task.Run(() =>
-            {
-                request.Token.ThrowIfCancellationRequested();
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                return StepMeshPreviewService.CreateFromStream(stream, request.Token);
-            }, request.Token);
-            if (closed || ViewModel.State == ViewerState.RenderFailed)
+            await loadGate.WaitAsync(request.Token);
+            acquired = true;
+            var result = await Task.Run(() => readStep(path, request.Token), request.Token);
+            if (!CanPublish(request))
                 return;
             request.Token.ThrowIfCancellationRequested();
             if (result.Preview is { } preview)
@@ -137,12 +172,12 @@ internal sealed class ViewerWindow : Window
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            if (!closed && ViewModel.State != ViewerState.RenderFailed)
+            if (CanPublish(request))
                 ViewModel.UpdateState(ViewerState.Cancelled);
         }
         catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
         {
-            if (closed || ViewModel.State == ViewerState.RenderFailed)
+            if (!CanPublish(request))
                 return;
             if (request.IsCancellationRequested)
                 ViewModel.UpdateState(ViewerState.Cancelled);
@@ -161,7 +196,13 @@ internal sealed class ViewerWindow : Window
         }
         finally
         {
-            activeLoad = null;
+            if (acquired)
+                loadGate.Release();
+            if (ReferenceEquals(activeLoad, request))
+                activeLoad = null;
+            outstandingLoads--;
+            if (closing && outstandingLoads == 0)
+                _ = Dispatcher.BeginInvoke(new Action(() => { if (!closed) Close(); }));
         }
     }
 

@@ -639,6 +639,22 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
           if (git status --porcelain) { throw "Viewer STEP runtime changed worktree." }
+      - name: Verify Viewer cancellation, supersession and close drain
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP "viewer-publish"
+          $evidence = Join-Path $env:RUNNER_TEMP "viewer-step-evidence"
+          $golden = Resolve-Path "../../tests/MPC.Tests/TestData/Step/Golden"
+          $prism = Join-Path $golden "T001_PRISM.step"
+          $cylinder = Join-Path $golden "T003_CYLINDER.step"
+          $log = Join-Path $evidence "viewer-lifecycle.log"
+          dotnet (Join-Path $publish "MPC.Viewer.dll") --viewer-lifecycle-smoke $prism $cylinder | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Viewer lifecycle runtime failed." }
+          foreach ($marker in @("VIEWER_DISPATCHER_HEARTBEAT_PASS ticks=3 interval_ms=100", "VIEWER_LATEST_REQUEST_PASS submitted=3 producers=2 stale_previews=0", "VIEWER_CANCEL_PASS stale_previews=0 triangles=0", "VIEWER_CANCEL_RECOVERY_PASS triangles=12", "VIEWER_CLOSE_DRAIN_PASS producers=5 outstanding=0 late_previews=0", "VIEWER_LIFECYCLE_SMOKE_PASS disposed=1")) {
+            if (@(Select-String -Path $log -SimpleMatch $marker).Count -ne 1) { throw "Missing or duplicate lifecycle evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Whitespace check failed." }
+          if (git status --porcelain) { throw "Viewer lifecycle changed worktree." }
       - name: Preserve Viewer STEP evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
