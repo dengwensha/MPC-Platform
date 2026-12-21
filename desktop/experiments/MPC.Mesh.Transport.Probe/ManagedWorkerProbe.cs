@@ -10,7 +10,7 @@ internal static partial class Program
     private const string ResultName = MeshResultEnvelope.ResultName;
     private const string PayloadName = MeshResultEnvelope.PayloadName;
     // Construct a fixed typed GUID and let .NET format the canonical 32-digit key.
-    private static readonly string AdmissionKey =
+    internal static readonly string AdmissionKey =
         new Guid(0x5e289348, unchecked((short)0xfbd3), 0x4d61, 0x89, 0xba, 0x3d, 0x75, 0x6f, 0xc3, 0xef, 0xcd).ToString("N");
     private static void ManagedWorkerSmoke(string prismPath, string spherePath)
     {

@@ -14,7 +14,7 @@ internal sealed record WorkerObservation(WorkerOutcome Outcome, uint? ExitCode, 
 internal static class WorkerLifecycle
 {
     public static WorkerObservation Run(string key, string executable, string arguments, TimeSpan executionLimit,
-        CancellationToken cancellation, bool captureResources = false)
+        CancellationToken cancellation, bool captureResources = false, Action<int>? beforeResumeForProbe = null)
     {
         if (executionLimit <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(executionLimit));
         if (cancellation.IsCancellationRequested) return new(WorkerOutcome.Cancelled, null, null, 0, 0);
@@ -48,7 +48,7 @@ internal static class WorkerLifecycle
                     if (lease.ActiveProcesses != 0) throw new InvalidOperationException("RESOURCE_JOB_NOT_EMPTY");
                     observer.ConfigurePrototypeLimit();
                 }
-                try { pid = lease.Start(executable, arguments, id => { root.BeforeResume(id); observer?.BeforeResume(id); }); }
+                try { pid = lease.Start(executable, arguments, id => { root.BeforeResume(id); observer?.BeforeResume(id); beforeResumeForProbe?.Invoke(id); }); }
                 catch (Win32Exception) when (!captureResources) { outcome = WorkerOutcome.LaunchFailed; }
                 if (pid.HasValue)
                 {

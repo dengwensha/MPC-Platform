@@ -21,13 +21,15 @@ namespace MPC.Viewer;
 
 // The application owns the effects manager and viewport. This window owns
 // their presentation and one reusable mesh slot, not the input geometry.
+internal sealed record ViewerLoadResult(MeshSnapshot? Mesh, string? SourceFingerprint, string? DiagnosticCode);
+
 internal sealed class ViewerWindow : Window
 {
     private readonly Viewport3DX viewport;
     private readonly MeshGeometryModel3D model;
     private CancellationTokenSource? activeLoad;
     private readonly SemaphoreSlim loadGate = new(1, 1);
-    private readonly Func<string, CancellationToken, StepMeshPreviewResult> readStep;
+    private readonly Func<string, CancellationToken, ViewerLoadResult> readStep;
     private int outstandingLoads;
     private bool closing;
     private bool closed;
@@ -41,9 +43,16 @@ internal sealed class ViewerWindow : Window
     internal bool IsMeshRenderable => model.SceneNode.IsAttached && model.SceneNode.IsRenderable;
 
     internal ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, StepMeshPreviewResult>? readStep = null)
+        : this(viewport, (path, token) => ToLoadResult(readStep is null ? ReadStep(path, token) : readStep(path, token)), true) { }
+
+    // The separately built integration probe uses this same window and publication gate.
+    internal static ViewerWindow WithWorkerReader(Viewport3DX viewport,
+        Func<string, CancellationToken, ViewerLoadResult> reader) => new(viewport, reader, true);
+
+    private ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, ViewerLoadResult> reader, bool _)
     {
         this.viewport = viewport;
-        this.readStep = readStep ?? ReadStep;
+        this.readStep = reader;
         Title = "MPC Viewer — Prototype";
         Width = 1000;
         Height = 680;
@@ -110,7 +119,7 @@ internal sealed class ViewerWindow : Window
         Closed += (_, _) => { closed = true; loadGate.Dispose(); };
     }
 
-    internal void ShowMesh(MeshSnapshot snapshot)
+    internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null)
     {
         Dispatcher.VerifyAccess();
         ClearMesh();
@@ -119,6 +128,7 @@ internal sealed class ViewerWindow : Window
         model.Geometry = geometry;
         model.IsRendering = true;
         viewport.RenderHost?.InvalidateRender();
+        LastSourceFingerprint = sourceFingerprint;
         ViewModel.UpdateState(ViewerState.PreviewVisible);
     }
 
@@ -130,6 +140,9 @@ internal sealed class ViewerWindow : Window
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return StepMeshPreviewService.CreateViewerFromStream(stream, token);
     }
+
+    private static ViewerLoadResult ToLoadResult(StepMeshPreviewResult result) =>
+        new(result.Preview?.Mesh, result.Preview?.SourceSha256, result.DiagnosticCode);
 
     internal void CancelLoad()
     {
@@ -162,11 +175,8 @@ internal sealed class ViewerWindow : Window
             if (!CanPublish(request))
                 return;
             request.Token.ThrowIfCancellationRequested();
-            if (result.Preview is { } preview)
-            {
-                ShowMesh(preview.Mesh);
-                LastSourceFingerprint = preview.SourceSha256;
-            }
+            if (result.Mesh is { } mesh && result.SourceFingerprint is { } fingerprint && result.DiagnosticCode is null)
+                ShowMesh(mesh, fingerprint);
             else
                 Reject(result.DiagnosticCode ?? "VIEWER_UNEXPECTED");
         }
@@ -246,6 +256,7 @@ internal sealed class ViewerWindow : Window
     internal void ClearMesh()
     {
         Dispatcher.VerifyAccess();
+        LastSourceFingerprint = null;
         model.IsRendering = false;
         model.Geometry = null;
         viewport.RenderHost?.InvalidateRender();
