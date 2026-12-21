@@ -14,7 +14,21 @@ internal static class CanonicalCylinderSolidTessellator
     private const double Epsilon=1e-8;
 
     internal static SolidMeshResult Create(Solid solid,Guid revision,CancellationToken token)
+        => CreateCore(solid,revision,token,null,out _);
+
+    // Internal headless experiment only: no published provenance/Viewer admission.
+    internal static (SolidMeshResult Result,CircularSectionTolerance Tolerance) CreateParametric(
+        Solid solid,Guid revision,ParametricGeometryTolerance profile,CancellationToken token)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        var result=CreateCore(solid,revision,token,profile,out var tolerance);
+        return (result,tolerance!);
+    }
+
+    private static SolidMeshResult CreateCore(Solid solid,Guid revision,CancellationToken token,
+        ParametricGeometryTolerance? profile,out CircularSectionTolerance? tolerance)
+    {
+        tolerance=null;
         token.ThrowIfCancellationRequested();
         Require(solid.InnerShells.Count==0&&solid.OuterShell.IsClosed&&solid.OuterShell.Count==4,"CYL_SCOPE");
         var faces=solid.OuterShell.Faces.ToArray();
@@ -24,6 +38,7 @@ internal static class CanonicalCylinderSolidTessellator
         Require(sides.Length==2&&caps.Length==2,"CYL_SURFACE");
         var cylinder=(Cylinder3D)sides[0].Surface;
         double cx=cylinder.AxisOrigin.X,cy=cylinder.AxisOrigin.Y,r=cylinder.Radius;
+        tolerance=profile?.PlanCircularSection(r);
         double low=((Plane3D)caps[0].Surface).Origin.Z,high=((Plane3D)caps[1].Surface).Origin.Z;
         Require(high-low>Epsilon,"CYL_HEIGHT");
         foreach(var side in sides)
@@ -76,7 +91,14 @@ internal static class CanonicalCylinderSolidTessellator
                     (a.Z==low||a.Z==high),"CYL_CIRCLE");
                 var cap=uses.Single(u=>u.Face.Surface is Plane3D).Face;
                 Require(((Plane3D)cap.Surface).Origin.Z==a.Z,"CYL_CIRCLE");
-                samples.Add(edge,CanonicalCircularEdgeSampler.SampleHalfCircle(edge,ChordTolerance,token));
+                if(profile is null)
+                    samples.Add(edge,CanonicalCircularEdgeSampler.SampleHalfCircle(edge,ChordTolerance,token));
+                else
+                {
+                    var sampled=CanonicalCircularEdgeSampler.SampleParametricHalfCircle(edge,profile,token);
+                    Require(sampled.Tolerance==tolerance,"CYL_SAMPLING");
+                    samples.Add(edge,sampled.Polyline);
+                }
             }
             else if(edge.Curve is Line3D line)
             {

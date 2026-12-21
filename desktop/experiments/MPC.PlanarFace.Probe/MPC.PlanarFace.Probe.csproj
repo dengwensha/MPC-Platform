@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MPC.StepMesh.Preview" />
+    <InternalsVisibleTo Include="MPC.StepMesh.Probe.Tests" />
   </ItemGroup>
 </Project>
