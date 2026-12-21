@@ -16,6 +16,8 @@ internal static class WorkerProgram
             if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return 4;
             if (args.Length == 2 && args[1] == ParametricWorkerStaging.Mode)
                 return ParametricWorkerProgram.Run(directory);
+            if (args.Length == 2 && args[1] == ParametricWorkerStaging.SphereMode)
+                return ParametricWorkerProgram.RunSphere(directory);
             var input = MeshRequestStaging.Read(directory);
             // Explicit test-only CLI modes; never selected by STEP content.
             if (args.Length == 2) return WorkerMemoryFaultProbe.Run(args[1], directory);

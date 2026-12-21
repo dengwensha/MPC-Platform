@@ -11,19 +11,31 @@ internal static class ParametricWorkerStaging
     public const string ResultName="result-v2.bin";
     public const string PayloadName="mesh-v2.bin";
     public const string Mode="--probe-parametric-cylinder";
+    public const string SphereMode="--probe-parametric-sphere";
 
     public static ExpectedParametricMeshRequest Stage(string dir,byte[] source,Guid id,int max,ParametricMeshProfile profile)
+        => StageCore(dir,source,id,max,profile,false);
+
+    public static ExpectedParametricMeshRequest StageSphere(string dir,byte[] source,Guid id,int max,ParametricMeshProfile profile)
+        => StageCore(dir,source,id,max,profile,true);
+
+    private static ExpectedParametricMeshRequest StageCore(string dir,byte[] source,Guid id,int max,
+        ParametricMeshProfile profile,bool sphere)
     {
-        var expected=ExpectedParametricMeshRequest.Create(id,source,max,profile);
+        var expected=sphere?ExpectedParametricMeshRequest.CreateSphere(id,source,max,profile):
+            ExpectedParametricMeshRequest.Create(id,source,max,profile);
         WriteNew(dir,SourceName,source);WriteNew(dir,HeaderName,ParametricMeshEnvelopes.EncodeRequest(expected));
         return expected;
     }
 
-    public static VerifiedParametricSource Read(string dir)
+    public static VerifiedParametricSource Read(string dir)=>ReadCore(dir,false);
+    public static VerifiedParametricSource ReadSphere(string dir)=>ReadCore(dir,true);
+
+    private static VerifiedParametricSource ReadCore(string dir,bool sphere)
     {
         byte[] h=ReadBounded(dir,HeaderName,105);
         Check(h.Length is 97 or 105,"V2_STAGE_HEADER");
-        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&Int(h,8)==2,"V2_STAGE_VERSION");
+        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&Int(h,8)==(sphere?3:2),"V2_STAGE_VERSION");
         Guid id=new(h.AsSpan(12,16));int size=Int(h,60),cap=Int(h,64),n=Int(h,68);
         Check(id!=Guid.Empty&&size is >0 and <=MeshResultEnvelope.MaxSourceBytes&&
             cap is >0 and <=BoundedMeshPayload.MaxBytes&&n is 25 or 33&&h.Length==72+n,"V2_STAGE_LIMITS");
@@ -32,7 +44,8 @@ internal static class ParametricWorkerStaging
         catch(ArgumentException){throw new InvalidDataException("V2_STAGE_PROFILE");}
         byte[] source=ReadBounded(dir,SourceName,size);
         Check(source.Length==size,"V2_STAGE_SOURCE_SIZE");
-        var reconstructed=ExpectedParametricMeshRequest.Create(id,source,cap,profile);
+        var reconstructed=sphere?ExpectedParametricMeshRequest.CreateSphere(id,source,cap,profile):
+            ExpectedParametricMeshRequest.Create(id,source,cap,profile);
         // Re-use exact header/source comparison. Only the parent-owned
         // independent expectation can authorize the eventual result.
         using var header=new MemoryStream(h,false);

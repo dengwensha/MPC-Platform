@@ -28,6 +28,7 @@ internal static partial class Program
         if (args.Length == 3) ParametricCylinderPayloadAssertions.Verify(args[2]);
         ManagedLifecycleSmoke();
         ManagedWorkerSmoke(args[0], args[1]);
+        ParametricSphereWorkerSmoke(args[1],args[0]);
         if (args.Length == 3) ParametricManagedWorkerSmoke(args[2], args[0]);
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;

@@ -53,30 +53,7 @@ internal static class ParametricSpherePayloadAssertions
                 decoded.Mesh.Positions.SequenceEqual(mesh.Positions)&&decoded.Mesh.Normals.SequenceEqual(mesh.Normals)&&
                 decoded.Mesh.TriangleIndices.SequenceEqual(mesh.TriangleIndices)&&decoded.Mesh.FaceIndices.SequenceEqual(mesh.FaceIndices)&&
                 decoded.Faces.SequenceEqual(links)&&decoded.SourceRoot==reference.Root);
-            var radius=reference.SourceFaces.Values.Select(f=>f.Surface).OfType<Sphere3D>().First().Radius;
-            var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(radius);
-            Check(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres);
-            double radial=0,angle=0;
-            for(int i=0;i<decoded.Mesh.TriangleCount;i++)
-            {
-                var m=decoded.Mesh;
-                var face=reference.SourceFaces[decoded.Faces[m.FaceIndices[i]].SourceFaceId];
-                if(face.Surface is not Sphere3D sphere)throw new InvalidOperationException("V2_SPHERE_FACE");
-                var center=new MeshPoint(sphere.Center.X,sphere.Center.Y,sphere.Center.Z);
-                int ai=m.TriangleIndices[3*i],bi=m.TriangleIndices[3*i+1],ci=m.TriangleIndices[3*i+2];
-                var a=m.Positions[ai];var b=m.Positions[bi];var c=m.Positions[ci];
-                var facet=Unit(Cross(Sub(b,a),Sub(c,a)));
-                radial=Math.Max(radial,Oracle.Sphere(a,b,c,center,sphere.Radius).Maximum);
-                Vertex(ai);Vertex(bi);Vertex(ci);
-                void Vertex(int ix)
-                {
-                    var analytic=Unit(Sub(m.Positions[ix],center));var normal=m.Normals[ix];
-                    Check(Dot(facet,analytic)>0&&Between(normal,analytic)<=1e-6&&Math.Abs(Dot(normal,normal)-1)<1e-10);
-                    angle=Math.Max(angle,Between(facet,analytic));
-                }
-            }
-            Check(radial<=plan.LocalChordBudgetMillimetres);
-            if(profile.MaximumFacetNormalDeviationRadians is double limit)Check(angle<=limit);
+            var (radial,angle)=Audit(decoded,reference);
             Check(decoded.Mesh.TriangleCount==(profile.MaximumFacetNormalDeviationRadians.HasValue?117648:99224));
             Console.WriteLine(FormattableString.Invariant($"MESH_V2_SPHERE_SAMPLE_PASS explicit={(profile.MaximumFacetNormalDeviationRadians.HasValue?1:0)} triangles={decoded.Mesh.TriangleCount} bytes={payload.Length} radial_mm={radial:R} facet_rad={angle:R}"));
             positive++;
@@ -121,6 +98,36 @@ internal static class ParametricSpherePayloadAssertions
         }
         Check(positive==2&&negative==10);
         Console.WriteLine($"MESH_V2_SPHERE_PAYLOAD_PASS positive={positive} negative={negative}");
+    }
+
+    internal static (double Radial,double Angle) Audit(DecodedParametricSphere decoded,StepCanonicalGeometryPreview reference)
+    {
+        var radius=reference.SourceFaces.Values.Select(f=>f.Surface).OfType<Sphere3D>().First().Radius;
+        var profile=decoded.Declaration.RequestedProfile;
+        var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(radius);
+        Check(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres);
+        double radial=0,angle=0;
+        for(int i=0;i<decoded.Mesh.TriangleCount;i++)
+        {
+            var m=decoded.Mesh;
+            var face=reference.SourceFaces[decoded.Faces[m.FaceIndices[i]].SourceFaceId];
+            if(face.Surface is not Sphere3D sphere)throw new InvalidOperationException("V2_SPHERE_FACE");
+            var center=new MeshPoint(sphere.Center.X,sphere.Center.Y,sphere.Center.Z);
+            int ai=m.TriangleIndices[3*i],bi=m.TriangleIndices[3*i+1],ci=m.TriangleIndices[3*i+2];
+            var a=m.Positions[ai];var b=m.Positions[bi];var c=m.Positions[ci];
+            var facet=Unit(Cross(Sub(b,a),Sub(c,a)));
+            radial=Math.Max(radial,Oracle.Sphere(a,b,c,center,sphere.Radius).Maximum);
+            Vertex(ai);Vertex(bi);Vertex(ci);
+            void Vertex(int ix)
+            {
+                var analytic=Unit(Sub(m.Positions[ix],center));var normal=m.Normals[ix];
+                Check(Dot(facet,analytic)>0&&Between(normal,analytic)<=1e-6&&Math.Abs(Dot(normal,normal)-1)<1e-10);
+                angle=Math.Max(angle,Between(facet,analytic));
+            }
+        }
+        Check(radial<=plan.LocalChordBudgetMillimetres);
+        if(profile.MaximumFacetNormalDeviationRadians is double limit)Check(angle<=limit);
+        return (radial,angle);
     }
 
     private static void Check(bool condition){if(!condition)throw new InvalidOperationException("V2_SPHERE_ASSERTION");}
