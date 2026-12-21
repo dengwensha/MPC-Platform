@@ -26,7 +26,10 @@ internal static partial class Program
         Case("payload-cap",cylinder,new(2,0.01),0,3,budget:1);
         Case("segment-cap",cylinder,new(2,0.01,Math.PI/1800),0,3);
         Case("unsupported",prism,new(2,0.01),0,4);
-        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=5 terminal=8 cleanup=8 readmission=8");
+        byte[] oblique=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","T003_OBLIQUE_R50.step"));
+        Require(Convert.ToHexString(SHA256.HashData(oblique))=="B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05","V2_OBLIQUE_SOURCE");
+        Case("unsupported-oblique",oblique,new(2,0.01),0,4);
+        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=6 terminal=9 cleanup=9 readmission=9");
 
         void Case(string label,byte[] source,ParametricMeshProfile profile,int triangles,uint expectedExit,
             bool corrupt=false,int budget=BoundedMeshPayload.MaxBytes,bool malformed=false)
@@ -78,7 +81,7 @@ internal static partial class Program
                             "corrupt"=>ParametricDiagnosticCode.InvalidSource,
                             "payload-cap"=>ParametricDiagnosticCode.PayloadLimit,
                             "segment-cap"=>ParametricDiagnosticCode.SegmentLimit,
-                            "unsupported"=>ParametricDiagnosticCode.UnsupportedGeometry,
+                            "unsupported" or "unsupported-oblique"=>ParametricDiagnosticCode.UnsupportedGeometry,
                             _=>throw new InvalidOperationException("V2_DIAG_CASE")
                         };
                         Require(code==wanted,"V2_DIAG_WORKER_CODE");

@@ -12,6 +12,7 @@
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
     <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs" Link="IndependentGeometricDeviationOracle.cs" />
+    <None Include="../MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step" Link="TestData/T003_OBLIQUE_R50.step" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MPC.Viewer.Worker.Integration.Probe" />
