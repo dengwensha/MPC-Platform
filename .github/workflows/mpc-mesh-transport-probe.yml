@@ -14,6 +14,8 @@ on:
       - 'desktop/global.json'
       - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
+      - 'desktop/experiments/MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs'
       - '.github/workflows/mpc-mesh-transport-probe.yml'
 permissions:
   contents: read
@@ -67,7 +69,7 @@ jobs:
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
           $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
-          dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') | Tee-Object -FilePath $log
+          dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') (Join-Path $fixtures 'T003_CYLINDER.step') | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
           $lines = @(Get-Content -LiteralPath $log)
           if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
@@ -75,6 +77,7 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_ENVELOPE_REJECTION_PASS *' }).Count -ne 32 -or @($lines | Where-Object { $_ -eq 'MESH_V2_ENVELOPE_BINDING_PASS positive=2 negative=32' }).Count -ne 1) { throw 'Expected isolated v2 envelope binding evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_CYLINDER_REJECTION_PASS *' }).Count -ne 13 -or @($lines | Where-Object { $_ -eq 'MESH_V2_CYLINDER_PAYLOAD_PASS positive=2 negative=13' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_CYLINDER_SAMPLE_PASS explicit=[01] triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 cylinder payload evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
