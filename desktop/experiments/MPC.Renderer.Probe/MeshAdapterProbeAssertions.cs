@@ -99,6 +99,7 @@ internal static class MeshAdapterProbeAssertions
         Console.WriteLine("GENERAL_MESH_ADAPTER_PASS positive=1 negative=6");
         VerifySmoothMillimetreInput();
         VerifyDeclaredNormalPolicy();
+        VerifyParametricDeclaration();
         VerifySmallRadiusNormalBoundary();
     }
 
@@ -174,6 +175,46 @@ internal static class MeshAdapterProbeAssertions
         ExpectRejection(Tagged(flat, [n,new(1e-50,0,1),n]), "STEP_ADAPTER_NORMAL_POLICY");
         ExpectRejection(Tagged(incompatible, [n,n,n]), "STEP_ADAPTER_NORMAL_POLICY");
         Console.WriteLine("DECLARED_NORMAL_POLICY_PASS positive=2 negative=4");
+    }
+
+    // Schema 2 keeps its declaration separate from the untagged geometry snapshot.
+    // The same float precision, winding and normal guards must still apply.
+    private static void VerifyParametricDeclaration()
+    {
+        var revision = new Guid("889fa146-0175-47eb-8085-1dd3eeb1a8fd");
+        MeshPoint[] points = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+        MeshPoint n = new(0, 0, 1), tilted = new(0.1, 0, Math.Sqrt(0.99));
+        int[] indices = [0, 1, 2];
+        var declaration = new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
+            ParametricMeshProvenance.PrototypeProducerVersion, new ParametricMeshProfile(2, 0.01), 0.01);
+        MeshSnapshot Snapshot(MeshPoint[] p, int[] i, MeshPoint[] ns) =>
+            new(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp, p, i, ns, [0]);
+        var mesh = Snapshot(points, indices, [n,n,n]);
+        var result = NeutralMeshAdapter.ConvertParametric(mesh, declaration, out double error);
+        if (mesh.Provenance is not null || error != 0 || result.Positions?.Count != 3 ||
+            result.Indices?.Count != 3 || result.Normals?.Count != 3)
+            throw new InvalidOperationException("PARAMETRIC_ADAPTER_BUFFER");
+
+        // Legacy path must continue to reject an untagged v2 snapshot.
+        ExpectRejection(mesh, "STEP_ADAPTER_PROVENANCE_REQUIRED");
+        var legacy = new MeshSnapshot(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+            points, indices, [n,n,n], [0], new MeshProvenance("probe.flat", "1", MeshNormalPolicy.Flat,
+                MeshSurfaceDeviationPolicy.PlanarNotApplicable));
+        Reject(legacy, "STEP_ADAPTER_PROVENANCE_CONFLICT");
+        Reject(Snapshot(points, [0,2,1], [n,n,n]), "STEP_ADAPTER_FLOAT_WINDING");
+        Reject(Snapshot(points, indices, [n,n,tilted]), "STEP_ADAPTER_FLOAT_WINDING");
+        Reject(Snapshot([new(1024.00003,0,0),new(1025,0,0),new(1024,1,0)], indices, [n,n,n]),
+            "STEP_ADAPTER_PRECISION");
+        Reject(Snapshot(points, indices, [n,n,new(0,0,2)]), "STEP_ADAPTER_INVALID_NORMAL");
+        Reject(Snapshot(points, indices, []), "MESH_ADAPTER_UNSUPPORTED_INPUT");
+        Console.WriteLine("PARAMETRIC_ADAPTER_PASS positive=1 negative=7");
+
+        void Reject(MeshSnapshot candidate, string code)
+        {
+            try { _ = NeutralMeshAdapter.ConvertParametric(candidate, declaration, out _); }
+            catch (InvalidOperationException ex) when (ex.Message == code) { return; }
+            throw new InvalidOperationException("Expected parametric adapter rejection: " + code);
+        }
     }
 
     // Exact analytic chord at s=0.01 mm. Correct radial normals and outward

@@ -21,7 +21,8 @@ namespace MPC.Viewer;
 
 // The application owns the effects manager and viewport. This window owns
 // their presentation and one reusable mesh slot, not the input geometry.
-internal sealed record ViewerLoadResult(MeshSnapshot? Mesh, string? SourceFingerprint, string? DiagnosticCode);
+internal sealed record ViewerLoadResult(MeshSnapshot? Mesh, string? SourceFingerprint, string? DiagnosticCode,
+    ParametricMeshProvenance? ParametricDeclaration = null);
 
 internal sealed class ViewerWindow : Window
 {
@@ -119,11 +120,14 @@ internal sealed class ViewerWindow : Window
         Closed += (_, _) => { closed = true; loadGate.Dispose(); };
     }
 
-    internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null)
+    internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null,
+        ParametricMeshProvenance? parametricDeclaration = null)
     {
         Dispatcher.VerifyAccess();
         ClearMesh();
-        var geometry = NeutralMeshAdapter.Convert(snapshot, out _);
+        var geometry = parametricDeclaration is null
+            ? NeutralMeshAdapter.Convert(snapshot, out _)
+            : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
         FitCamera(snapshot.Bounds);
         model.Geometry = geometry;
         model.IsRendering = true;
@@ -176,7 +180,7 @@ internal sealed class ViewerWindow : Window
                 return;
             request.Token.ThrowIfCancellationRequested();
             if (result.Mesh is { } mesh && result.SourceFingerprint is { } fingerprint && result.DiagnosticCode is null)
-                ShowMesh(mesh, fingerprint);
+                ShowMesh(mesh, fingerprint, result.ParametricDeclaration);
             else
                 Reject(result.DiagnosticCode ?? "VIEWER_UNEXPECTED");
         }
@@ -198,7 +202,8 @@ internal sealed class ViewerWindow : Window
                     IOException or UnauthorizedAccessException => "VIEWER_FILE_IO",
                     InvalidOperationException when error.Message is "STEP_ADAPTER_PRECISION" or
                         "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" or
-                        "STEP_ADAPTER_PROVENANCE_REQUIRED" or "STEP_ADAPTER_NORMAL_POLICY" => error.Message,
+                        "STEP_ADAPTER_PROVENANCE_REQUIRED" or "STEP_ADAPTER_PROVENANCE_CONFLICT" or
+                        "STEP_ADAPTER_NORMAL_POLICY" => error.Message,
                     _ => "VIEWER_UNEXPECTED"
                 };
                 Console.Error.WriteLine("VIEWER_LOAD_EXCEPTION " + error.GetType().Name);

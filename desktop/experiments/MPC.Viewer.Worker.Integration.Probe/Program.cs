@@ -207,7 +207,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             IntegrationProgram.Require(decoded.Declaration.MaximumChordalDeviationMillimetres == plan.LocalChordBudgetMillimetres, "CHORD_PLAN");
             _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference);
             token.ThrowIfCancellationRequested();
-            return new(decoded.Mesh, expected.SourceSha256, null);
+            return new(decoded.Mesh, expected.SourceSha256, null, decoded.Declaration);
         }
         finally
         {
@@ -262,6 +262,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         Console.WriteLine("VIEWER_V2_CANCEL_PASS stale=0");
 
         await window.LoadStepAsync(cylinder);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible,
+            "RECOVERY_PUBLICATION_" + window.LastDiagnosticCode);
         await IntegrationProgram.WaitUntil(() => triangles() == 632 && window.IsMeshRenderable);
         IntegrationProgram.Require(previews == 1 && window.LastSourceFingerprint == hash, "RECOVERY");
         Console.WriteLine("VIEWER_V2_FRAME_PASS triangles=632 source=" + hash);

@@ -14,9 +14,27 @@ internal static class NeutralMeshAdapter
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Unit == MeshLengthUnit.Millimetre && snapshot.Normals.Count == snapshot.Positions.Count)
-            return ConvertMillimetre(snapshot, out maxError);
+        {
+            var provenance = snapshot.Provenance ??
+                throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
+            return ConvertMillimetre(snapshot, provenance.NormalPolicy, provenance.SurfaceDeviationPolicy, out maxError);
+        }
         maxError = 0;
         return ConvertSynthetic(snapshot);
+    }
+
+    // Schema 2 is a separate, explicit declaration. Caller owns request/source binding
+    // and independent geometry audit. Never relabel v2 as v1 or accept mixed metadata.
+    internal static MeshGeometry3D ConvertParametric(MeshSnapshot snapshot, ParametricMeshProvenance declaration,
+        out double maxError)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(declaration);
+        if (snapshot.Provenance is not null)
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        if (snapshot.Unit != MeshLengthUnit.Millimetre || snapshot.Normals.Count != snapshot.Positions.Count)
+            throw new InvalidOperationException("MESH_ADAPTER_UNSUPPORTED_INPUT");
+        return ConvertMillimetre(snapshot, declaration.NormalPolicy, declaration.SurfaceDeviationPolicy, out maxError);
     }
 
     private static MeshGeometry3D ConvertSynthetic(MeshSnapshot snapshot)
@@ -60,14 +78,13 @@ internal static class NeutralMeshAdapter
     }
 
     // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
-    private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, out double maxError)
+    private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, MeshNormalPolicy normalPolicy,
+        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError)
     {
-        var provenance = snapshot.Provenance ??
-            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
         // This prototype accepts curved smooth profiles only when explicitly declared.
         // Planar-only profiles cannot opt into a relaxed winding threshold.
-        if (provenance.NormalPolicy == MeshNormalPolicy.Smooth &&
-            provenance.SurfaceDeviationPolicy != MeshSurfaceDeviationPolicy.BoundedChordal)
+        if (normalPolicy == MeshNormalPolicy.Smooth &&
+            deviationPolicy != MeshSurfaceDeviationPolicy.BoundedChordal)
             throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
         var positions = new Vector3Collection(snapshot.Positions.Count);
         var normals = new Vector3Collection(snapshot.Normals.Count);
@@ -98,7 +115,7 @@ internal static class NeutralMeshAdapter
             // A flat declaration requires identical source normals, before float rounding.
             // On smooth profiles, even the flat rendered facets (e.g. cylinder caps)
             // retain the strict threshold. No normal recomputation or tolerance change.
-            bool declaredFlat = provenance.NormalPolicy == MeshNormalPolicy.Flat;
+            bool declaredFlat = normalPolicy == MeshNormalPolicy.Flat;
             if (declaredFlat && (snapshot.Normals[a] != snapshot.Normals[b] ||
                 snapshot.Normals[a] != snapshot.Normals[c]))
                 throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
