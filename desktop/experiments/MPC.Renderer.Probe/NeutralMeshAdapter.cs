@@ -132,7 +132,6 @@ internal static class NeutralMeshAdapter
                     !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
                     !(Vector3.Dot(geometric, normals[c]) >= minDot))
                     throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
-                }
             }
             if (explicitAngle is double limit)
             {
@@ -146,6 +145,7 @@ internal static class NeutralMeshAdapter
                     if (!WithinAngle(sourceCross, snapshot.Normals[index], limit) ||
                         !WithinAngle(renderCross, ToPoint(normals[index]), limit))
                         throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+                }
             }
         }
         maxError = error;
