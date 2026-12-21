@@ -60,6 +60,12 @@ internal static partial class Program
                     var decoded=ParametricCylinderPayload.DecodeSphere(opaque,expected,reference.Root,sourceIds);
                     Require(decoded.Mesh.TriangleCount==triangles,"V2_SPHERE_WORKER_TRIANGLES");
                     var (radial,angle)=ParametricSpherePayloadAssertions.Audit(decoded,reference);
+                    h.Position=0;
+                    byte[] resultHeader=new byte[ParametricMeshEnvelopes.ResultSize];
+                    h.ReadExactly(resultHeader);
+                    byte[] requestHeader=ParametricMeshEnvelopes.EncodeRequest(expected);
+                    ParametricEvidenceBundle.VerifyAndPersistSphere(label,expected,source,requestHeader,resultHeader,
+                        opaque.Bytes,decoded,radial,angle,observed.ElapsedMilliseconds,resources);
                     string payloadHash=Convert.ToHexString(SHA256.HashData(opaque.Bytes));
                     string requestHash=Convert.ToHexString(SHA256.HashData(ParametricMeshEnvelopes.EncodeRequest(expected)));
                     Console.WriteLine(FormattableString.Invariant($"MESH_V2_SPHERE_WORKER_EVIDENCE case={label} request={expected.Id:N} request_sha256={requestHash} source_sha256={expected.SourceSha256} profile_sha256={profile.ProfileSha256} payload_sha256={payloadHash} content_sha256={decoded.MeshContentSha256} revision={decoded.Mesh.Revision:N} triangles={triangles} bytes={opaque.Bytes.Length} radial_mm={radial:R} facet_rad={angle:R} elapsed_ms={observed.ElapsedMilliseconds} resident_peak={resources.ResidentPeakBytes} process_commit_peak={resources.ProcessCommitPeakBytes} job_commit_peak={resources.JobCommitPeakBytes} commit_limit={resources.JobCommitLimitBytes}"));

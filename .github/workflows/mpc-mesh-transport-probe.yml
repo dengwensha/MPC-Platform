@@ -94,6 +94,24 @@ jobs:
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder 'evidence.json')).Hash
             if ($hash -cne (Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.sha256'))) { throw 'Evidence digest mismatch' }
           }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_EVIDENCE_REJECTION_PASS *' }).Count -ne 22) { throw 'Expected sphere evidence rejection cases missing' }
+          foreach ($case in @('absent','explicit')) {
+            if ($lines -notcontains "MESH_V2_SPHERE_EVIDENCE_REPLAY_PASS case=$case schema=4 negative=11" -or $lines -notcontains "MESH_V2_SPHERE_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected sphere evidence replay missing' }
+            $folder = Join-Path $env:MPC_V2_EVIDENCE_DIR "sphere-$case"
+            if (@(Get-ChildItem -LiteralPath $folder -File).Count -ne 6) { throw 'Unexpected sphere evidence file count' }
+            foreach ($name in @('source.step','request.bin','result.bin','mesh.bin','evidence.json','evidence.sha256')) {
+              if (!(Test-Path -LiteralPath (Join-Path $folder $name) -PathType Leaf)) { throw 'Missing sphere evidence file' }
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder 'evidence.json')).Hash
+            if ($hash -cne (Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.sha256'))) { throw 'Sphere evidence digest mismatch' }
+            $record = Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.json') | ConvertFrom-Json
+            if ($record.SchemaVersion -ne 4 -or $record.Case -cne $case -or $record.ProducerId -cne 'mpc.sphere.parametric') { throw 'Sphere evidence family mismatch' }
+            $bindings = @{ 'source.step' = $record.SourceSha256; 'request.bin' = $record.RequestSha256; 'result.bin' = $record.ResultSha256; 'mesh.bin' = $record.PayloadSha256 }
+            foreach ($name in $bindings.Keys) {
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder $name)).Hash -cne $bindings[$name]) { throw 'Sphere evidence byte binding mismatch' }
+            }
+          }
+          if (@(Get-ChildItem -LiteralPath $env:MPC_V2_EVIDENCE_DIR -Directory).Count -ne 4) { throw 'Unexpected v2 evidence directory count' }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
