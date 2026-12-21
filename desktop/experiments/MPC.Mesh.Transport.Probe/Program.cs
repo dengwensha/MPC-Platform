@@ -24,6 +24,7 @@ internal static class Program
             "mpc.planar.legacy", "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3");
         Run(args[1], "T002", 99224, "AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193",
             "mpc.sphere", null);
+        BoundedPayloadAssertions.Complete();
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;
     }
@@ -70,6 +71,7 @@ internal static class Program
         Require(JsonSerializer.SerializeToUtf8Bytes(jsonCopy).AsSpan().SequenceEqual(json.Bytes), "JSON_ROUNDTRIP");
         // Read the generated binary against known expected values; no attacker-driven allocation.
         VerifyBinary(binary.Bytes, sample);
+        BoundedPayloadAssertions.Verify(binary.Bytes, sample.Request, preview, fingerprint, name == "T001");
         long raw = 48L * sample.Positions.Length + 16L * triangles;
         long expected = 4L * 3 + 16L * 2 + 32L * 2 + StringBytes(sample.Root) + 4L * 2
             + 4L * 3 + StringBytes(sample.Provenance.Producer) + StringBytes(sample.Provenance.Version)

@@ -36,7 +36,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Diff check failed' }
           dotnet build -c Release --warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Transport build failed' }
-      - name: Compare trusted fixture encodings
+      - name: Compare encodings and verify bounded reader
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
           $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
@@ -44,6 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
           $lines = @(Get-Content -LiteralPath $log)
           if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_TRANSPORT_REJECTION_PASS *' }).Count -ne 22 -or @($lines | Where-Object { $_ -eq 'MESH_TRANSPORT_BOUNDED_READER_PASS positive=2 negative=22' }).Count -ne 1) { throw 'Expected bounded reader evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
