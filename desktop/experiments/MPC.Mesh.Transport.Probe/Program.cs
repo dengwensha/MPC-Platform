@@ -24,6 +24,7 @@ internal static partial class Program
         MeshEnvelopeAssertions.Complete();
         MeshRequestAssertions.Complete();
         ParametricEnvelopeAssertions.Verify();
+        ParametricSpherePayloadAssertions.Verify(args[1]);
         if (args.Length == 3) ParametricCylinderPayloadAssertions.Verify(args[2]);
         ManagedLifecycleSmoke();
         ManagedWorkerSmoke(args[0], args[1]);

@@ -7,19 +7,28 @@ using MPC.Mesh.Contract;
 internal sealed class ExpectedParametricMeshRequest
 {
     public Guid Id { get; }
+    public int Operation { get; }
     public string SourceSha256 { get; }
     public int SourceBytes { get; }
     public int MaxPayloadBytes { get; }
     public ParametricMeshProfile Profile { get; }
 
-    private ExpectedParametricMeshRequest(Guid id,string hash,int size,int max,ParametricMeshProfile profile)
+    private ExpectedParametricMeshRequest(Guid id,string hash,int size,int max,ParametricMeshProfile profile,int operation)
     {
-        Id=id;SourceSha256=hash;SourceBytes=size;MaxPayloadBytes=max;Profile=profile;
+        Operation=operation;Id=id;SourceSha256=hash;SourceBytes=size;MaxPayloadBytes=max;Profile=profile;
     }
 
     // The parent owns this expectation, derived from captured source bytes.
     public static ExpectedParametricMeshRequest Create(Guid id,ReadOnlySpan<byte> source,
         int maxPayloadBytes,ParametricMeshProfile profile)
+        => CreateCore(id,source,maxPayloadBytes,profile,2);
+
+    public static ExpectedParametricMeshRequest CreateSphere(Guid id,ReadOnlySpan<byte> source,
+        int maxPayloadBytes,ParametricMeshProfile profile)
+        => CreateCore(id,source,maxPayloadBytes,profile,3);
+
+    private static ExpectedParametricMeshRequest CreateCore(Guid id,ReadOnlySpan<byte> source,
+        int maxPayloadBytes,ParametricMeshProfile profile,int operation)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if(id==Guid.Empty)throw new ArgumentException("V2_EXPECTED_ID");
@@ -27,7 +36,7 @@ internal sealed class ExpectedParametricMeshRequest
             throw new ArgumentException("V2_EXPECTED_SOURCE_SIZE");
         if(maxPayloadBytes is <=0 or >BoundedMeshPayload.MaxBytes)
             throw new ArgumentException("V2_EXPECTED_LIMIT");
-        return new(id,Convert.ToHexString(SHA256.HashData(source)),source.Length,maxPayloadBytes,profile);
+        return new(id,Convert.ToHexString(SHA256.HashData(source)),source.Length,maxPayloadBytes,profile,operation);
     }
 }
 
@@ -39,7 +48,6 @@ internal static class ParametricMeshEnvelopes
     private const int RequestMagic=0x3251504D; // MPQ2
     private const int ResultMagic=0x3252504D; // MPR2
     private const int Version=2;
-    private const int Operation=2; // isolated parametric experiment, not v1 operation
     private const int Success=1;
     public const int RequestPrefixSize=72;
     public const int ResultSize=100;
@@ -51,7 +59,7 @@ internal static class ParametricMeshEnvelopes
         ArgumentNullException.ThrowIfNull(expected);
         byte[] profile=expected.Profile.EncodeCanonical();
         byte[] h=new byte[RequestPrefixSize+profile.Length];
-        Put(h,0,RequestMagic);Put(h,4,Version);Put(h,8,Operation);
+        Put(h,0,RequestMagic);Put(h,4,Version);Put(h,8,expected.Operation);
         expected.Id.ToByteArray().CopyTo(h,12);
         Convert.FromHexString(expected.SourceSha256).CopyTo(h,28);
         Put(h,60,expected.SourceBytes);Put(h,64,expected.MaxPayloadBytes);Put(h,68,profile.Length);
@@ -67,7 +75,7 @@ internal static class ParametricMeshEnvelopes
         ArgumentNullException.ThrowIfNull(expected);
         byte[] h=ReadExact(header,RequestPrefixSize,"V2_REQUEST_TRUNCATED");
         Check(Int(h,0)==RequestMagic&&Int(h,4)==Version,"V2_REQUEST_VERSION");
-        Check(Int(h,8)==Operation,"V2_REQUEST_OPERATION");
+        Check(Int(h,8)==expected.Operation,"V2_REQUEST_OPERATION");
         Check(new Guid(h.AsSpan(12,16))==expected.Id,"V2_REQUEST_ID");
         Check(Convert.ToHexString(h.AsSpan(28,32))==expected.SourceSha256,"V2_REQUEST_SOURCE");
         Check(Int(h,60)==expected.SourceBytes&&Int(h,64)==expected.MaxPayloadBytes,"V2_REQUEST_LIMITS");
@@ -93,7 +101,7 @@ internal static class ParametricMeshEnvelopes
         ArgumentNullException.ThrowIfNull(request);
         Check(payload.Length>0&&payload.Length<=request.MaxPayloadBytes,"V2_RESULT_LENGTH");
         byte[] h=new byte[ResultSize];
-        Put(h,0,ResultMagic);Put(h,4,Version);Put(h,8,Operation);
+        Put(h,0,ResultMagic);Put(h,4,Version);Put(h,8,request.Operation);
         request.Id.ToByteArray().CopyTo(h,12);
         SHA256.HashData(EncodeRequest(request)).CopyTo(h,28);
         Put(h,60,Success);Put(h,64,payload.Length);
@@ -113,7 +121,7 @@ internal static class ParametricMeshEnvelopes
         byte[] h=ReadExact(header,ResultSize,"V2_RESULT_TRUNCATED");
         Check(header.ReadByte()==-1,"V2_RESULT_TRAILING");
         Check(Int(h,0)==ResultMagic&&Int(h,4)==Version,"V2_RESULT_VERSION");
-        Check(Int(h,8)==Operation,"V2_RESULT_OPERATION");
+        Check(Int(h,8)==expected.Operation,"V2_RESULT_OPERATION");
         Check(new Guid(h.AsSpan(12,16))==expected.Id,"V2_RESULT_ID");
         Check(h.AsSpan(28,32).SequenceEqual(SHA256.HashData(EncodeRequest(expected))),"V2_RESULT_REQUEST_BINDING");
         Check(Int(h,60)==Success,"V2_RESULT_STATUS");

@@ -10,6 +10,9 @@ using MPC.StepMesh.Preview;
 internal sealed record DecodedParametricCylinder(MeshSnapshot Mesh,ParametricMeshProvenance Declaration,
     string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256);
 
+internal sealed record DecodedParametricSphere(MeshSnapshot Mesh,ParametricMeshProvenance Declaration,
+    string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256);
+
 internal static class ParametricCylinderPayload
 {
     private const int Magic=0x324D504D; // MPM2
@@ -18,13 +21,26 @@ internal static class ParametricCylinderPayload
 
     public static byte[] Encode(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
         ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces)
+        => EncodeCore(request,mesh,declaration,root,faces,false);
+
+    public static byte[] EncodeSphere(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
+        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces)
+        => EncodeCore(request,mesh,declaration,root,faces,true);
+
+    private static byte[] EncodeCore(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
+        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces,bool sphere)
     {
+        CheckFamily(request,sphere);
+        Check(declaration.ProducerId==(sphere?ParametricMeshProvenance.SpherePrototypeProducerId:
+            ParametricMeshProvenance.PrototypeProducerId),"V2_MESH_PROVENANCE");
+        int maxPositions=sphere?MeshSnapshot.DensePrototypeMaxPositions:MeshSnapshot.MaxPositions;
+        int maxTriangles=sphere?MeshSnapshot.DensePrototypeMaxTriangles:MeshSnapshot.MaxTriangles;
         declaration.VerifyExpectedProfile(request.Profile);
         Check(mesh.Unit==MeshLengthUnit.Millimetre&&mesh.Frame==MeshCoordinateFrame.RightHandedZUp&&
             mesh.Provenance is null,"V2_MESH_UNIT");
-        Check(mesh.Positions.Count<=MeshSnapshot.MaxPositions&&mesh.TriangleCount<=MeshSnapshot.MaxTriangles&&
+        Check(mesh.Positions.Count<=maxPositions&&mesh.TriangleCount<=maxTriangles&&
             mesh.Normals.Count==mesh.Positions.Count&&mesh.FaceIndices.Count==mesh.TriangleCount,"V2_MESH_COUNTS");
-        Check(faces.Count==4,"V2_MESH_FACE_COUNT");
+        Check(faces.Count==(sphere?2:4),"V2_MESH_FACE_COUNT");
         using var stream=new MemoryStream();
         using var w=new BinaryWriter(stream,Utf8,true);
         w.Write(Magic);w.Write(Version);w.Write(MeshSnapshot.FormatVersion);w.Write(StepMeshContentFingerprint.Version);
@@ -51,6 +67,26 @@ internal static class ParametricCylinderPayload
     public static DecodedParametricCylinder Decode(VerifiedParametricOpaquePayload packet,
         ExpectedParametricMeshRequest expected,string expectedRoot,IReadOnlyCollection<string> expectedSourceFaces)
     {
+        var d=DecodeCore(packet,expected,expectedRoot,expectedSourceFaces,false);
+        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256);
+    }
+
+    public static DecodedParametricSphere DecodeSphere(VerifiedParametricOpaquePayload packet,
+        ExpectedParametricMeshRequest expected,string expectedRoot,IReadOnlyCollection<string> expectedSourceFaces)
+    {
+        var d=DecodeCore(packet,expected,expectedRoot,expectedSourceFaces,true);
+        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256);
+    }
+
+    private static (MeshSnapshot Mesh,ParametricMeshProvenance Declaration,string SourceRoot,
+        IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256) DecodeCore(
+        VerifiedParametricOpaquePayload packet,ExpectedParametricMeshRequest expected,string expectedRoot,
+        IReadOnlyCollection<string> expectedSourceFaces,bool sphere)
+    {
+        CheckFamily(expected,sphere);
+        int faceCount=sphere?2:4;
+        int maxPositions=sphere?MeshSnapshot.DensePrototypeMaxPositions:MeshSnapshot.MaxPositions;
+        int maxTriangles=sphere?MeshSnapshot.DensePrototypeMaxTriangles:MeshSnapshot.MaxTriangles;
         Check(ReferenceEquals(packet.Request,expected),"V2_MESH_EXPECTED");
         Check(packet.Bytes.Length>0&&packet.Bytes.Length<=expected.MaxPayloadBytes,"V2_MESH_LENGTH");
         var r=new Cursor(packet.Bytes);
@@ -70,16 +106,16 @@ internal static class ParametricCylinderPayload
         try
         {
             var profile=ParametricMeshProfile.DecodeCanonical(r.Take(n));
-            declaration=new(producer,version,profile,chord);
+            declaration=sphere?ParametricMeshProvenance.CreateSphere(producer,version,profile,chord):new(producer,version,profile,chord);
         }
         catch(ArgumentException){throw new InvalidDataException("V2_MESH_PROVENANCE");}
         Check(declaration.RequestedProfile.Matches(expected.Profile),"V2_MESH_PROFILE_MISMATCH");
-        var positions=r.Points(3,MeshSnapshot.MaxPositions);
+        var positions=r.Points(3,maxPositions);
         var normals=r.Points(positions.Length,positions.Length);
-        var indices=r.Ints(3,MeshSnapshot.MaxTriangles*3,3);
+        var indices=r.Ints(3,maxTriangles*3,3);
         var associations=r.Ints(indices.Length/3,indices.Length/3);
-        Check(r.Int()==4&&expectedSourceFaces.Count==4,"V2_MESH_FACE_COUNT");
-        var faces=new StepMeshFaceLink[4];
+        Check(r.Int()==faceCount&&expectedSourceFaces.Count==faceCount,"V2_MESH_FACE_COUNT");
+        var faces=new StepMeshFaceLink[faceCount];
         var canonicalIds=new HashSet<Guid>();var sourceIds=new HashSet<string>(StringComparer.Ordinal);
         for(int i=0;i<faces.Length;i++)
         {
@@ -89,13 +125,20 @@ internal static class ParametricCylinderPayload
         }
         Check(r.Remaining==0,"V2_MESH_TRAILING");
         Check(sourceIds.SetEquals(expectedSourceFaces),"V2_MESH_SOURCE_FACES");
-        Check(associations.All(x=>x>=0&&x<4)&&associations.Distinct().Count()==4,"V2_MESH_COVERAGE");
+        Check(associations.All(x=>x>=0&&x<faceCount)&&associations.Distinct().Count()==faceCount,"V2_MESH_COVERAGE");
         MeshSnapshot mesh;
-        try{mesh=new(revision,MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,
+        try{mesh=sphere?MeshSnapshot.CreateDensePrototype(revision,MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,
+            positions,indices,normals,associations):new(revision,MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,
             positions,indices,normals,associations);}
         catch(ArgumentException){throw new InvalidDataException("V2_MESH_INVALID");}
         Check(StepMeshContentFingerprint.Compute(mesh)==hash,"V2_MESH_CONTENT_HASH");
-        return new(mesh,declaration,root,Array.AsReadOnly(faces),hash);
+        return (mesh,declaration,root,Array.AsReadOnly(faces),hash);
+    }
+
+    private static void CheckFamily(ExpectedParametricMeshRequest request,bool sphere)
+    {
+        Check(request.Operation==(sphere?3:2),"V2_MESH_OPERATION");
+        if(sphere)Check(request.SourceSha256==StepMeshPreviewService.ReviewedSphereSourceFingerprint,"V2_MESH_SPHERE_SOURCE");
     }
 
     private static void Text(BinaryWriter w,string s)

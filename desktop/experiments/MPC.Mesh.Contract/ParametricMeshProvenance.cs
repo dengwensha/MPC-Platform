@@ -2,14 +2,14 @@ using System;
 
 namespace MPC.Mesh.Contract;
 
-// Candidate schema 2 declaration for the bounded constant-radius cylinder
-// only. Never accepted by the legacy MeshSnapshot constructor or v1 transport.
+// Candidate schema 2 declaration for bounded constant-radius prototypes. Never accepted by the legacy MeshSnapshot constructor or v1 transport.
 // Effective bound is a producer claim, not an independent measurement.
 public sealed class ParametricMeshProvenance
 {
     public const int SchemaVersion = 2;
     public const string PrototypeProducerId = "mpc.cylinder.parametric";
     public const string PrototypeProducerVersion = "1";
+    public const string SpherePrototypeProducerId = "mpc.sphere.parametric";
 
     public string ProducerId { get; }
     public string ProducerVersion { get; }
@@ -20,8 +20,18 @@ public sealed class ParametricMeshProvenance
 
     public ParametricMeshProvenance(string producerId,string producerVersion,
         ParametricMeshProfile requestedProfile,double maximumChordalDeviationMillimetres)
+        : this(producerId,producerVersion,requestedProfile,maximumChordalDeviationMillimetres,false)
     {
-        if(!string.Equals(producerId,PrototypeProducerId,StringComparison.Ordinal)||
+    }
+
+    public static ParametricMeshProvenance CreateSphere(string producerId,string producerVersion,
+        ParametricMeshProfile requestedProfile,double maximumChordalDeviationMillimetres)
+        => new(producerId,producerVersion,requestedProfile,maximumChordalDeviationMillimetres,true);
+
+    private ParametricMeshProvenance(string producerId,string producerVersion,
+        ParametricMeshProfile requestedProfile,double maximumChordalDeviationMillimetres,bool sphere)
+    {
+        if(!string.Equals(producerId,sphere?SpherePrototypeProducerId:PrototypeProducerId,StringComparison.Ordinal)||
            !string.Equals(producerVersion,PrototypeProducerVersion,StringComparison.Ordinal))
             throw new ArgumentException("MESH_PARAMETRIC_PRODUCER");
         ArgumentNullException.ThrowIfNull(requestedProfile);
