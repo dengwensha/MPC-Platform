@@ -370,7 +370,28 @@ foreach ($case in @(
 }
 $hashes=@($trials | ForEach-Object LibrarySha256 | Where-Object {$_} | Sort-Object -Unique)
 $identical=($hashes.Count -eq 1 -and @($trials | Where-Object { !$_.LibrarySha256 }).Count -eq 0)
-$runtimeProof = @($trials | Where-Object { ($_.Host -eq 'net10' -and $_.Runtime -like '10.*' -or $_.Host -eq 'net8' -and $_.Runtime -like '8.*') -and $_.LibrarySha256 -ceq $library10.Hash }).Count -eq 6
+# PowerShell -and/-or evaluation must not couple the two host alternatives.
+function Test-HostRuntimeProof($Row,[string]$ExpectedHash) {
+    if ($Row.Host -ceq 'net10') { $major = '10' }
+    elseif ($Row.Host -ceq 'net8') { $major = '8' }
+    else { return $false }
+    return (($Row.Runtime -like ($major+'.*')) -and ($Row.LibrarySha256 -ceq $ExpectedHash))
+}
+$runtimeProofControls = @(
+    @{Host='net10';Runtime='10.0.16';LibrarySha256='TEST';Expected=$true},
+    @{Host='net8';Runtime='8.0.34';LibrarySha256='TEST';Expected=$true},
+    @{Host='net10';Runtime='8.0.34';LibrarySha256='TEST';Expected=$false},
+    @{Host='net8';Runtime='10.0.16';LibrarySha256='TEST';Expected=$false},
+    @{Host='net10';Runtime='10.0.16';LibrarySha256='WRONG';Expected=$false},
+    @{Host='unknown';Runtime='10.0.16';LibrarySha256='TEST';Expected=$false}
+)
+foreach ($control in $runtimeProofControls) {
+    if ((Test-HostRuntimeProof $control 'TEST') -ne $control.Expected) { throw 'Runtime proof control failed' }
+}
+Write-Host 'SUPERVISOR_RUNTIME_PROOF_CONTROLS_PASS positive=2 negative=4'
+$runtimeMatches = @($trials | Where-Object { Test-HostRuntimeProof $_ $library10.Hash }).Count
+$runtimeProof = ($runtimeMatches -eq 6 -and @($trials | Where-Object Host -ceq 'net10').Count -eq 3 -and @($trials | Where-Object Host -ceq 'net8').Count -eq 3)
+Write-Host "SUPERVISOR_RUNTIME_PROOF matched=$runtimeMatches expected=6 result=$runtimeProof"
 $pass=($runtimeProof -and $finalTrials.Count -eq 4 -and @($finalTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $trials.Count -eq 6 -and $recoveryTrials.Count -eq 2 -and @($recoveryTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $releaseTrials.Count -eq 2 -and @($releaseTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $admissionTrials.Count -eq 2 -and @($admissionTrials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $identical -and @($trials | Where-Object Outcome -ne 'PASS').Count -eq 0 -and $atomicTrials.Count -eq 6 -and @($atomicTrials | Where-Object Outcome -ne 'PASS').Count -eq 0)
 $report=[ordered]@{Experiment='MPC-UI-03-A01-S03-NET10';Sha=$env:GITHUB_SHA;OS=[Environment]::OSVersion.VersionString;Scope='cooperating clients, same Windows session, synthetic net10 worker and grandchild, atomic Job-list creation and retained handle; dedicated mutex owner and concurrent cross-thread dispose; no product output';SourceCommit=$pin;SourceBlobs=$sourcePins;LibrarySha256=$library10.Hash;RuntimeConfigs=$runtimeConfigs;RuntimeProof=$runtimeProof;ChildRuntime='net10.0';SameLibraryBytes=$identical;Outcome=if($pass){'SCOPED_PASS'}else{'FAIL'};Trials=$trials;AtomicTrials=$atomicTrials;AdmissionTrials=$admissionTrials;ReleaseTrials=$releaseTrials;RecoveryTrials=$recoveryTrials;FinalTrials=$finalTrials}
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'P3.json') -Encoding UTF8
