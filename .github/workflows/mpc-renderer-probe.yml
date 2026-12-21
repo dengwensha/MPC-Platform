@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "100" -or $c.executed -ne "100" -or $c.passed -ne "100") { throw "Expected exactly one hundred isolated mesh cases." }
+            if ($c.total -ne "110" -or $c.executed -ne "110" -or $c.passed -ne "110") { throw "Expected exactly 110 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -379,6 +379,19 @@ jobs:
               if ($measurement -cnotmatch "^ANGULAR_POLICY_CANDIDATE radius_mm=$radius sagitta_mm=0\.01 dot=[0-9.Ee+-]+ measured_rad=[0-9.Ee+-]+ declared_rad=[0-9.Ee+-]+ cap_rad=[0-9.Ee+-]+ legacy=REJECT candidate=ACCEPT$") { throw "Malformed angular policy candidate evidence for R$radius" }
               Write-Host $measurement
             }
+            foreach ($orientation in @("forward", "reversed")) {
+              $report = Join-Path $evidence "generalized-plane-${orientation}.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing generalized plane evidence for $orientation" }
+              $sign = if ($orientation -eq "forward") { 1 } else { 0 }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^GENERALIZED_PLANE forward=$sign inward_mm=[0-9.Ee+-]+ outward_mm=[0-9.Ee+-]+$") { throw "Malformed generalized plane evidence for $orientation" }
+              Write-Host $measurement
+            }
+            $normalReport = Join-Path $evidence "generalized-cylinder-facet-angle.txt"
+            if (-not (Test-Path $normalReport -PathType Leaf)) { throw "Missing generalized normal evidence" }
+            $measurement = (Get-Content $normalReport -Raw).Trim()
+            if ($measurement -cnotmatch "^GENERALIZED_NORMAL measured_rad=[0-9.Ee+-]+ analytic_rad=[0-9.Ee+-]+$") { throw "Malformed generalized normal evidence" }
+            Write-Host $measurement
             $parametricReport = Join-Path $evidence "parametric-circular-sections.txt"
             if (-not (Test-Path $parametricReport -PathType Leaf)) { throw "Missing parametric circular section evidence" }
             $records = @(Get-Content $parametricReport)
@@ -414,7 +427,7 @@ jobs:
             if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
             $measurement = (Get-Content $sphereReport -Raw).Trim()
             if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 100/100"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 110/110"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

@@ -50,6 +50,63 @@ internal static class IndependentGeometricDeviationOracle
         return Measure(Radial(a), Radial(b), Radial(c), radius);
     }
 
+    // UI-04-A01-S02: supporting-plane deviation is affine; extrema of
+    // signed distance on a filled triangle occur at its vertices.
+    internal static Deviation Plane(MeshPoint a, MeshPoint b, MeshPoint c,
+        MeshPoint planeOrigin, MeshPoint planeNormal, bool forward)
+    {
+        if (!Bounded(a) || !Bounded(b) || !Bounded(c) || !Bounded(planeOrigin))
+            throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        var n = PlaneNormal(planeNormal, forward);
+        double da = Dot(Sub(a, planeOrigin), n), db = Dot(Sub(b, planeOrigin), n),
+            dc = Dot(Sub(c, planeOrigin), n);
+        return new(Math.Max(0, -Math.Min(da, Math.Min(db, dc))),
+            Math.Max(0, Math.Max(da, Math.Max(db, dc))));
+    }
+
+    internal static MeshPoint PlaneNormal(MeshPoint normal, bool forward) =>
+        Scale(Unit(normal), forward ? 1 : -1);
+
+    // Numerical ambiguity floor for an undefined radial direction, mm.
+    // It is not a machining radius, chord tolerance or acceptance angle.
+    private const double RadialDirectionFloorMm = 1e-8;
+    internal static MeshPoint CylinderNormal(MeshPoint p, MeshPoint axisOrigin,
+        MeshPoint axisDirection, bool forward)
+    {
+        if (!Bounded(p) || !Bounded(axisOrigin))
+            throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        var n = Unit(axisDirection);
+        // The vector triple product removes the axial component. It also
+        // avoids constructing a tessellator-specific angular parameter.
+        var radial = Cross(n, Cross(Sub(p, axisOrigin), n));
+        if (Dot(radial, radial) <= RadialDirectionFloorMm*RadialDirectionFloorMm)
+            throw new ArgumentException("ORACLE_UNDEFINED_RADIAL_NORMAL");
+        return Scale(Unit(radial), forward ? 1 : -1);
+    }
+
+    internal static MeshPoint FacetNormal(MeshPoint a, MeshPoint b, MeshPoint c)
+    {
+        if (!Bounded(a) || !Bounded(b) || !Bounded(c))
+            throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        return Unit(Cross(Sub(b, a), Sub(c, a)));
+    }
+
+    internal readonly record struct NormalDeviation(double AngleRadians, double LengthSquaredError);
+
+    // Measures, never decides an angular profile. A non-unit input must not
+    // be hidden by normalization; return its separate magnitude error.
+    internal static NormalDeviation CompareNormal(MeshPoint supplied, MeshPoint reference)
+    {
+        double lengthSquared = Dot(supplied, supplied);
+        if (!double.IsFinite(lengthSquared) || lengthSquared <= 0)
+            throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        var a = Unit(supplied);
+        var b = Unit(reference);
+        var cross = Cross(a, b);
+        return new(Math.Atan2(Math.Sqrt(Dot(cross, cross)), Dot(a, b)),
+            Math.Abs(lengthSquared - 1));
+    }
+
     private static bool Bounded(MeshPoint p) => Finite(p) &&
         Math.Abs(p.X) <= MaximumCoordinateMm && Math.Abs(p.Y) <= MaximumCoordinateMm &&
         Math.Abs(p.Z) <= MaximumCoordinateMm;
