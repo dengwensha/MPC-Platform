@@ -49,7 +49,7 @@ internal static class ParametricCylinderPayloadAssertions
                 decoded.Faces.SequenceEqual(links)&&decoded.SourceRoot==reference.Root);
             decoded.Declaration.VerifyExpectedProfile(profile);
             Require(decoded.Declaration.MaximumChordalDeviationMillimetres==produced.Tolerance.LocalChordBudgetMillimetres);
-            var (radial,angle)=Audit(decoded,reference);
+            var (radial,angle)=Audit(decoded,reference,reportTrim:true);
             int triangles=profile.MaximumFacetNormalDeviationRadians.HasValue?1448:632;
             Require(decoded.Mesh.TriangleCount==triangles);
             Console.WriteLine(FormattableString.Invariant($"MESH_V2_CYLINDER_SAMPLE_PASS explicit={(profile.MaximumFacetNormalDeviationRadians.HasValue?1:0)} triangles={triangles} bytes={payload.Length} radial_mm={radial:R} facet_rad={angle:R}"));
@@ -95,8 +95,40 @@ internal static class ParametricCylinderPayloadAssertions
             byte[] wrongRadius=payload.ToArray();
             BinaryPrimitives.WriteInt64LittleEndian(wrongRadius.AsSpan(inspectionOffset),BitConverter.DoubleToInt64Bits(49d));
             Reject("V2_MESH_INSPECTION_REFERENCE",()=>Audit(Read(wrongRadius),reference));
+            // Rebuild a valid envelope and content digest for every geometric mutation.
+            // Neither a correct hash nor a complete source-ID set proves trim coverage.
+            var sourceOrdinals=decoded.Inspection.Select((x,i)=>(x,i)).Where(p=>p.x.ActualRadiusMillimetres.HasValue).Select(p=>p.i).ToArray();
+            Require(sourceOrdinals.Length==2);
+            var indices=mesh.TriangleIndices.ToArray();
+            var associations=mesh.FaceIndices.ToArray();
+            var positions=mesh.Positions.ToArray();
+            var normals=mesh.Normals.ToArray();
+            DecodedParametricCylinder Geometry(MeshPoint[] p,int[] ix,int[] f)
+            {
+                var changed=new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,p,ix,normals,f);
+                return Read(ParametricCylinderPayload.Encode(expected,changed,declaration,producerReference.Root,links,producerReference));
+            }
+            var swapped=associations.Select(f=>f==sourceOrdinals[0]?sourceOrdinals[1]:f==sourceOrdinals[1]?sourceOrdinals[0]:f).ToArray();
+            Reject("V2_TRIM_VERTEX",()=>Audit(Geometry(positions,indices,swapped),reference));
+            Reject("V2_TRIM_TOPOLOGY",()=>Audit(Geometry(positions,indices[3..],associations[1..]),reference));
+            Reject("V2_TRIM_TOPOLOGY",()=>Audit(Geometry(positions,indices.Concat(indices.Take(3)).ToArray(),
+                associations.Append(associations[0]).ToArray()),reference));
+            var reversed=indices.ToArray();(reversed[1],reversed[2])=(reversed[2],reversed[1]);
+            Reject("V2_TRIM_ORIENTATION",()=>Audit(Geometry(positions,reversed,associations),reference));
+            var extended=positions.ToArray();
+            double top=positions.Max(p=>p.Z);
+            int sideVertex=Enumerable.Range(0,indices.Length).Where(i=>associations[i/3]==sourceOrdinals[0])
+                .Select(i=>indices[i]).First(i=>positions[i].Z==top);
+            extended[sideVertex]=extended[sideVertex] with { Z=top+1 };
+            Reject("V2_TRIM_VERTEX",()=>Audit(Geometry(extended,indices,associations),reference));
+            int capOrdinal=Enumerable.Range(0,decoded.Inspection.Count).First(i=>decoded.Inspection[i].ActualRadiusMillimetres is null);
+            int capVertex=Enumerable.Range(0,indices.Length).Where(i=>associations[i/3]==capOrdinal)
+                .Select(i=>indices[i]).First(i=>Math.Abs(positions[i].X)+Math.Abs(positions[i].Y)>1);
+            var outside=positions.ToArray();
+            outside[capVertex]=outside[capVertex] with { X=outside[capVertex].X*1.1,Y=outside[capVertex].Y*1.1 };
+            Reject("V2_TRIM_VERTEX",()=>Audit(Geometry(outside,indices,associations),reference));
         }
-        Require(positive==2&&negative==15);
+        Require(positive==2&&negative==21);
         Console.WriteLine($"MESH_V2_CYLINDER_PAYLOAD_PASS positive={positive} negative={negative}");
     }
 
@@ -109,9 +141,10 @@ internal static class ParametricCylinderPayloadAssertions
         return ParametricCylinderPayload.Decode(opaque,expected,root,ids);
     }
 
-    internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference)
+    internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference,bool reportTrim=false)
     {
         ParametricCylinderPayload.VerifyInspection(reference,decoded.Faces,decoded.Declaration.RequestedProfile,decoded.Inspection);
+        IndependentTrimCoverage.Verify(decoded.Mesh,reference,decoded.Faces,decoded.Declaration.MaximumChordalDeviationMillimetres,reportTrim);
         var mesh=decoded.Mesh;double radial=0,angle=0;int curved=0,flat=0;
         for(int i=0;i<mesh.TriangleCount;i++)
         {
