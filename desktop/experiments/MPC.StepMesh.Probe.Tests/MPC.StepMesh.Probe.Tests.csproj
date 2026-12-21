@@ -33,5 +33,6 @@
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentTrimCoverage.cs" Link="IndependentTrimCoverage.cs" />
   </ItemGroup>
 </Project>

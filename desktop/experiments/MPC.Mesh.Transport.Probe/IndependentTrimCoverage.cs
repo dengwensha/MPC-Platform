@@ -169,13 +169,62 @@ internal static class IndependentTrimCoverage
     public static void Verify(MeshSnapshot mesh,StepCanonicalGeometryPreview reference,
         IReadOnlyList<StepMeshFaceLink> links,double chord,bool report=false)
     {
-        var trims=ReferenceTrims(reference,links);int n=trims.Length;
+        var trims=ReferenceTrims(reference,links);
+        VerifyTrims(mesh,trims,chord,p=>p,f=>links[f].SourceFaceId,report);
+    }
+
+    // Analytic qualification only: two outward semicylinder sides, bottom
+    // and top disk, ordered face ordinals 0,1,2,3. No STEP/hash admission.
+    // Seam is an independent reference direction, never inferred from mesh.
+    internal readonly record struct FaceCoverage(double ProjectedArea,double ExpectedArea,int BoundaryEdges);
+    internal static FaceCoverage[] VerifyAnalyticCylinder(MeshSnapshot mesh,MeshPoint origin,
+        MeshPoint axis,MeshPoint seam,double radius,double height,double chord)
+    {
+        Check(mesh.Unit==MeshLengthUnit.Millimetre&&mesh.Frame==MeshCoordinateFrame.RightHandedZUp&&
+            mesh.FaceIndices.Count==mesh.TriangleCount&&Bounded(origin)&&
+            double.IsFinite(radius)&&radius>Eps&&radius<=1e6&&
+            double.IsFinite(height)&&height>Eps&&height<=1e6&&
+            double.IsFinite(chord)&&chord>=0&&chord<radius,"V2_TRIM_SCOPE");
+        var n=Direction(axis);var u=Direction(seam);
+        Check(Math.Abs(Dot(u,n))<=1e-10,"V2_TRIM_SCOPE");
+        var v=Unit(Cross(n,u));u=Unit(Cross(v,n));
+        MeshPoint Local(MeshPoint p)
+        {
+            Check(Bounded(p),"V2_TRIM_SCOPE");
+            var q=Sub(p,origin);
+            return new(Dot(q,u),Dot(q,v),Dot(q,n));
+        }
+        // The existing independent trim equations apply in this oriented
+        // orthonormal chart. Only geometry predicates see chart coordinates;
+        // edge identity continues to use the original exact world points.
+        Trim[] trims={
+            new(Kind.Side,default,radius,0,height,new(1,0,0),new(0,1,0),1),
+            new(Kind.Side,default,radius,0,height,new(-1,0,0),new(0,-1,0),1),
+            new(Kind.Cap,default,radius,0,height,default,default,-1),
+            new(Kind.Cap,new(0,0,height),radius,0,height,default,default,1)
+        };
+        return VerifyTrims(mesh,trims,chord,Local,f=>f.ToString(System.Globalization.CultureInfo.InvariantCulture),false);
+    }
+
+    private static bool Bounded(MeshPoint p)=>Math.Abs(p.X)<=1e6&&Math.Abs(p.Y)<=1e6&&Math.Abs(p.Z)<=1e6;
+    private static MeshPoint Direction(MeshPoint p)
+    {
+        double m=Math.Max(Math.Abs(p.X),Math.Max(Math.Abs(p.Y),Math.Abs(p.Z)));
+        Check(double.IsFinite(m)&&m>0,"V2_TRIM_SCOPE");
+        return Unit(new(p.X/m,p.Y/m,p.Z/m));
+    }
+
+    private static FaceCoverage[] VerifyTrims(MeshSnapshot mesh,Trim[] trims,double chord,
+        Func<MeshPoint,MeshPoint> local,Func<int,string> faceId,bool report)
+    {
+        int n=trims.Length;
+        var coverage=new FaceCoverage[n];
         var welded=new Dictionary<MeshPoint,int>();var points=new List<MeshPoint>();
         var mapped=new int[mesh.Positions.Count];
         for(int i=0;i<mapped.Length;i++)
         {
             var p=mesh.Positions[i];
-            if(!welded.TryGetValue(p,out int id)){id=points.Count;welded.Add(p,id);points.Add(p);}
+            if(!welded.TryGetValue(p,out int id)){id=points.Count;welded.Add(p,id);points.Add(local(p));}
             mapped[i]=id;
         }
         var parent=Enumerable.Range(0,points.Count).ToArray();
@@ -234,8 +283,10 @@ internal static class IndependentTrimCoverage
             // Circular cap's polygon may miss the outer chordal annulus.
             double minimum=t.Family==Kind.Cap?Math.PI*Math.Pow(Math.Max(0,t.Radius-chord),2):expected;
             Check(area[f]>=minimum-reserve&&area[f]<=expected+reserve,"V2_TRIM_COVERAGE");
-            if(report)Console.WriteLine(FormattableString.Invariant($"MESH_V2_TRIM_COVERAGE_PASS family={(t.Family==Kind.Sphere?"sphere":"cylinder")} face={links[f].SourceFaceId} projected_mm2={area[f]:R} analytic_mm2={expected:R} boundary_edges={b.Count}"));
+            coverage[f]=new(area[f],expected,b.Count);
+            if(report)Console.WriteLine(FormattableString.Invariant($"MESH_V2_TRIM_COVERAGE_PASS family={(t.Family==Kind.Sphere?"sphere":"cylinder")} face={faceId(f)} projected_mm2={area[f]:R} analytic_mm2={expected:R} boundary_edges={b.Count}"));
         }
+        return coverage;
     }
 
     private static void Check(bool ok,string code){if(!ok)throw new InvalidDataException(code);}

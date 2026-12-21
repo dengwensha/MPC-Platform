@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "110" -or $c.executed -ne "110" -or $c.passed -ne "110") { throw "Expected exactly 110 isolated mesh cases." }
+            if ($c.total -ne "120" -or $c.executed -ne "120" -or $c.passed -ne "120") { throw "Expected exactly 120 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -392,6 +392,18 @@ jobs:
             $measurement = (Get-Content $normalReport -Raw).Trim()
             if ($measurement -cnotmatch "^GENERALIZED_NORMAL measured_rad=[0-9.Ee+-]+ analytic_rad=[0-9.Ee+-]+$") { throw "Malformed generalized normal evidence" }
             Write-Host $measurement
+            foreach ($frame in @(0, 1, 2)) {
+              $report = Join-Path $evidence "generalized-trim-frame-$frame.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing generalized trim evidence for frame $frame" }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 4) { throw "Expected four generalized trim faces for frame $frame" }
+              foreach ($face in @(0, 1, 2, 3)) {
+                $boundary = if ($face -lt 2) { 10 } else { 8 }
+                $matching = @($records | Where-Object { $_ -cmatch "^GENERALIZED_TRIM_COVERAGE frame=$frame face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$boundary$" })
+                if ($matching.Count -ne 1) { throw "Missing or duplicate generalized trim face $face for frame $frame" }
+                Write-Host $matching[0]
+              }
+            }
             $parametricReport = Join-Path $evidence "parametric-circular-sections.txt"
             if (-not (Test-Path $parametricReport -PathType Leaf)) { throw "Missing parametric circular section evidence" }
             $records = @(Get-Content $parametricReport)
@@ -427,7 +439,7 @@ jobs:
             if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
             $measurement = (Get-Content $sphereReport -Raw).Trim()
             if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 110/110"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 120/120"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
