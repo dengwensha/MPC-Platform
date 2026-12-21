@@ -97,6 +97,44 @@ public static class CanonicalCircularEdgeSampler
         return new CircularEdgePolyline(edge,points,sweep,Bound(segments));
     }
 
+    // Explicit opt-in: the legacy producer path continues to call SampleHalfCircle.
+    // Audit the actual emitted chord normals (including canonical endpoint effects)
+    // rather than relying on the planning relation alone.
+    public static ParametricCircularEdgeSample SampleParametricHalfCircle(Edge edge,
+        ParametricGeometryTolerance tolerance,CancellationToken cancellationToken=default)
+    {
+        ArgumentNullException.ThrowIfNull(edge);
+        ArgumentNullException.ThrowIfNull(tolerance);
+        cancellationToken.ThrowIfCancellationRequested();
+        if(edge.Curve is not Circle3D circle)throw new ArgumentException("ARC_CURVE");
+        var plan=tolerance.PlanCircularSection(circle.Radius);
+        var polyline=SampleHalfCircle(edge,plan.LocalChordBudgetMillimetres,cancellationToken);
+        var center=Point(circle.Center);
+        var n=Normalize(new(circle.Normal.X,circle.Normal.Y,circle.Normal.Z));
+        double maxAngle=0;
+        for(int i=1;i<polyline.Points.Count;i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var a=polyline.Points[i-1];var b=polyline.Points[i];
+            var rawNormal=Cross(Sub(b,a),n);
+            Require(Length(rawNormal)>0,"ARC_ANGULAR_GEOMETRY");
+            var chordNormal=Normalize(rawNormal);
+            foreach(var p in new[]{a,b})
+            {
+                var radial=Sub(p,center);
+                Require(Length(radial)>0,"ARC_ANGULAR_GEOMETRY");
+                radial=Normalize(radial);
+                double dot=Dot(radial,chordNormal);
+                double angle=Math.Atan2(Length(Cross(radial,chordNormal)),dot);
+                Require(double.IsFinite(angle)&&dot>0,"ARC_ANGULAR_GEOMETRY");
+                maxAngle=Math.Max(maxAngle,angle);
+            }
+        }
+        if(plan.ExplicitAngularLimitRadians is double limit)
+            Require(maxAngle<=limit,"ARC_ANGULAR_TOLERANCE");
+        return new(plan,polyline,maxAngle);
+    }
+
     private static void Require(bool condition,string code)
     {
         if(!condition)throw new ArgumentException(code);
