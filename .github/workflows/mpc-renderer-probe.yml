@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "128" -or $c.executed -ne "128" -or $c.passed -ne "128") { throw "Expected exactly 128 isolated mesh cases." }
+            if ($c.total -ne "132" -or $c.executed -ne "132" -or $c.passed -ne "132") { throw "Expected exactly 132 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -417,6 +417,20 @@ jobs:
               if ($measurement -cnotmatch "^OBLIQUE_PRODUCER_PASS explicit=$explicit triangles=$triangles faces=4 radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ chord_mm=[0-9.Ee+-]+$") { throw "Malformed oblique producer evidence for profile $explicit" }
               Write-Host $measurement
             }
+            foreach ($explicit in @(0, 1)) {
+              $report = Join-Path $evidence "oblique-audit-$explicit.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent oblique audit evidence for $explicit" }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 5) { throw "Expected one binding and four face records" }
+              $triangles = if ($explicit -eq 0) { 632 } else { 1448 }
+              if ($records[0] -cnotmatch "^OBLIQUE_AUDIT_BINDING_PASS explicit=$explicit source_sha256=B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05 profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} triangles=$triangles below=0$") { throw "Malformed independent audit binding" }
+              Write-Host $records[0]
+              foreach ($face in @(0, 1, 2, 3)) {
+                $matching = @($records | Where-Object { $_ -cmatch "^OBLIQUE_AUDIT_FACE explicit=$explicit face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=[0-9]+$" })
+                if ($matching.Count -ne 1) { throw "Missing or duplicate independent oblique audit face $face" }
+                Write-Host $matching[0]
+              }
+            }
             $parametricReport = Join-Path $evidence "parametric-circular-sections.txt"
             if (-not (Test-Path $parametricReport -PathType Leaf)) { throw "Missing parametric circular section evidence" }
             $records = @(Get-Content $parametricReport)
@@ -452,7 +466,7 @@ jobs:
             if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
             $measurement = (Get-Content $sphereReport -Raw).Trim()
             if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 128/128"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 132/132"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
