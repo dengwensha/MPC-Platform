@@ -1,0 +1,90 @@
+name: MPC Mesh Transport Format Probe
+on:
+  pull_request:
+    branches: [feature/MPC-UI-01-A02-desktop-foundation]
+    paths:
+      - 'desktop/experiments/MPC.Mesh.Transport.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Worker.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Contract/**'
+      - 'desktop/experiments/MPC.Supervisor.Qualification/Library/**'
+      - 'desktop/experiments/MPC.Supervisor.Qualification/Client/**'
+      - 'desktop/experiments/MPC.StepMesh.Preview/**'
+      - 'desktop/experiments/MPC.PlanarFace.Probe/**'
+      - 'desktop/experiments/MPC.Renderer.Probe/StepMeshContentFingerprint.cs'
+      - 'desktop/global.json'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
+      - '.github/workflows/mpc-mesh-transport-probe.yml'
+permissions:
+  contents: read
+jobs:
+  format-probe:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments/MPC.Mesh.Transport.Probe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build transport format probe
+        run: |
+          git diff --check HEAD^1 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Diff check failed' }
+          dotnet build -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Transport build failed' }
+      - name: Build and stage independent headless worker
+        run: |
+          dotnet build ../MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Mesh worker build failed' }
+          $output = '../MPC.Mesh.Worker.Probe/bin/Release/net10.0'
+          $deps = Get-Content (Join-Path $output 'MPC.Mesh.Worker.Probe.deps.json') -Raw | ConvertFrom-Json
+          $names = @($deps.libraries.PSObject.Properties.Name)
+          if (@($names | Where-Object { $_ -match '^(B6P3\.Library|MPC\.Mesh\.Transport\.Probe|HelixToolkit|SharpDX|MPC\.Viewer|MPC\.Renderer|MPC\.Host)' }).Count -ne 0) { throw 'Unexpected worker dependency' }
+          if (@($names | Where-Object { $_ -like 'MPC.StepMesh.Preview/*' }).Count -ne 1) { throw 'Missing worker preview dependency' }
+          $destination = './bin/Release/net10.0/worker'
+          if (Test-Path $destination) { throw 'Worker staging not fresh' }
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
+          if (!(Test-Path (Join-Path $destination 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing staged worker apphost' }
+      - name: Stage existing B6 synthetic fault executable
+        run: |
+          dotnet build ../MPC.Supervisor.Qualification/Client/B6P3.Client.csproj -f net10.0 -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'B6 fault client build failed' }
+          $output = '../MPC.Supervisor.Qualification/Client/bin/Release/net10.0'
+          $destination = './bin/Release/net10.0/fault-worker'
+          if (Test-Path $destination) { throw 'Fault staging not fresh' }
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
+          if (!(Test-Path (Join-Path $destination 'B6P3.Client.exe'))) { throw 'Missing staged fault apphost' }
+      - name: Compare encodings and verify bounded reader
+        run: |
+          $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
+          $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
+          dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
+          $lines = @(Get-Content -LiteralPath $log)
+          if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_TRANSPORT_REJECTION_PASS *' }).Count -ne 22 -or @($lines | Where-Object { $_ -eq 'MESH_TRANSPORT_BOUNDED_READER_PASS positive=2 negative=22' }).Count -ne 1) { throw 'Expected bounded reader evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
+          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' }).Count -ne 1) { throw 'Expected memory policy boundary evidence missing' }
+          if (@($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_OBSERVED case=managed exit=6 resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912 policy=WITHIN_LIMITS$' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_OBSERVED case=native exit=(8|1455|1816) resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912 policy=(WITHIN_LIMITS|RESOURCE_JOB_COMMIT_LIMIT)$' }).Count -ne 1) { throw 'Missing exact allocation-denial resource observation' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_MEMORY_DENIAL_PASS case=managed exit=6 terminal=1 unpublished=1 *' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_PASS case=native exit=(8|1455|1816) terminal=1 unpublished=1 ' }).Count -ne 1) { throw 'Expected memory denial evidence missing' }
+          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=managed triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=native triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_EXHAUSTION_PASS denied=2 unpublished=2 readmission=2 recovery=2' }).Count -ne 1) { throw 'Expected memory recovery evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_NATIVE_ACCOUNTING_SAMPLE *' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_NATIVE_ACCOUNTING_PASS denied=2 current_below_limit=4 reserved_full=2 small_commit=1' }).Count -ne 1) { throw 'Native current-commit and reserved-region evidence missing' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mpc-mesh-transport-format
+          path: ${{ runner.temp }}/mesh-transport-format.log
+          if-no-files-found: error

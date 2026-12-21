@@ -1,0 +1,5 @@
+# MPC-UI-03-A01-S05-S01-FIX01 — Admission key format [HARDEN]
+
+Date 2026-12-21 Europe/Istanbul. Start/Reviewed 9ab435e91b5dbcfb01612cefe309ecd54e0db866. Targeted CI 50735670039 failed after successful Release build and all format, reader, envelope and staging controls. Stack: Guid.ParseExactN -> B6P3.Library.Lease.Name -> Lease.TryAcquire -> first ManagedWorkerSmoke Case. The fixed test admission literal had 33 hexadecimal digits rather than 32. No child started; no process or geometric failure established.
+
+Minimum fix: construct one fixed typed Guid from components and use ToString("N"), preserving one admission identity for all five test requests. No change to B6 lease, timeouts, failure handling, source, geometry, caps, acceptance controls or workflows. Existing end-to-end managed process test exercises the corrected key; exact 5-case gate remains required. Full regression for new candidate also required. #178 draft; #156 draft; main unchanged. No closure or merge approval until CI.

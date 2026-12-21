@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
+    <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
+    <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshPayloadWriter.cs" Link="MeshPayloadWriter.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/BoundedMeshPayload.cs" Link="BoundedMeshPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshResultEnvelope.cs" Link="MeshResultEnvelope.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshRequestStaging.cs" Link="MeshRequestStaging.cs" />
+  </ItemGroup>
+</Project>
