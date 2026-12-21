@@ -4,7 +4,7 @@ namespace MPC.StepMesh.Probe.Tests;
 
 // Test-only independent oracle: exact extrema of radial distance over a
 // triangle (in real arithmetic), not a sample grid or producer tolerance claim.
-// Limited to the canonical sphere and Z-aligned cylinder families in S01.
+// Supporting surfaces only: sphere and right circular cylinder. No trim or admission proof.
 internal static class IndependentGeometricDeviationOracle
 {
     internal readonly record struct Deviation(double Inward, double Outward)
@@ -21,6 +21,48 @@ internal static class IndependentGeometricDeviationOracle
     {
         MeshPoint Radial(MeshPoint p) => new(p.X - axisOrigin.X, p.Y - axisOrigin.Y, 0);
         return Measure(Radial(a), Radial(b), Radial(c), radius);
+    }
+
+    // UI-04-A01-S01: bounded analytic verification only. The existing Z path
+    // remains unchanged until the generalized verifier is qualified. These
+    // are arithmetic-domain limits, not machining or profile acceptance limits.
+    private const double MaximumCoordinateMm = 1_000_000;
+    internal static Deviation Cylinder(MeshPoint a, MeshPoint b, MeshPoint c,
+        MeshPoint axisOrigin, MeshPoint axisDirection, double radius)
+    {
+        if (!Bounded(a) || !Bounded(b) || !Bounded(c) || !Bounded(axisOrigin) ||
+            !double.IsFinite(radius) || radius <= 0 || radius > MaximumCoordinateMm)
+            throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+
+        var n = Unit(axisDirection);
+        // Pick the least-aligned world basis vector only to construct a stable
+        // transverse orthonormal chart. Distances do not depend on chart choice.
+        double nx = Math.Abs(n.X), ny = Math.Abs(n.Y), nz = Math.Abs(n.Z);
+        MeshPoint seed = nx <= ny && nx <= nz ? new(1, 0, 0) :
+            ny <= nz ? new(0, 1, 0) : new(0, 0, 1);
+        var u = Unit(Cross(n, seed));
+        var v = Unit(Cross(n, u));
+        MeshPoint Radial(MeshPoint p)
+        {
+            var q = Sub(p, axisOrigin);
+            return new(Dot(q, u), Dot(q, v), 0);
+        }
+        return Measure(Radial(a), Radial(b), Radial(c), radius);
+    }
+
+    private static bool Bounded(MeshPoint p) => Finite(p) &&
+        Math.Abs(p.X) <= MaximumCoordinateMm && Math.Abs(p.Y) <= MaximumCoordinateMm &&
+        Math.Abs(p.Z) <= MaximumCoordinateMm;
+
+    private static MeshPoint Unit(MeshPoint p)
+    {
+        if (!Finite(p)) throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        double largest = Math.Max(Math.Abs(p.X), Math.Max(Math.Abs(p.Y), Math.Abs(p.Z)));
+        if (!(largest > 0)) throw new ArgumentException("ORACLE_INVALID_GEOMETRY");
+        // Divide components directly: avoid overflow/underflow when the axis
+        // is supplied with a very large or small finite magnitude.
+        var scaled = new MeshPoint(p.X / largest, p.Y / largest, p.Z / largest);
+        return Scale(scaled, 1 / Math.Sqrt(Dot(scaled, scaled)));
     }
 
     private static Deviation Measure(MeshPoint a, MeshPoint b, MeshPoint c, double radius)
