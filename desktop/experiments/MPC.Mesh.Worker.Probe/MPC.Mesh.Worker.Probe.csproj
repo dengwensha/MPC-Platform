@@ -14,5 +14,8 @@
     <Compile Include="../MPC.Mesh.Transport.Probe/BoundedMeshPayload.cs" Link="BoundedMeshPayload.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/MeshResultEnvelope.cs" Link="MeshResultEnvelope.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/MeshRequestStaging.cs" Link="MeshRequestStaging.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricMeshEnvelopes.cs" Link="ParametricMeshEnvelopes.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricCylinderPayload.cs" Link="ParametricCylinderPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricWorkerStaging.cs" Link="ParametricWorkerStaging.cs" />
   </ItemGroup>
 </Project>

@@ -100,7 +100,7 @@ internal static class ParametricCylinderPayloadAssertions
         return ParametricCylinderPayload.Decode(opaque,expected,root,ids);
     }
 
-    private static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference)
+    internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference)
     {
         var mesh=decoded.Mesh;double radial=0,angle=0;int curved=0,flat=0;
         for(int i=0;i<mesh.TriangleCount;i++)

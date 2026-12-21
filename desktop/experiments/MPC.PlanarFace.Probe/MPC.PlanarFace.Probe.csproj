@@ -14,5 +14,6 @@
     <InternalsVisibleTo Include="MPC.StepMesh.Preview" />
     <InternalsVisibleTo Include="MPC.StepMesh.Probe.Tests" />
     <InternalsVisibleTo Include="MPC.Mesh.Transport.Probe" />
+    <InternalsVisibleTo Include="MPC.Mesh.Worker.Probe" />
   </ItemGroup>
 </Project>
