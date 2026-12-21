@@ -1,0 +1,52 @@
+name: MPC Mesh Transport Format Probe
+on:
+  pull_request:
+    branches: [feature/MPC-UI-01-A02-desktop-foundation]
+    paths:
+      - 'desktop/experiments/MPC.Mesh.Transport.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Contract/**'
+      - 'desktop/experiments/MPC.StepMesh.Preview/**'
+      - 'desktop/experiments/MPC.PlanarFace.Probe/**'
+      - 'desktop/experiments/MPC.Renderer.Probe/StepMeshContentFingerprint.cs'
+      - 'desktop/global.json'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
+      - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
+      - '.github/workflows/mpc-mesh-transport-probe.yml'
+permissions:
+  contents: read
+jobs:
+  format-probe:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments/MPC.Mesh.Transport.Probe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build transport format probe
+        run: |
+          git diff --check HEAD^1 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Diff check failed' }
+          dotnet build -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Transport build failed' }
+      - name: Compare trusted fixture encodings
+        run: |
+          $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
+          $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
+          dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
+          $lines = @(Get-Content -LiteralPath $log)
+          if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mpc-mesh-transport-format
+          path: ${{ runner.temp }}/mesh-transport-format.log
+          if-no-files-found: error
