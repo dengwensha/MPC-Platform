@@ -26,8 +26,15 @@ internal static class IntegrationProgram
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 3 || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
+        if (args.Length is not (3 or 4) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return 2;
+        string label = args.Length == 4 ? args[3] : "legacy";
+        if (label is not ("legacy" or "oblique-absent" or "oblique-explicit" or "oblique-below"))
+            return 2;
+        if (args.Length == 4 && label == "legacy") return 2;
+        var profile = new ParametricMeshProfile(label == "oblique-below" ? 60 : 2, 0.01,
+            label == "oblique-explicit" ? Math.PI / 360 : null);
+        int expectedTriangles = label == "oblique-explicit" ? 1448 : 632;
         var app = new global::System.Windows.Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -43,7 +50,7 @@ internal static class IntegrationProgram
             EnableSwapChainRendering = false,
             ShowViewCube = false, ShowCoordinateSystem = false, ShowTriangleCountInfo = true
         };
-        var probe = new WorkerPublicationSmoke(args[0], args[1], args[2]);
+        var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles);
         var window = ViewerWindow.WithWorkerReader(viewport, probe.Read);
         bool completed = false, closed = false, failed = false;
         window.Closed += (_, _) => closed = true;
@@ -86,7 +93,8 @@ internal static class IntegrationProgram
     }
 }
 
-internal sealed class WorkerPublicationSmoke(string executable, string cylinder, string prism)
+internal sealed class WorkerPublicationSmoke(string executable, string cylinder, string rejectedSource,
+    string label, ParametricMeshProfile profile, int expectedTriangles)
 {
     private sealed class Hold
     {
@@ -101,6 +109,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private readonly TaskCompletionSource<bool> rootContained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkerObservation? closeObservation;
     private Task? pendingClose;
+    private string? lastAuditedContent;
 
     internal ViewerLoadResult Read(string path, CancellationToken token)
     {
@@ -141,8 +150,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         bool cleanup = true;
         try
         {
-            // Explicit fixture profile, angular tolerance absent.
-            var profile = new ParametricMeshProfile(2, 0.01);
+            // Caller-owned fixture profile; no implicit angular tolerance.
             var expected = ParametricWorkerStaging.Stage(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile);
             IntegrationProgram.Require(!dir.Contains('"') && !dir.EndsWith('\\'), "STAGING_ARGUMENT");
             cleanup = false;
@@ -205,7 +213,12 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             var cylinderSurface = reference.SourceFaces.Values.Select(f => f.Surface).OfType<Cylinder3D>().First();
             var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
             IntegrationProgram.Require(decoded.Declaration.MaximumChordalDeviationMillimetres == plan.LocalChordBudgetMillimetres, "CHORD_PLAN");
-            _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference);
+            bool oblique = label != "legacy";
+            IntegrationProgram.Require(!oblique || reference.Fingerprint == IndependentObliqueCylinderAudit.SourceHash,
+                "OBLIQUE_REFERENCE");
+            _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference, reportTrim: oblique);
+            IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "AUDITED_TRIANGLES");
+            lastAuditedContent = decoded.MeshContentSha256;
             token.ThrowIfCancellationRequested();
             return new(decoded.Mesh, expected.SourceSha256, null, decoded.Declaration);
         }
@@ -228,6 +241,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     {
         uiThread = Environment.CurrentManagedThreadId;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        if (label != "legacy")
+            IntegrationProgram.Require(hash == IndependentObliqueCylinderAudit.SourceHash, "OBLIQUE_SOURCE");
         window.ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ViewerViewModel.State) && window.ViewModel.State == ViewerState.PreviewVisible)
@@ -241,7 +256,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         var first = window.LoadStepAsync(cylinder);
         await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(40));
         var obsolete = window.LoadStepAsync(cylinder);
-        var latest = window.LoadStepAsync(prism);
+        var latest = window.LoadStepAsync(rejectedSource);
         IntegrationProgram.Require(held.Token.IsCancellationRequested && Volatile.Read(ref calls) == 1, "SUPERSESSION");
         held.Release.SetResult(true);
         await Task.WhenAll(first, obsolete, latest);
@@ -264,9 +279,14 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         await window.LoadStepAsync(cylinder);
         IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible,
             "RECOVERY_PUBLICATION_" + window.LastDiagnosticCode);
-        await IntegrationProgram.WaitUntil(() => triangles() == 632 && window.IsMeshRenderable);
+        await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
         IntegrationProgram.Require(previews == 1 && window.LastSourceFingerprint == hash, "RECOVERY");
-        Console.WriteLine("VIEWER_V2_FRAME_PASS triangles=632 source=" + hash);
+        Console.WriteLine($"VIEWER_V2_FRAME_PASS triangles={expectedTriangles} source={hash}");
+        if (label != "legacy")
+        {
+            IntegrationProgram.Require(lastAuditedContent is not null, "OBLIQUE_AUDITED_CONTENT");
+            Console.WriteLine($"VIEWER_V2_OBLIQUE_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent}");
+        }
 
         Interlocked.Exchange(ref corruptNext, 1);
         await window.LoadStepAsync(cylinder);

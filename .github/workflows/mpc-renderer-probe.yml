@@ -596,7 +596,7 @@ jobs:
           if sha(sphere_blob.replace(b"\n", b"\r\n")) != "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15":
               raise SystemExit("Historical Windows T002 rejection bytes drifted.")
           print("T002_REVIEWED_SOURCE_AUDIT_PASS " + sha(sphere_blob))
-          # A02-V01: exact test-only source, intentionally NOT a Viewer/Worker admission pin.
+          # A02-V01: exact prototype source, still NOT admitted by legacy Viewer preview.
           oblique = "desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step"
           oblique_blob_id = git("rev-parse", "HEAD:" + oblique).decode().strip()
           oblique_blob = git("cat-file", "blob", oblique_blob_id)
@@ -1273,6 +1273,36 @@ jobs:
             'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
             if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate integration evidence: $marker" }
           }
+          # Exact S03 Worker evidence, independently audited again before publication.
+          # Run the original six-producer lifecycle sequence for each oblique profile.
+          $oblique = (Resolve-Path 'MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step').Path
+          $obliqueHash = 'B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'
+          if ((Get-FileHash $oblique -Algorithm SHA256).Hash -cne $obliqueHash) { throw 'Unexpected oblique STEP identity' }
+          $unreviewed = Join-Path $env:RUNNER_TEMP 'viewer-oblique-unreviewed.step'
+          [IO.File]::WriteAllBytes($unreviewed, [byte[]]([IO.File]::ReadAllBytes($oblique) + [byte]10))
+          $cases = @(
+            @{ Label='oblique-absent'; Triangles=632; Profile='40ABEBB650F3DAC193AA3C6C7C464E45DF4247F12379611F463CA63D7B747F79'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='CE1BF1508396924DEA1B1E281D7AEC82466BBF1DAD30130C1BB88CDFDCF8C5E4'; Below=0 },
+            @{ Label='oblique-explicit'; Triangles=1448; Profile='8D2AC29C117B36D16B9482ED27C3FED5CA8CC4B20CECDDE3562EEF67CA2D000A'; Content='685BA97D8B07CEACBAB329C3B36965F509E56777D7DF6B80C0F4BD700F5D57C5'; Binding='17B01F01C3703F1350998C3E9D8FDBCF823883ACF63C1D8B2DB531F0E9F0FCD9'; Below=0 },
+            @{ Label='oblique-below'; Triangles=632; Profile='EA9DAE8D5710A41F8DF521683FA66880560755F8E5E43B25D8F1B5F9B1E72F48'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='FD8D16A4545AE865E0D8F602EBC0C0E4B5A93FDDF0930AC36E6130D75228BFA3'; Below=1 }
+          )
+          foreach ($case in $cases) {
+            $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label | Tee-Object -FilePath $caseLog
+            if ($LASTEXITCODE -ne 0) { throw "Oblique Viewer Worker runtime failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $caseLog)
+            foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
+              'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$obliqueHash",
+              "VIEWER_V2_OBLIQUE_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content)",
+              'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
+              'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0',
+              'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
+              if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate oblique integration evidence: $marker" }
+            }
+            if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) below=$($case.Below) radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$" }).Count -ne 3) { throw "Missing independent pre-publication audit: $($case.Label)" }
+            foreach ($face in 0..3) {
+              if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_TRIM_PASS profile_sha256=$($case.Profile) face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=[0-9]+$" }).Count -ne 3) { throw "Missing oblique Viewer trim audit: $($case.Label) face=$face" }
+            }
+          }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }
@@ -1281,6 +1311,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mpc-viewer-worker-integration
-          path: ${{ runner.temp }}/viewer-worker-integration.log
+          path: ${{ runner.temp }}/viewer-worker-integration*.log
           if-no-files-found: warn
           retention-days: 30
