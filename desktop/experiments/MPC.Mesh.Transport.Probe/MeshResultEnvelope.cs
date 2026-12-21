@@ -9,6 +9,8 @@ internal sealed record MeshTransportResult(MeshResultStatus Status, DecodedMeshP
 internal static class MeshResultEnvelope
 {
     public const int Size = 112;
+    public const string ResultName = "result.bin";
+    public const string PayloadName = "mesh.bin";
     private const int Magic = 0x3152504D; // MPR1 in little endian
     public const int MaxSourceBytes = 1048576;
     private const int UnsupportedDiagnostic = 1; // MESH_UNSUPPORTED_PLANAR_SOLID

@@ -1,60 +1,19 @@
-using System.Diagnostics;
 using System.Text;
 using B6P3.Library;
-using MPC.StepMesh.Evidence;
-using MPC.StepMesh.Preview;
 
 // Test-only executable mode: no native backend, no UI or production Worker.
 // The exact same qualified B6 lease is used by the parent, never a Process.Start fallback.
 internal static partial class Program
 {
-    private const string ResultName = "result.bin";
-    private const string PayloadName = "mesh.bin";
+    private const string ResultName = MeshResultEnvelope.ResultName;
+    private const string PayloadName = MeshResultEnvelope.PayloadName;
     // Construct a fixed typed GUID and let .NET format the canonical 32-digit key.
     private static readonly string AdmissionKey =
         new Guid(0x5e289348, unchecked((short)0xfbd3), 0x4d61, 0x89, 0xba, 0x3d, 0x75, 0x6f, 0xc3, 0xef, 0xcd).ToString("N");
-    private static int RunManagedWorker(string directory)
-    {
-        try
-        {
-            if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return 4;
-            var input = MeshRequestStaging.Read(directory);
-            using var source = new MemoryStream(input.SourceBytes, writable: false);
-            var result = StepMeshPreviewService.CreateViewerFromStream(source);
-            byte[]? payload = null;
-            MeshResultStatus status;
-            if (result.Preview is { } preview)
-            {
-                if (preview.SourceSha256 != input.Request.SourceSha256) return 4;
-                var sample = CreateSample(preview, input.Request.Id, StepMeshContentFingerprint.Compute(preview.Mesh));
-                payload = WriteBinary(sample);
-                if (payload.Length > input.Request.MaxPayloadBytes) return 3;
-                status = MeshResultStatus.Success;
-            }
-            else
-            {
-                if (result.DiagnosticCode != "MESH_UNSUPPORTED_PLANAR_SOLID") return 4;
-                status = MeshResultStatus.UnsupportedGeometry;
-            }
-            // Header is written last. Anything incomplete/nonzero must be rejected by parent.
-            if (payload is not null) WriteNew(directory, PayloadName, payload);
-            WriteNew(directory, ResultName, MeshResultEnvelope.Encode(input.Request, status, payload));
-            return 0;
-        }
-        catch (InvalidDataException) { return 2; }
-        catch (Exception) { return 4; } // no raw paths or exception details in the protocol
-    }
-
-    private static void WriteNew(string dir, string name, byte[] bytes)
-    {
-        using var stream = new FileStream(Path.Combine(dir, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        stream.Write(bytes);
-    }
-
     private static void ManagedWorkerSmoke(string prismPath, string spherePath)
     {
         Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess, "WORKER_TEST_PLATFORM");
-        string executable = Path.Combine(AppContext.BaseDirectory, "MPC.Mesh.Transport.Probe.exe");
+        string executable = Path.Combine(AppContext.BaseDirectory, "worker", "MPC.Mesh.Worker.Probe.exe");
         Require(File.Exists(executable), "WORKER_APPHOST_MISSING");
         byte[] prism = File.ReadAllBytes(prismPath), sphere = File.ReadAllBytes(spherePath);
         Case("prism", prism, 12, "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3", 0);
@@ -88,7 +47,7 @@ internal static partial class Program
                 using (var lease = Lease.TryAcquire(AdmissionKey, out var decision)
                     ?? throw new InvalidOperationException("WORKER_ADMISSION_" + decision))
                 {
-                    pid = lease.Start(executable, "--managed-mesh-worker \"" + dir + "\"");
+                    pid = lease.Start(executable, "\"" + dir + "\"");
                     Require(pid != Environment.ProcessId, "WORKER_NOT_SEPARATE");
                     exit = lease.WaitWorkerTerminal(30000);
                     lease.WaitEmpty(5000);

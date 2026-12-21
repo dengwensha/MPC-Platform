@@ -4,6 +4,7 @@ on:
     branches: [feature/MPC-UI-01-A02-desktop-foundation]
     paths:
       - 'desktop/experiments/MPC.Mesh.Transport.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Worker.Probe/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Supervisor.Qualification/Library/**'
       - 'desktop/experiments/MPC.StepMesh.Preview/**'
@@ -37,6 +38,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Diff check failed' }
           dotnet build -c Release --warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Transport build failed' }
+      - name: Build and stage independent headless worker
+        run: |
+          dotnet build ../MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Mesh worker build failed' }
+          $output = '../MPC.Mesh.Worker.Probe/bin/Release/net10.0'
+          $deps = Get-Content (Join-Path $output 'MPC.Mesh.Worker.Probe.deps.json') -Raw | ConvertFrom-Json
+          $names = @($deps.libraries.PSObject.Properties.Name)
+          if (@($names | Where-Object { $_ -match '^(B6P3\.Library|MPC\.Mesh\.Transport\.Probe|HelixToolkit|SharpDX|MPC\.Viewer|MPC\.Renderer|MPC\.Host)' }).Count -ne 0) { throw 'Unexpected worker dependency' }
+          if (@($names | Where-Object { $_ -like 'MPC.StepMesh.Preview/*' }).Count -ne 1) { throw 'Missing worker preview dependency' }
+          $destination = './bin/Release/net10.0/worker'
+          if (Test-Path $destination) { throw 'Worker staging not fresh' }
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
+          if (!(Test-Path (Join-Path $destination 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing staged worker apphost' }
       - name: Compare encodings and verify bounded reader
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
