@@ -39,9 +39,21 @@ internal static partial class Program
             Case("sphere", sphere, 99224, "2A9A9133135CF698C4665D171217F35B12626F94D9C10D02459E39CC8C6580B3", 0, trial: trial);
         }
         Console.WriteLine("MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1");
+        Exhaustion("managed", "--probe-managed-oom", 6);
+        Exhaustion("native", "--probe-native-commit", 0);
+        Console.WriteLine("MESH_WORKER_MEMORY_EXHAUSTION_PASS denied=2 unpublished=2 readmission=2 recovery=2");
+
+        void Exhaustion(string label, string mode, uint expectedExit)
+        {
+            Case(label, prism, 0, null, expectedExit, mode: mode, logResource: false);
+            ProveReadmission();
+            Case(label + "-recovery", prism, 12, "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3", 0, logResource: false);
+            Console.WriteLine($"MESH_WORKER_MEMORY_RECOVERY_PASS case={label} triangles=12 terminal=1 readmission=1");
+        }
 
         void Case(string label, byte[] data, int triangles, string? content, uint expectedExit,
-            bool corrupt = false, int budget = BoundedMeshPayload.MaxBytes, int trial = 1)
+            bool corrupt = false, int budget = BoundedMeshPayload.MaxBytes, int trial = 1,
+            string? mode = null, bool logResource = true)
         {
             string dir = Directory.CreateTempSubdirectory("mpc-managed-worker-").FullName;
             bool cleanupAllowed = true;
@@ -56,7 +68,7 @@ internal static partial class Program
                 }
                 Require(!dir.Contains('"') && !dir.EndsWith('\\'), "WORKER_ARGUMENT");
                 cleanupAllowed = false;
-                var observed = WorkerLifecycle.Run(AdmissionKey, executable, "\"" + dir + "\"",
+                var observed = WorkerLifecycle.Run(AdmissionKey, executable, "\"" + dir + "\"" + (mode is null ? "" : " " + mode),
                     TimeSpan.FromSeconds(30), CancellationToken.None, captureResources: true);
                 // The owner returns only after lease disposal proves terminal cleanup.
                 cleanupAllowed = true;
@@ -65,7 +77,10 @@ internal static partial class Program
                     "WORKER_LIFECYCLE_COMPLETION");
                 uint exit = observed.ExitCode.GetValueOrDefault();
                 int pid = observed.Pid.GetValueOrDefault();
-                Equal(exit, expectedExit);
+                // Native Win32 codes are preserved instead of collapsing denial into generic failure.
+                if (mode == "--probe-native-commit")
+                    Require(exit is 8 or 1455 or 1816, "WORKER_NATIVE_COMMIT_NOT_DENIED");
+                else Equal(exit, expectedExit);
                 WorkerMemoryPolicy.RequireAccepted(observed.Resources);
                 string header = Path.Combine(dir, ResultName), body = Path.Combine(dir, PayloadName);
                 if (exit != 0)
@@ -87,7 +102,7 @@ internal static partial class Program
                             "WORKER_MESH_CONTENT");
                 }
                 var resources = observed.Resources ?? throw new InvalidOperationException("RESOURCE_OBSERVATION_MISSING");
-                Console.WriteLine("MESH_WORKER_RESOURCE_SAMPLE " + JsonSerializer.Serialize(new
+                if (logResource) Console.WriteLine("MESH_WORKER_RESOURCE_SAMPLE " + JsonSerializer.Serialize(new
                 {
                     fixture = label, trial, pid, exit, triangles, source = expected.SourceSha256,
                     sourceBytes = expected.SourceBytes, elapsedMs = observed.ElapsedMilliseconds,
@@ -95,7 +110,10 @@ internal static partial class Program
                     processCommitPeakBytes = resources.ProcessCommitPeakBytes, jobCommitLimitBytes = resources.JobCommitLimitBytes,
                     residentLimitBytes = WorkerMemoryPolicy.ResidentLimitBytes
                 }));
-                if (trial == 1)
+                if (mode is not null)
+                    Console.WriteLine($"MESH_WORKER_MEMORY_DENIAL_PASS case={label} exit={exit} terminal=1 unpublished=1 " +
+                        $"resident_peak={resources.ResidentPeakBytes} commit_peak={resources.JobCommitPeakBytes} commit_limit={resources.JobCommitLimitBytes}");
+                if (logResource && trial == 1)
                     Console.WriteLine($"MESH_MANAGED_WORKER_CASE_PASS case={label} triangles={triangles} exit={exit} terminal=1 pid={pid}");
             }
             finally

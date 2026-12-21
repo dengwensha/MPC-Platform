@@ -1,0 +1,9 @@
+# MPC-UI-03-A01-S06-S04 — Memory exhaustion and controlled failure [HARDEN]
+
+Start: 9904b1f0197dc52072fceb5b664f912fb6960028. S03 CI runs 50744560427, 50744560389, 50744560411 passed; candidate / CI checkout 4ea9fe702a2f68c15f71c4b210e537aaa8a216a0 have identical contents. Existing policy boundary and nine actual capped samples passed; full regression 2298/2298 (separate three-test corpus execution also passed).
+
+Goal: exercise actual allocation denial with the owner-approved 512 MiB job commit cap, keep nonzero-exit output unpublished, prove terminal cleanup, readmission and exact T001 recovery after each denial.
+
+Two explicit experimental CLI modes, independent of STEP bytes: one oversized managed byte array and one native reserve+commit request (no page touching). Ordinary small allocations precede each attempt. Native code accepts only specified Windows resource-denial errors; managed OOM must return its distinct exit; success, timeout, unrelated error or missing resource evidence fails CI. Both attempts use existing capped lifecycle and terminal peak/limit acceptance, and require absence of result header/payload. Successful recovery verifies T001 content hash and triangle count. Existing nine sample and regression gates retained.
+
+Limits: the managed runtime may independently refuse allocations; this is not proof of the OS cause for managed OOM. A native denial code does not uniquely identify the system-wide versus job-specific commit source; exact job-limit readback supplies the containment evidence. Probe tests one bounded request of each kind; not general native tessellator behavior, recovery from arbitrary OOM or production security clearance. No GC numeric limit, production/Viewer/B6 mutation, dependency update, or uncontrolled fallback. DR2-N05 remains open in product scope. New CI pending.

@@ -9,12 +9,14 @@ internal static class WorkerProgram
     private const string PayloadName = MeshResultEnvelope.PayloadName;
     private static int Main(string[] args)
     {
-        if (args.Length != 1) return 4;
+        if (args.Length != 1 && args.Length != 2) return 4;
         string directory = args[0];
         try
         {
             if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return 4;
             var input = MeshRequestStaging.Read(directory);
+            // Explicit test-only CLI modes; never selected by STEP content.
+            if (args.Length == 2) return WorkerMemoryFaultProbe.Run(args[1]);
             using var source = new MemoryStream(input.SourceBytes, writable: false);
             var result = StepMeshPreviewService.CreateViewerFromStream(source);
             byte[]? payload = null;
@@ -37,6 +39,7 @@ internal static class WorkerProgram
             WriteNew(directory, ResultName, MeshResultEnvelope.Encode(input.Request, status, payload));
             return 0;
         }
+        catch (OutOfMemoryException) when (args.Length == 1) { return WorkerMemoryFaultProbe.ManagedDenied; }
         catch (InvalidDataException) { return 2; }
         catch (Exception) { return 4; } // no raw paths or exception details in the protocol
     }

@@ -78,6 +78,8 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
           if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' }).Count -ne 1) { throw 'Expected memory policy boundary evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_MEMORY_DENIAL_PASS case=managed exit=6 terminal=1 unpublished=1 *' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_PASS case=native exit=(8|1455|1816) terminal=1 unpublished=1 ' }).Count -ne 1) { throw 'Expected memory denial evidence missing' }
+          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=managed triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=native triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_EXHAUSTION_PASS denied=2 unpublished=2 readmission=2 recovery=2' }).Count -ne 1) { throw 'Expected memory recovery evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
