@@ -11,6 +11,7 @@ using HelixToolkit;
 using HelixToolkit.SharpDX;
 using HelixToolkit.Wpf.SharpDX;
 using MPC.Mesh.Fixtures;
+using MPC.Mesh.Contract;
 using Point3D = System.Windows.Media.Media3D.Point3D;
 using Vector3D = System.Windows.Media.Media3D.Vector3D;
 
@@ -32,11 +33,15 @@ internal static class Program
             bool step = Array.Exists(args, static arg => arg == "--step-ci");
             bool cube = Array.Exists(args, static arg => arg == "--ci");
             bool rotated = Array.Exists(args, static arg => arg == "--step-rotated-ci");
-            if ((step ? 1 : 0) + (cube ? 1 : 0) + (rotated ? 1 : 0) > 1)
+            bool r2 = Array.Exists(args, static arg => arg == "--parametric-r2-ci");
+            bool r5 = Array.Exists(args, static arg => arg == "--parametric-r5-ci");
+            double? parametricRadius = r2 ? 2d : r5 ? 5d : null;
+            if ((step ? 1 : 0) + (cube ? 1 : 0) + (rotated ? 1 : 0) + (r2 ? 1 : 0) + (r5 ? 1 : 0) > 1)
                 throw new InvalidOperationException("Select one render mode.");
-            int status = Run(step || cube || rotated, step || rotated, rotated);
-            if (status == 0 && (step || cube || rotated))
-                PublishDependencyAudit.RecordLoadedAssemblies(rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE");
+            int status = Run(step || cube || rotated || parametricRadius.HasValue, step || rotated, rotated, parametricRadius);
+            if (status == 0 && (step || cube || rotated || parametricRadius.HasValue))
+                PublishDependencyAudit.RecordLoadedAssemblies(r2 ? "PARAMETRIC_R2" : r5 ? "PARAMETRIC_R5" :
+                    rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE");
             return status;
         }
         catch (Exception error)
@@ -46,7 +51,7 @@ internal static class Program
         }
     }
 
-    private static int Run(bool automatic, bool step, bool rotated)
+    private static int Run(bool automatic, bool step, bool rotated, double? parametricRadius)
     {
         var evidenceDirectory = automatic
             ? Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR")
@@ -60,7 +65,12 @@ internal static class Program
         var stepEvidence = step ? StepMeshEvidence.Load(
             Environment.GetEnvironmentVariable("MPC_STEP_MESH_INPUT_DIR")
                 ?? throw new InvalidOperationException("Missing MPC_STEP_MESH_INPUT_DIR.")) : null;
-        var snapshot = stepEvidence?.Snapshot ?? ReferenceCube.Create();
+        var parametric = parametricRadius is double radius
+            ? MeshAdapterProbeAssertions.CreateSmallRadiusCylinder(radius)
+            : ((MeshSnapshot Mesh, ParametricMeshProvenance Declaration)?)null;
+        var snapshot = parametric?.Mesh ?? stepEvidence?.Snapshot ?? ReferenceCube.Create();
+        string? prefix = parametricRadius == 2 ? "parametric-r2" : parametricRadius == 5 ? "parametric-r5" : null;
+        double cameraScale = parametricRadius ?? 1;
         var app = new Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -68,8 +78,8 @@ internal static class Program
             EffectsManager = effects,
             Camera = new PerspectiveCamera
             {
-                Position = step ? new Point3D(140, 105, 185) : new Point3D(4, 3, 5),
-                LookDirection = step ? new Vector3D(-140, -105, -175) : new Vector3D(-4, -3, -5),
+                Position = step ? new Point3D(140, 105, 185) : new Point3D(4*cameraScale, 3*cameraScale, 5*cameraScale),
+                LookDirection = step ? new Vector3D(-140, -105, -175) : new Vector3D(-4*cameraScale, -3*cameraScale, -5*cameraScale),
                 UpDirection = new Vector3D(0, 0, 1),
                 FieldOfView = 45
             },
@@ -81,8 +91,11 @@ internal static class Program
             ShowTriangleCountInfo = true
         };
 
-        var geometry = NeutralMeshAdapter.Convert(snapshot, out double maxFloatError);
-        if (!step) MeshAdapterProbeAssertions.VerifyReferenceCube(snapshot, geometry);
+        double maxFloatError;
+        var geometry = parametric is { } candidate
+            ? NeutralMeshAdapter.ConvertParametric(snapshot, candidate.Declaration, out maxFloatError)
+            : NeutralMeshAdapter.Convert(snapshot, out maxFloatError);
+        if (!step && parametric is null) MeshAdapterProbeAssertions.VerifyReferenceCube(snapshot, geometry);
         if (automatic)
         {
             MeshAdapterProbeAssertions.VerifyRejections();
@@ -90,11 +103,11 @@ internal static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            result = step ? "MPC_STEP_RENDER_ADAPTER_PASS" : "MPC_MESH_ADAPTER_PASS",
+            result = parametric is not null ? "MPC_PARAMETRIC_RENDER_ADAPTER_PASS" : step ? "MPC_STEP_RENDER_ADAPTER_PASS" : "MPC_MESH_ADAPTER_PASS",
             sourceSha256 = stepEvidence?.SourceSha256,
             meshSha256 = stepEvidence?.MeshSha256,
             meshContentSha256 = stepEvidence?.MeshContentSha256,
-            maxFloatErrorMm = step ? (double?)maxFloatError : null,
+            maxFloatErrorMm = step || parametric is not null ? (double?)maxFloatError : null,
             revision = snapshot.Revision,
             sourcePositions = snapshot.Positions.Count,
             sourceTriangles = snapshot.TriangleCount,
@@ -168,7 +181,7 @@ internal static class Program
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
                     result = "RENDER_FRAME_OBSERVED",
-                    mode = rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE",
+                    mode = prefix ?? (rotated ? "T001_STEP_ROTATED" : step ? "T001_STEP" : "CUBE"),
                     frames = Volatile.Read(ref frames),
                     sourceTriangles = snapshot.TriangleCount,
                     reportedTriangles = triangleCount,
@@ -180,7 +193,7 @@ internal static class Program
                 {
                     try
                     {
-                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, rotated ? "step-rotated.png" : step ? "step-prism.png" : "cube.png"));
+                        cubeImage = Capture(viewport, Path.Combine(evidenceDirectory, prefix is not null ? prefix + ".png" : rotated ? "step-rotated.png" : step ? "step-prism.png" : "cube.png"));
                         hiddenAtFrame = Volatile.Read(ref frames);
                         cube.IsRendering = false;
                         viewport.RenderHost?.InvalidateRender();
@@ -196,7 +209,7 @@ internal static class Program
             {
                 try
                 {
-                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, rotated ? "step-rotated-empty.png" : step ? "step-empty.png" : "empty.png"));
+                    var emptyImage = Capture(viewport, Path.Combine(evidenceDirectory, prefix is not null ? prefix + "-empty.png" : rotated ? "step-rotated-empty.png" : step ? "step-empty.png" : "empty.png"));
                     VerifyImages(cubeImage, emptyImage);
                     Console.WriteLine(JsonSerializer.Serialize(new
                     {
@@ -234,6 +247,8 @@ internal static class Program
             return 1;
         }
 
+        if (parametricRadius.HasValue)
+            Console.WriteLine(FormattableString.Invariant($"PARAMETRIC_SMALL_FRAME_PASS radius_mm={parametricRadius.Value:R} triangles={snapshot.TriangleCount} image=1 empty=1"));
         return 0;
     }
 

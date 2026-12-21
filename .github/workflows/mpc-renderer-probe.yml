@@ -127,6 +127,7 @@ jobs:
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMOOTH_MESH_ADAPTER_PASS positive=1 negative=5").Count -ne 1) { throw "Missing or duplicate smooth normal adapter evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "DECLARED_NORMAL_POLICY_PASS positive=2 negative=4").Count -ne 1) { throw "Missing or duplicate declared normal policy evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PARAMETRIC_ADAPTER_PASS positive=1 negative=7").Count -ne 1) { throw "Missing or duplicate parametric adapter evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "EXPLICIT_PARAMETRIC_ANGLE_PASS positive=2 negative=12 absent=2 rounding=2").Count -ne 1) { throw "Missing or duplicate explicit angle evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2").Count -ne 1) { throw "Missing or duplicate small-radius normal boundary evidence." }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
@@ -147,6 +148,21 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "STEP_GEOMETRY_NEGATIVE_CONTROL_PASS" -Quiet)) { throw "Missing rotated geometry rejection evidence." }
+      - name: Observe explicit-profile R2 and R5 analytic cylinder frames
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($case in @(@{ Radius = 2; Triangles = 128 }, @{ Radius = 5; Triangles = 200 })) {
+            $label = "parametric-r$($case.Radius)"
+            $log = Join-Path $evidence "$label.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") "--${label}-ci" | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "Explicit-profile render failed: $label" }
+            $marker = "PARAMETRIC_SMALL_FRAME_PASS radius_mm=$($case.Radius) triangles=$($case.Triangles) image=1 empty=1"
+            if (@(Get-Content $log | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate R2/R5 frame evidence." }
+            foreach ($name in @("$label.png", "${label}-empty.png")) {
+              if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing image: $name" }
+            }
+          }
       - name: Compare disposable Roslyn-free publish against the baseline
         run: |
           python ./Compare-RoslynFreePublish.py
