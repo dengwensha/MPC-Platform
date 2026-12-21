@@ -3,12 +3,10 @@ using MPC.Mesh.Contract;
 using MPC.PlanarFace.Probe;
 using MPC.StepMesh.Preview;
 
-// Separate opt-in headless mode, two exact reviewed cylinder sources only.
+// Separate opt-in headless mode, exact embedded reviewed cylinder references only.
 // Failure is a nonzero process exit, optional bound diagnostic, and no success publication.
 internal static class ParametricWorkerProgram
 {
-    private const string ReviewedObliqueSource="B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05";
-
     public static int Run(string directory)
     {
         ParametricDiagnosticBinding? binding=null;
@@ -17,14 +15,22 @@ internal static class ParametricWorkerProgram
         {
             var input=ParametricWorkerStaging.ReadDiagnosed(directory,false,out binding);
             reading=false;
-            bool oblique=input.Request.SourceSha256==ReviewedObliqueSource;
-            if(!oblique&&input.Request.SourceSha256!=StepMeshPreviewService.ReviewedCylinderSourceFingerprint)return Fail(directory,binding,ParametricDiagnosticCode.UnsupportedGeometry);
+            // ReadDiagnosed already binds the exact captured bytes to the request SHA.
+            // Only the assembly-embedded reviewed registry may select a producer;
+            // no source/staging path or caller-provided manifest is consulted.
+            var reviewed=ReviewedCylinderReferences.Find(input.Request.SourceSha256);
+            if(reviewed is null)return Fail(directory,binding,ParametricDiagnosticCode.UnsupportedGeometry);
             var reference=StepCanonicalGeometryPreviewService.ImportCaptured(input.SourceBytes).Geometry;
-            if(reference is null||reference.Fingerprint!=input.Request.SourceSha256)return Fail(directory,binding,ParametricDiagnosticCode.ImportRejected);
+            if(reference is null||reference.Fingerprint!=reviewed.SourceSha256||reference.Root!=reviewed.Root||
+                reference.SourceFaces.Count!=reviewed.Faces.Count||reviewed.Faces.Any(f=>!reference.SourceFaces.ContainsKey(f.SourceId)))
+                return Fail(directory,binding,ParametricDiagnosticCode.ImportRejected);
             var tolerance=new ParametricGeometryTolerance(input.Request.Profile);
-            var produced=oblique?
-                CanonicalCylinderSolidTessellator.CreateOrientedParametric(reference.Assembly.Solid,Guid.NewGuid(),tolerance,default):
-                CanonicalCylinderSolidTessellator.CreateParametric(reference.Assembly.Solid,Guid.NewGuid(),tolerance,default);
+            var produced=reviewed.Producer switch
+            {
+                "oriented"=>CanonicalCylinderSolidTessellator.CreateOrientedParametric(reference.Assembly.Solid,Guid.NewGuid(),tolerance,default),
+                "legacy-z"=>CanonicalCylinderSolidTessellator.CreateParametric(reference.Assembly.Solid,Guid.NewGuid(),tolerance,default),
+                _=>throw new InvalidDataException("REFERENCE_MANIFEST_PRODUCER")
+            };
             var raw=produced.Result.Mesh;
             if(raw.Unit!=MeshLengthUnit.UnitlessSynthetic||raw.Provenance is not null)return Fail(directory,binding,ParametricDiagnosticCode.InternalFailure);
             var mesh=new MeshSnapshot(raw.Revision,MeshLengthUnit.Millimetre,raw.Frame,
