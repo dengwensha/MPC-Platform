@@ -69,6 +69,8 @@ jobs:
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
           $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
+          $env:MPC_V2_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 'mpc-v2-evidence'
+          if (Test-Path $env:MPC_V2_EVIDENCE_DIR) { throw 'V2 evidence root not fresh' }
           dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') (Join-Path $fixtures 'T003_CYLINDER.step') | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
           $lines = @(Get-Content -LiteralPath $log)
@@ -79,6 +81,17 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_V2_ENVELOPE_REJECTION_PASS *' }).Count -ne 32 -or @($lines | Where-Object { $_ -eq 'MESH_V2_ENVELOPE_BINDING_PASS positive=2 negative=32' }).Count -ne 1) { throw 'Expected isolated v2 envelope binding evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_CYLINDER_REJECTION_PASS *' }).Count -ne 13 -or @($lines | Where-Object { $_ -eq 'MESH_V2_CYLINDER_PAYLOAD_PASS positive=2 negative=13' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_CYLINDER_SAMPLE_PASS explicit=[01] triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 cylinder payload evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_CASE_PASS *' }).Count -ne 6 -or @($lines | Where-Object { $_ -eq 'MESH_V2_MANAGED_WORKER_PASS success=2 failed=4 terminal=6 cleanup=6 readmission=6' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_WORKER_EVIDENCE case=(absent|explicit) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 2) { throw 'Expected isolated v2 Worker evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_EVIDENCE_REJECTION_PASS *' }).Count -ne 18) { throw 'Expected evidence rejection cases missing' }
+          foreach ($case in @('absent','explicit')) {
+            if ($lines -notcontains "MESH_V2_EVIDENCE_REPLAY_PASS case=$case schema=4 negative=9" -or $lines -notcontains "MESH_V2_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected evidence replay missing' }
+            $folder = Join-Path $env:MPC_V2_EVIDENCE_DIR $case
+            if (@(Get-ChildItem -LiteralPath $folder -File).Count -ne 6) { throw 'Unexpected evidence file count' }
+            foreach ($name in @('source.step','request.bin','result.bin','mesh.bin','evidence.json','evidence.sha256')) {
+              if (!(Test-Path -LiteralPath (Join-Path $folder $name) -PathType Leaf)) { throw 'Missing evidence file' }
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder 'evidence.json')).Hash
+            if ($hash -cne (Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.sha256'))) { throw 'Evidence digest mismatch' }
+          }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
@@ -91,5 +104,7 @@ jobs:
         if: always()
         with:
           name: mpc-mesh-transport-format
-          path: ${{ runner.temp }}/mesh-transport-format.log
+          path: |
+            ${{ runner.temp }}/mesh-transport-format.log
+            ${{ runner.temp }}/mpc-v2-evidence
           if-no-files-found: error

@@ -63,6 +63,12 @@ internal static partial class Program
                     var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
                     Require(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres,"V2_WORKER_CHORD_PLAN");
                     var (radial,angle)=ParametricCylinderPayloadAssertions.Audit(decoded,reference);
+                    h.Position=0;
+                    byte[] resultHeader=new byte[ParametricMeshEnvelopes.ResultSize];
+                    h.ReadExactly(resultHeader);
+                    byte[] requestHeader=ParametricMeshEnvelopes.EncodeRequest(expected);
+                    ParametricEvidenceBundle.VerifyAndPersist(label,expected,source,requestHeader,resultHeader,
+                        opaque.Bytes,decoded,radial,angle,observed.ElapsedMilliseconds,resources);
                     // Actual captured bytes and parent-owned expectation bind this observation.
                     string payloadHash=Convert.ToHexString(SHA256.HashData(opaque.Bytes));
                     string requestHash=Convert.ToHexString(SHA256.HashData(ParametricMeshEnvelopes.EncodeRequest(expected)));
