@@ -35,6 +35,12 @@ public sealed class IndependentGeometricDeviationOracleTests
         Assert.Equal(reference.Fingerprint, preview.SourceSha256);
         Assert.Equal(reference.Root, preview.SourceRoot);
         Assert.Equal(reference.SourceFaces.Count, preview.Faces.Count);
+        // STEP source IDs identify faces across independent imports of the same bytes.
+        // Canonical GUIDs belong to the individual import, not to the STEP entity.
+        Assert.Equal(reference.SourceFaces.Keys.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+            preview.Faces.Select(f => f.SourceFaceId).OrderBy(id => id, StringComparer.Ordinal).ToArray());
+        Assert.All(preview.Faces, link => Assert.NotEqual(Guid.Empty, link.CanonicalFaceId));
+        Assert.Equal(preview.Faces.Count, preview.Faces.Select(f => f.CanonicalFaceId).Distinct().Count());
         Assert.Equal(MeshLengthUnit.Millimetre, preview.Mesh.Unit);
         Assert.Equal(MeshCoordinateFrame.RightHandedZUp, preview.Mesh.Frame);
 
@@ -50,7 +56,6 @@ public sealed class IndependentGeometricDeviationOracleTests
             var link = preview.Faces[ordinal];
             Assert.Equal(ordinal, link.Ordinal);
             var face = reference.SourceFaces[link.SourceFaceId];
-            Assert.Equal(face.Id, link.CanonicalFaceId);
             seen.Add(ordinal);
             var a = mesh.Positions[mesh.TriangleIndices[3*i]];
             var b = mesh.Positions[mesh.TriangleIndices[3*i+1]];
@@ -87,7 +92,6 @@ public sealed class IndependentGeometricDeviationOracleTests
         Assert.Equal(curvedTriangles, curved);
         Assert.Equal(planarTriangles, planar);
         Assert.Equal(preview.Faces.Count, seen.Count);
-        Assert.Equal(preview.Faces.Count, preview.Faces.Select(f => f.SourceFaceId).Distinct().Count());
         Assert.InRange(worstTriangle, 0, mesh.TriangleCount-1);
         _output.WriteLine(FormattableString.Invariant(
             $"GEOMETRIC_DEVIATION fixture={name} curved={curved} planar_excluded={planar} inward_mm={inward:R} outward_mm={outward:R} worst_triangle={worstTriangle} limit_mm={LimitMm:R}"));
