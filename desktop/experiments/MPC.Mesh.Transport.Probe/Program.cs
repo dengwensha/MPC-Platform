@@ -23,6 +23,7 @@ internal static partial class Program
         BoundedPayloadAssertions.Complete();
         MeshEnvelopeAssertions.Complete();
         MeshRequestAssertions.Complete();
+        ParametricEnvelopeAssertions.Verify();
         ManagedLifecycleSmoke();
         ManagedWorkerSmoke(args[0], args[1]);
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
