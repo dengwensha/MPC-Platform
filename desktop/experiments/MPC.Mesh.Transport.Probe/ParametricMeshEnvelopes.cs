@@ -95,7 +95,7 @@ internal static class ParametricMeshEnvelopes
 
     // Result: magic/version/op, id, SHA256 of full canonical request,
     // success-only status, opaque payload length and SHA256.
-    // No failure packet is accepted until its semantics are specified.
+    // Failure-only MPD1 sidecar is parsed separately; never accepted by this success reader.
     public static byte[] EncodeSuccess(ExpectedParametricMeshRequest request,ReadOnlySpan<byte> payload)
     {
         ArgumentNullException.ThrowIfNull(request);

@@ -22,13 +22,14 @@ internal static partial class Program
         Case("below",cylinder,new(60,0.01),632,0);
         Case("explicit",cylinder,new(2,0.01,Math.PI/360),1448,0);
         Case("corrupt",cylinder,new(2,0.01),0,2,corrupt:true);
+        Case("malformed-header",cylinder,new(2,0.01),0,2,malformed:true);
         Case("payload-cap",cylinder,new(2,0.01),0,3,budget:1);
         Case("segment-cap",cylinder,new(2,0.01,Math.PI/1800),0,3);
         Case("unsupported",prism,new(2,0.01),0,4);
-        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=4 terminal=7 cleanup=7 readmission=7");
+        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=5 terminal=8 cleanup=8 readmission=8");
 
         void Case(string label,byte[] source,ParametricMeshProfile profile,int triangles,uint expectedExit,
-            bool corrupt=false,int budget=BoundedMeshPayload.MaxBytes)
+            bool corrupt=false,int budget=BoundedMeshPayload.MaxBytes,bool malformed=false)
         {
             string dir=Directory.CreateTempSubdirectory("mpc-v2-managed-worker-").FullName;
             bool cleanupAllowed=true;
@@ -39,6 +40,11 @@ internal static partial class Program
                 {
                     byte[] changed=source.ToArray();changed[0]^=1;
                     File.WriteAllBytes(Path.Combine(dir,ParametricWorkerStaging.SourceName),changed);
+                }
+                if(malformed)
+                {
+                    string requestPath=Path.Combine(dir,ParametricWorkerStaging.HeaderName);
+                    byte[] altered=File.ReadAllBytes(requestPath);altered[0]^=1;File.WriteAllBytes(requestPath,altered);
                 }
                 Require(!dir.Contains('"')&&!dir.EndsWith('\\'),"V2_WORKER_ARGUMENT");
                 cleanupAllowed=false;
@@ -51,10 +57,37 @@ internal static partial class Program
                 WorkerMemoryPolicy.RequireAccepted(resources);
                 string header=Path.Combine(dir,ParametricWorkerStaging.ResultName);
                 string payload=Path.Combine(dir,ParametricWorkerStaging.PayloadName);
+                string diagnostic=Path.Combine(dir,ParametricFailureEnvelope.FileName);
                 if(expectedExit!=0)
+                {
                     Require(!File.Exists(header)&&!File.Exists(payload),"V2_WORKER_FAILED_PUBLICATION");
+                    if(malformed)
+                    {
+                        Require(!File.Exists(diagnostic)&&ParametricFailureEnvelope.ClassifyMissing(
+                            observed.ExitCode.GetValueOrDefault(),true,true,false,false,false)==MissingDiagnosticCode.UnboundFailure,
+                            "V2_DIAG_UNBOUND");
+                        Console.WriteLine("MESH_V2_WORKER_UNBOUND_PASS case=malformed-header");
+                    }
+                    else
+                    {
+                        using var d=File.OpenRead(diagnostic);
+                        var code=ParametricFailureEnvelope.Read(d,expected,observed.ExitCode.GetValueOrDefault(),
+                            observed.Outcome==WorkerOutcome.Completed,true,false,File.Exists(header),File.Exists(payload));
+                        var wanted=label switch
+                        {
+                            "corrupt"=>ParametricDiagnosticCode.InvalidSource,
+                            "payload-cap"=>ParametricDiagnosticCode.PayloadLimit,
+                            "segment-cap"=>ParametricDiagnosticCode.SegmentLimit,
+                            "unsupported"=>ParametricDiagnosticCode.UnsupportedGeometry,
+                            _=>throw new InvalidOperationException("V2_DIAG_CASE")
+                        };
+                        Require(code==wanted,"V2_DIAG_WORKER_CODE");
+                        Console.WriteLine($"MESH_V2_WORKER_DIAGNOSTIC_PASS operation={expected.Operation} case={label} code={code} exit={observed.ExitCode}");
+                    }
+                }
                 else
                 {
+                    Require(!File.Exists(diagnostic),"V2_DIAG_SUCCESS_CONFLICT");
                     using var h=File.OpenRead(header);
                     using var p=File.OpenRead(payload);
                     var opaque=ParametricMeshEnvelopes.ReadResult(h,p,expected,0,true,true,false);
@@ -93,7 +126,7 @@ internal static partial class Program
                 if(cleanupAllowed)
                 {
                     foreach(string name in new[]{ParametricWorkerStaging.HeaderName,ParametricWorkerStaging.SourceName,
-                        ParametricWorkerStaging.ResultName,ParametricWorkerStaging.PayloadName})
+                        ParametricWorkerStaging.ResultName,ParametricWorkerStaging.PayloadName,ParametricFailureEnvelope.FileName})
                         File.Delete(Path.Combine(dir,name));
                     Directory.Delete(dir);
                     Require(!Directory.Exists(dir),"V2_WORKER_STAGING_LEAK");

@@ -50,10 +50,31 @@ internal static partial class Program
                 WorkerMemoryPolicy.RequireAccepted(resources);
                 string header=Path.Combine(dir,ParametricWorkerStaging.ResultName);
                 string payload=Path.Combine(dir,ParametricWorkerStaging.PayloadName);
+                string diagnostic=Path.Combine(dir,ParametricFailureEnvelope.FileName);
                 if(expectedExit!=0)
-                    Require(!File.Exists(header)&&!File.Exists(payload),"V2_SPHERE_WORKER_FAILED_PUBLICATION");
+                {
+                    Require(!File.Exists(header)&&!File.Exists(payload),"V2_WORKER_FAILED_PUBLICATION");
+                    {
+                        using var d=File.OpenRead(diagnostic);
+                        var code=ParametricFailureEnvelope.Read(d,expected,observed.ExitCode.GetValueOrDefault(),
+                            observed.Outcome==WorkerOutcome.Completed,true,false,File.Exists(header),File.Exists(payload));
+                        var wanted=label switch
+                        {
+                            "corrupt"=>ParametricDiagnosticCode.InvalidSource,
+                            "payload-cap"=>ParametricDiagnosticCode.PayloadLimit,
+                            "segment-cap"=>ParametricDiagnosticCode.SegmentLimit,
+                            "dense-cap"=>ParametricDiagnosticCode.DenseLimit,
+                            "wrong-mode"=>ParametricDiagnosticCode.ModeMismatch,
+                            "unsupported"=>ParametricDiagnosticCode.UnsupportedGeometry,
+                            _=>throw new InvalidOperationException("V2_DIAG_CASE")
+                        };
+                        Require(code==wanted,"V2_DIAG_WORKER_CODE");
+                        Console.WriteLine($"MESH_V2_WORKER_DIAGNOSTIC_PASS operation={expected.Operation} case={label} code={code} exit={observed.ExitCode}");
+                    }
+                }
                 else
                 {
+                    Require(!File.Exists(diagnostic),"V2_DIAG_SUCCESS_CONFLICT");
                     using var h=File.OpenRead(header);
                     using var p=File.OpenRead(payload);
                     var opaque=ParametricMeshEnvelopes.ReadResult(h,p,expected,0,true,true,false);
@@ -79,7 +100,7 @@ internal static partial class Program
                 if(cleanupAllowed)
                 {
                     foreach(string name in new[]{ParametricWorkerStaging.HeaderName,ParametricWorkerStaging.SourceName,
-                        ParametricWorkerStaging.ResultName,ParametricWorkerStaging.PayloadName})
+                        ParametricWorkerStaging.ResultName,ParametricWorkerStaging.PayloadName,ParametricFailureEnvelope.FileName})
                         File.Delete(Path.Combine(dir,name));
                     Directory.Delete(dir);
                     Require(!Directory.Exists(dir),"V2_SPHERE_WORKER_STAGING_LEAK");

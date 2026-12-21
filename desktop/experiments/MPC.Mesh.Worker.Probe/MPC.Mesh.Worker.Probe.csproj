@@ -17,5 +17,6 @@
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricMeshEnvelopes.cs" Link="ParametricMeshEnvelopes.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricCylinderPayload.cs" Link="ParametricCylinderPayload.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricWorkerStaging.cs" Link="ParametricWorkerStaging.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricFailureEnvelope.cs" Link="ParametricFailureEnvelope.cs" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using MPC.Mesh.Contract;
 
 // Fixed names, caller-owned exclusive staging directory, explicit v2 route.
@@ -28,20 +29,27 @@ internal static class ParametricWorkerStaging
         return expected;
     }
 
-    public static VerifiedParametricSource Read(string dir)=>ReadCore(dir,false);
-    public static VerifiedParametricSource ReadSphere(string dir)=>ReadCore(dir,true);
+    public static VerifiedParametricSource Read(string dir)=>ReadCore(dir,false,out _);
+    public static VerifiedParametricSource ReadSphere(string dir)=>ReadCore(dir,true,out _);
+    public static VerifiedParametricSource ReadDiagnosed(string dir,bool sphere,out ParametricDiagnosticBinding? binding)
+        =>ReadCore(dir,sphere,out binding);
 
-    private static VerifiedParametricSource ReadCore(string dir,bool sphere)
+    private static VerifiedParametricSource ReadCore(string dir,bool sphere,out ParametricDiagnosticBinding? binding)
     {
+        binding=null;
         byte[] h=ReadBounded(dir,HeaderName,105);
         Check(h.Length is 97 or 105,"V2_STAGE_HEADER");
-        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&Int(h,8)==(sphere?3:2),"V2_STAGE_VERSION");
+        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&(Int(h,8) is 2 or 3),"V2_STAGE_VERSION");
         Guid id=new(h.AsSpan(12,16));int size=Int(h,60),cap=Int(h,64),n=Int(h,68);
         Check(id!=Guid.Empty&&size is >0 and <=MeshResultEnvelope.MaxSourceBytes&&
             cap is >0 and <=BoundedMeshPayload.MaxBytes&&n is 25 or 33&&h.Length==72+n,"V2_STAGE_LIMITS");
         ParametricMeshProfile profile;
         try{profile=ParametricMeshProfile.DecodeCanonical(h.AsSpan(72,n));}
         catch(ArgumentException){throw new InvalidDataException("V2_STAGE_PROFILE");}
+        // Bind the exact structurally valid canonical header before reading source.
+        // Only the parent's independently retained request can qualify this digest.
+        binding=new(Int(h,8),id,SHA256.HashData(h));
+        Check(binding.Operation==(sphere?3:2),"V2_STAGE_VERSION");
         byte[] source=ReadBounded(dir,SourceName,size);
         Check(source.Length==size,"V2_STAGE_SOURCE_SIZE");
         var reconstructed=sphere?ExpectedParametricMeshRequest.CreateSphere(id,source,cap,profile):
@@ -55,8 +63,14 @@ internal static class ParametricWorkerStaging
 
     public static void WriteSuccess(string dir,ExpectedParametricMeshRequest request,byte[] payload)
     {
+        Check(!File.Exists(Path.Combine(dir,ParametricFailureEnvelope.FileName)),"V2_DIAG_CONFLICT");
         byte[] header=ParametricMeshEnvelopes.EncodeSuccess(request,payload);
         WriteNew(dir,PayloadName,payload);WriteNew(dir,ResultName,header); // header last
+    }
+    public static void WriteFailure(string dir,ParametricDiagnosticBinding binding,ParametricDiagnosticCode code)
+    {
+        if(File.Exists(Path.Combine(dir,ResultName))||File.Exists(Path.Combine(dir,PayloadName)))return;
+        WriteNew(dir,ParametricFailureEnvelope.FileName,ParametricFailureEnvelope.Encode(binding,code));
     }
     private static byte[] ReadBounded(string dir,string name,int max)
     {
