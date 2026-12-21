@@ -574,6 +574,19 @@ jobs:
           if sha(sphere_blob.replace(b"\n", b"\r\n")) != "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15":
               raise SystemExit("Historical Windows T002 rejection bytes drifted.")
           print("T002_REVIEWED_SOURCE_AUDIT_PASS " + sha(sphere_blob))
+          # A02-V01: exact test-only source, intentionally NOT a Viewer/Worker admission pin.
+          oblique = "desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step"
+          oblique_blob_id = git("rev-parse", "HEAD:" + oblique).decode().strip()
+          oblique_blob = git("cat-file", "blob", oblique_blob_id)
+          oblique_sha = "B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05"
+          if oblique_blob_id != "c5cc91e1e85b8a0af1de6a2a94f7ff474a1eda2b" or len(oblique_blob) != 9136 or sha(oblique_blob) != oblique_sha or b"\r" in oblique_blob:
+              raise SystemExit("Independent off-axis STEP reference bytes changed.")
+          oblique_attrs = git("check-attr", "text", "eol", "--", oblique).decode().splitlines()
+          if oblique_attrs != [oblique + ": text: unset", oblique + ": eol: unspecified"] or pathlib.Path(oblique).read_bytes() != oblique_blob:
+              raise SystemExit("Off-axis reference checkout must preserve exact bytes.")
+          if oblique_sha in preview:
+              raise SystemExit("Off-axis reference must not become a Viewer admission pin.")
+          print("OBLIQUE_TEST_REFERENCE_SOURCE_AUDIT_PASS " + oblique_sha)
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -605,7 +618,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder, sphere) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere, oblique) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -621,9 +634,9 @@ jobs:
               }
               fixture_inventory.append(row)
               print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
-          if len(fixture_inventory) != 20:
+          if len(fixture_inventory) != 21:
               raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
-          print("STEP_FIXTURE_INVENTORY_PASS 20/20")
+          print("STEP_FIXTURE_INVENTORY_PASS 21/21")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -651,6 +664,8 @@ jobs:
               "reviewed_sphere_pin": sphere_pin.group(1),
               "reviewed_sphere_blob_id": sphere_blob_id,
               "reviewed_sphere_checkout_sha256": sha(pathlib.Path(sphere).read_bytes()),
+              "test_only_oblique_blob_id": oblique_blob_id,
+              "test_only_oblique_checkout_sha256": sha(pathlib.Path(oblique).read_bytes()),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
