@@ -45,6 +45,7 @@ jobs:
           $lines = @(Get-Content -LiteralPath $log)
           if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_TRANSPORT_REJECTION_PASS *' }).Count -ne 22 -or @($lines | Where-Object { $_ -eq 'MESH_TRANSPORT_BOUNDED_READER_PASS positive=2 negative=22' }).Count -ne 1) { throw 'Expected bounded reader evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
