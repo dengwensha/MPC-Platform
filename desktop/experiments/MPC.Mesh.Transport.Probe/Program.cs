@@ -26,6 +26,7 @@ internal static class Program
             "mpc.sphere", null);
         BoundedPayloadAssertions.Complete();
         MeshEnvelopeAssertions.Complete();
+        MeshRequestAssertions.Complete();
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;
     }
@@ -74,6 +75,8 @@ internal static class Program
         VerifyBinary(binary.Bytes, sample);
         BoundedPayloadAssertions.Verify(binary.Bytes, sample.Request, preview, fingerprint, name == "T001");
         MeshEnvelopeAssertions.Verify(binary.Bytes, sample.Request, preview, fingerprint, checked((int)file.Length), name == "T001");
+        file.Position = 0;
+        MeshRequestAssertions.Verify(file, sample.Request, source, name == "T001");
         long raw = 48L * sample.Positions.Length + 16L * triangles;
         long expected = 4L * 3 + 16L * 2 + 32L * 2 + StringBytes(sample.Root) + 4L * 2
             + 4L * 3 + StringBytes(sample.Provenance.Producer) + StringBytes(sample.Provenance.Version)
