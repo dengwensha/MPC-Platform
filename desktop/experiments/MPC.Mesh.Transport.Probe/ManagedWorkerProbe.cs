@@ -10,7 +10,9 @@ internal static partial class Program
 {
     private const string ResultName = "result.bin";
     private const string PayloadName = "mesh.bin";
-    private const string AdmissionKey = "5e289348fbd34d6189ba3d756fc3efcdc";
+    // Construct a fixed typed GUID and let .NET format the canonical 32-digit key.
+    private static readonly string AdmissionKey =
+        new Guid(0x5e289348, unchecked((short)0xfbd3), 0x4d61, 0x89, 0xba, 0x3d, 0x75, 0x6f, 0xc3, 0xef, 0xcd).ToString("N");
     private static int RunManagedWorker(string directory)
     {
         try
