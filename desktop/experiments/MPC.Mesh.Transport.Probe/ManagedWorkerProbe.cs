@@ -81,7 +81,18 @@ internal static partial class Program
                 if (mode == "--probe-native-commit")
                     Require(exit is 8 or 1455 or 1816, "WORKER_NATIVE_COMMIT_NOT_DENIED");
                 else Equal(exit, expectedExit);
-                WorkerMemoryPolicy.RequireAccepted(observed.Resources);
+                var resources = observed.Resources ?? throw new InvalidOperationException("RESOURCE_OBSERVATION_MISSING");
+                string? resourceRejection = WorkerMemoryPolicy.Rejection(resources);
+                if (mode is not null)
+                    Console.WriteLine($"MESH_WORKER_MEMORY_DENIAL_OBSERVED case={label} exit={exit} " +
+                        $"resident_peak={resources.ResidentPeakBytes} process_commit_peak={resources.ProcessCommitPeakBytes} " +
+                        $"job_commit_peak={resources.JobCommitPeakBytes} commit_limit={resources.JobCommitLimitBytes} " +
+                        $"policy={resourceRejection ?? "WITHIN_LIMITS"}");
+                // A native denied request can also be rejected by the peak policy. This is
+                // a negative-only observation, never authorization to decode or publish a result.
+                // All other cases retain the exact normal result acceptance guard.
+                if (!(mode == "--probe-native-commit" && exit != 0 && resourceRejection == "RESOURCE_JOB_COMMIT_LIMIT"))
+                    WorkerMemoryPolicy.RequireAccepted(resources);
                 string header = Path.Combine(dir, ResultName), body = Path.Combine(dir, PayloadName);
                 if (exit != 0)
                 {
@@ -101,7 +112,6 @@ internal static partial class Program
                             payload.Mesh.TriangleCount == triangles && payload.ContentSha256 == content,
                             "WORKER_MESH_CONTENT");
                 }
-                var resources = observed.Resources ?? throw new InvalidOperationException("RESOURCE_OBSERVATION_MISSING");
                 if (logResource) Console.WriteLine("MESH_WORKER_RESOURCE_SAMPLE " + JsonSerializer.Serialize(new
                 {
                     fixture = label, trial, pid, exit, triangles, source = expected.SourceSha256,
@@ -112,7 +122,7 @@ internal static partial class Program
                 }));
                 if (mode is not null)
                     Console.WriteLine($"MESH_WORKER_MEMORY_DENIAL_PASS case={label} exit={exit} terminal=1 unpublished=1 " +
-                        $"resident_peak={resources.ResidentPeakBytes} commit_peak={resources.JobCommitPeakBytes} commit_limit={resources.JobCommitLimitBytes}");
+                        $"resident_peak={resources.ResidentPeakBytes} commit_peak={resources.JobCommitPeakBytes} commit_limit={resources.JobCommitLimitBytes} policy={resourceRejection ?? "WITHIN_LIMITS"}");
                 if (logResource && trial == 1)
                     Console.WriteLine($"MESH_MANAGED_WORKER_CASE_PASS case={label} triangles={triangles} exit={exit} terminal=1 pid={pid}");
             }
