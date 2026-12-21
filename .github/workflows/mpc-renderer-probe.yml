@@ -335,6 +335,14 @@ jobs:
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
             if ($c.total -ne "55" -or $c.executed -ne "55" -or $c.passed -ne "55") { throw "Expected exactly fifty-five isolated mesh cases." }
+            Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
+            foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
+              $report = Join-Path $evidence "${fixture}-deviation.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing deviation evidence for $fixture" }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^GEOMETRIC_DEVIATION fixture=$fixture curved=[0-9]+ planar_excluded=[0-9]+ inward_mm=[0-9.Ee+-]+ outward_mm=[0-9.Ee+-]+ worst_triangle=[0-9]+ limit_mm=0\.01$") { throw "Malformed deviation evidence for $fixture" }
+              Write-Host $measurement
+            }
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }

@@ -93,9 +93,17 @@ public sealed class IndependentGeometricDeviationOracleTests
         Assert.Equal(planarTriangles, planar);
         Assert.Equal(preview.Faces.Count, seen.Count);
         Assert.InRange(worstTriangle, 0, mesh.TriangleCount-1);
-        _output.WriteLine(FormattableString.Invariant(
-            $"GEOMETRIC_DEVIATION fixture={name} curved={curved} planar_excluded={planar} inward_mm={inward:R} outward_mm={outward:R} worst_triangle={worstTriangle} limit_mm={LimitMm:R}"));
+        string evidence = FormattableString.Invariant(
+            $"GEOMETRIC_DEVIATION fixture={name} curved={curved} planar_excluded={planar} inward_mm={inward:R} outward_mm={outward:R} worst_triangle={worstTriangle} limit_mm={LimitMm:R}");
+        _output.WriteLine(evidence);
         Assert.InRange(worst, 0, LimitMm);
+        // Preserve successful fixture measurements in the existing CI evidence directory.
+        string? directory = Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, name + "-deviation.txt"), evidence + Environment.NewLine);
+        }
     }
 
     [Fact]
