@@ -16,4 +16,7 @@
     <ProjectReference Include="../experiments/MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
     <Compile Include="../experiments/MPC.Renderer.Probe/NeutralMeshAdapter.cs" Link="Rendering/NeutralMeshAdapter.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MPC.Viewer.Worker.Integration.Probe" />
+  </ItemGroup>
 </Project>

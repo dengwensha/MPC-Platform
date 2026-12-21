@@ -5,6 +5,10 @@ on:
     paths:
       - 'desktop/experiments/MPC.Renderer.Probe/**'
       - 'desktop/MPC.Viewer/**'
+      - 'desktop/experiments/MPC.Viewer.Worker.Integration.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Transport.Probe/**'
+      - 'desktop/experiments/MPC.Mesh.Worker.Probe/**'
+      - 'desktop/experiments/MPC.Supervisor.Qualification/Library/**'
       - 'desktop/MPC.Viewer.Presentation/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Mesh.Contract.Tests/**'
@@ -122,6 +126,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "STEP frame or image control failed." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMOOTH_MESH_ADAPTER_PASS positive=1 negative=5").Count -ne 1) { throw "Missing or duplicate smooth normal adapter evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "DECLARED_NORMAL_POLICY_PASS positive=2 negative=4").Count -ne 1) { throw "Missing or duplicate declared normal policy evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PARAMETRIC_ADAPTER_PASS positive=1 negative=7").Count -ne 1) { throw "Missing or duplicate parametric adapter evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "EXPLICIT_PARAMETRIC_ANGLE_PASS positive=2 negative=12 absent=2 rounding=2").Count -ne 1) { throw "Missing or duplicate explicit angle evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2").Count -ne 1) { throw "Missing or duplicate small-radius normal boundary evidence." }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
@@ -141,6 +148,21 @@ jobs:
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing rotated STEP image: $name" }
           }
           if (-not (Select-String -Path (Join-Path $evidence "step-rotated-render.log") -SimpleMatch "STEP_GEOMETRY_NEGATIVE_CONTROL_PASS" -Quiet)) { throw "Missing rotated geometry rejection evidence." }
+      - name: Observe explicit-profile R2 and R5 analytic cylinder frames
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($case in @(@{ Radius = 2; Triangles = 128 }, @{ Radius = 5; Triangles = 200 })) {
+            $label = "parametric-r$($case.Radius)"
+            $log = Join-Path $evidence "$label.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") "--${label}-ci" | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "Explicit-profile render failed: $label" }
+            $marker = "PARAMETRIC_SMALL_FRAME_PASS radius_mm=$($case.Radius) triangles=$($case.Triangles) image=1 empty=1"
+            if (@(Get-Content $log | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate R2/R5 frame evidence." }
+            foreach ($name in @("$label.png", "${label}-empty.png")) {
+              if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing image: $name" }
+            }
+          }
       - name: Compare disposable Roslyn-free publish against the baseline
         run: |
           python ./Compare-RoslynFreePublish.py
@@ -334,7 +356,44 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "48" -or $c.executed -ne "48" -or $c.passed -ne "48") { throw "Expected exactly forty-eight isolated mesh cases." }
+            if ($c.total -ne "90" -or $c.executed -ne "90" -or $c.passed -ne "90") { throw "Expected exactly ninety isolated mesh cases." }
+            Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
+            foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
+              $report = Join-Path $evidence "${fixture}-deviation.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing deviation evidence for $fixture" }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^GEOMETRIC_DEVIATION fixture=$fixture curved=[0-9]+ planar_excluded=[0-9]+ inward_mm=[0-9.Ee+-]+ outward_mm=[0-9.Ee+-]+ worst_triangle=[0-9]+ limit_mm=0\.01$") { throw "Malformed deviation evidence for $fixture" }
+              Write-Host $measurement
+            }
+            foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
+              $report = Join-Path $evidence "${fixture}-normal.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing normal evidence for $fixture" }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^NORMAL_VERIFICATION fixture=$fixture curved=[0-9]+ planar=[0-9]+ max_normal_rad=[0-9.Ee+-]+ max_facet_rad=[0-9.Ee+-]+ min_facet_dot=[0-9.Ee+-]+ max_length_squared_error=[0-9.Ee+-]+ limit_rad=[0-9.Ee+-]+$") { throw "Malformed normal evidence for $fixture" }
+              Write-Host $measurement
+            }
+            foreach ($radius in @(2, 5)) {
+              $report = Join-Path $evidence "R${radius}-angular-candidate.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing angular policy candidate evidence for R$radius" }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^ANGULAR_POLICY_CANDIDATE radius_mm=$radius sagitta_mm=0\.01 dot=[0-9.Ee+-]+ measured_rad=[0-9.Ee+-]+ declared_rad=[0-9.Ee+-]+ cap_rad=[0-9.Ee+-]+ legacy=REJECT candidate=ACCEPT$") { throw "Malformed angular policy candidate evidence for R$radius" }
+              Write-Host $measurement
+            }
+            $parametricReport = Join-Path $evidence "parametric-circular-sections.txt"
+            if (-not (Test-Path $parametricReport -PathType Leaf)) { throw "Missing parametric circular section evidence" }
+            $records = @(Get-Content $parametricReport)
+            if ($records.Count -ne 4) { throw "Expected four parametric circular section records" }
+            foreach ($radius in @("0.5", "1", "2", "5")) {
+              $radiusPattern = [regex]::Escape($radius)
+              $matching = @($records | Where-Object { $_ -cmatch "^PARAMETRIC_CIRCLE radius_mm=$radiusPattern below_selected_min=[01] local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ angular_limit_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ legacy_segments=[0-9]+ segments=[0-9]+$" })
+              if ($matching.Count -ne 1) { throw "Missing or duplicate parametric evidence for R$radius" }
+              Write-Host $matching[0]
+            }
+            $cylinderReport = Join-Path $evidence "T003-parametric-cylinder.txt"
+            if (-not (Test-Path $cylinderReport -PathType Leaf)) { throw "Missing parametric cylinder evidence" }
+            $measurement = (Get-Content $cylinderReport -Raw).Trim()
+            if ($measurement -cnotmatch "^PARAMETRIC_CYLINDER radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ legacy_median_ticks=[0-9]+ median_ticks=[0-9]+ legacy_median_allocated_bytes=[0-9]+ median_allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed cylinder evidence" }
+            Write-Host $measurement
             $assets = Get-Content obj/project.assets.json -Raw | ConvertFrom-Json
             foreach ($name in @("MPC.Application", "MPC.Mesh.Contract", "MPC.PlanarFace.Probe", "MPC.StepMesh.Preview")) {
               if (@($assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$name/*" }).Count -ne 1) { throw "Missing distinct project assembly: $name" }
@@ -351,7 +410,11 @@ jobs:
                 -not (Test-Path bin/Release/net10.0/MPC.StepMesh.Preview.dll)) { throw "Mesh producer missing from runtime manifest." }
             Write-Host "STEP_MESH_PRODUCER_ISOLATION_PASS"
             Write-Host "STEP_MESH_PRODUCTION_REFERENCE_PASS"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 48/48"
+            $sphereReport = Join-Path $evidence "T002-parametric-sphere.txt"
+            if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
+            $measurement = (Get-Content $sphereReport -Raw).Trim()
+            if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 90/90"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -1097,5 +1160,60 @@ jobs:
         with:
           name: mpc-viewer-foundation-evidence
           path: ${{ runner.temp }}/viewer-foundation.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  viewer-worker-integration:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: desktop/global.json
+      - name: Build independent Viewer integration and actual mesh Worker
+        run: |
+          dotnet build MPC.Viewer.Worker.Integration.Probe/MPC.Viewer.Worker.Integration.Probe.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Integration build failed' }
+          dotnet build MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency lock drift' }
+      - name: Observe real v2 Worker publication and close drain
+        run: |
+          $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path
+          $golden = Resolve-Path '../../tests/MPC.Tests/TestData/Step/Golden'
+          $cylinder = Join-Path $golden 'T003_CYLINDER.step'
+          $prism = Join-Path $golden 'T001_PRISM.step'
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $cylinder $prism | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Viewer Worker runtime failed' }
+          $hash = (Get-FileHash $cylinder -Algorithm SHA256).Hash
+          $lines = @(Get-Content -LiteralPath $log)
+          foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
+            'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=632 source=$hash",
+            'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
+            'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0',
+            'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
+            if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate integration evidence: $marker" }
+          }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
+          if (git status --porcelain) { throw 'Integration changed worktree' }
+      - name: Preserve integration evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-viewer-worker-integration
+          path: ${{ runner.temp }}/viewer-worker-integration.log
           if-no-files-found: warn
           retention-days: 30

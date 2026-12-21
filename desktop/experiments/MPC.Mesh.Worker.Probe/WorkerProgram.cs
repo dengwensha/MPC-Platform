@@ -14,7 +14,15 @@ internal static class WorkerProgram
         try
         {
             if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return 4;
+            if (args.Length == 2 && args[1] == ParametricWorkerStaging.Mode)
+                return ParametricWorkerProgram.Run(directory);
+            if (args.Length == 2 && args[1] == ParametricWorkerStaging.SphereMode)
+                return ParametricWorkerProgram.RunSphere(directory);
             var input = MeshRequestStaging.Read(directory);
+#if MPC_LIFECYCLE_FAULT_PROBE
+            if (args.Length == 2 && WorkerLifecycleFaultProbe.IsMode(args[1]))
+                return WorkerLifecycleFaultProbe.Run(args[1], directory);
+#endif
             // Explicit test-only CLI modes; never selected by STEP content.
             if (args.Length == 2) return WorkerMemoryFaultProbe.Run(args[1], directory);
             using var source = new MemoryStream(input.SourceBytes, writable: false);

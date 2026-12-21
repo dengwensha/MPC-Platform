@@ -11,5 +11,9 @@
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs" Link="IndependentGeometricDeviationOracle.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MPC.Viewer.Worker.Integration.Probe" />
   </ItemGroup>
 </Project>

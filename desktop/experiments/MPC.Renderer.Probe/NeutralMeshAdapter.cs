@@ -14,9 +14,28 @@ internal static class NeutralMeshAdapter
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Unit == MeshLengthUnit.Millimetre && snapshot.Normals.Count == snapshot.Positions.Count)
-            return ConvertMillimetre(snapshot, out maxError);
+        {
+            var provenance = snapshot.Provenance ??
+                throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
+            return ConvertMillimetre(snapshot, provenance.NormalPolicy, provenance.SurfaceDeviationPolicy, out maxError);
+        }
         maxError = 0;
         return ConvertSynthetic(snapshot);
+    }
+
+    // Schema 2 is a separate, explicit declaration. Caller owns request/source binding
+    // and independent geometry audit. Never relabel v2 as v1 or accept mixed metadata.
+    internal static MeshGeometry3D ConvertParametric(MeshSnapshot snapshot, ParametricMeshProvenance declaration,
+        out double maxError)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(declaration);
+        if (snapshot.Provenance is not null)
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        if (snapshot.Unit != MeshLengthUnit.Millimetre || snapshot.Normals.Count != snapshot.Positions.Count)
+            throw new InvalidOperationException("MESH_ADAPTER_UNSUPPORTED_INPUT");
+        return ConvertMillimetre(snapshot, declaration.NormalPolicy, declaration.SurfaceDeviationPolicy, out maxError,
+            declaration.RequestedProfile.MaximumFacetNormalDeviationRadians);
     }
 
     private static MeshGeometry3D ConvertSynthetic(MeshSnapshot snapshot)
@@ -60,14 +79,13 @@ internal static class NeutralMeshAdapter
     }
 
     // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
-    private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, out double maxError)
+    private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, MeshNormalPolicy normalPolicy,
+        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError, double? explicitAngle = null)
     {
-        var provenance = snapshot.Provenance ??
-            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
         // This prototype accepts curved smooth profiles only when explicitly declared.
         // Planar-only profiles cannot opt into a relaxed winding threshold.
-        if (provenance.NormalPolicy == MeshNormalPolicy.Smooth &&
-            provenance.SurfaceDeviationPolicy != MeshSurfaceDeviationPolicy.BoundedChordal)
+        if (normalPolicy == MeshNormalPolicy.Smooth &&
+            deviationPolicy != MeshSurfaceDeviationPolicy.BoundedChordal)
             throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
         var positions = new Vector3Collection(snapshot.Positions.Count);
         var normals = new Vector3Collection(snapshot.Normals.Count);
@@ -97,21 +115,59 @@ internal static class NeutralMeshAdapter
 
             // A flat declaration requires identical source normals, before float rounding.
             // On smooth profiles, even the flat rendered facets (e.g. cylinder caps)
-            // retain the strict threshold. No normal recomputation or tolerance change.
-            bool declaredFlat = provenance.NormalPolicy == MeshNormalPolicy.Flat;
+            // retain the strict threshold. No normal recomputation or implicit relaxation.
+            bool declaredFlat = normalPolicy == MeshNormalPolicy.Flat;
             if (declaredFlat && (snapshot.Normals[a] != snapshot.Normals[b] ||
                 snapshot.Normals[a] != snapshot.Normals[c]))
                 throw new InvalidOperationException("STEP_ADAPTER_NORMAL_POLICY");
             var geometric = cross / length;
             bool renderedFlat = normals[a] == normals[b] && normals[a] == normals[c];
-            float minDot = declaredFlat || renderedFlat ? 0.999999f : 0.9995f;
-            if (!(Vector3.Dot(geometric, normals[a]) >= minDot) ||
-                !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
-                !(Vector3.Dot(geometric, normals[c]) >= minDot))
-                throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+            // Legacy and angle-absent v2 retain the existing conservative admission gate.
+            // An explicit v2 angle may govern only non-flat facets; caps keep the old
+            // strict dot check AND must satisfy the explicit limit.
+            if (explicitAngle is null || declaredFlat || renderedFlat)
+            {
+                float minDot = declaredFlat || renderedFlat ? 0.999999f : 0.9995f;
+                if (!(Vector3.Dot(geometric, normals[a]) >= minDot) ||
+                    !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
+                    !(Vector3.Dot(geometric, normals[c]) >= minDot))
+                    throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+            }
+            if (explicitAngle is double limit)
+            {
+                // Check original and rounded buffers: conversion may neither hide a
+                // source violation nor create a new one. No angle slack or recomputation.
+                var sourceCross = FacetCross(snapshot.Positions[a], snapshot.Positions[b], snapshot.Positions[c]);
+                var renderCross = FacetCross(ToPoint(positions[a]), ToPoint(positions[b]), ToPoint(positions[c]));
+                for (int k = i; k < i + 3; k++)
+                {
+                    int index = indices[k];
+                    if (!WithinAngle(sourceCross, snapshot.Normals[index], limit) ||
+                        !WithinAngle(renderCross, ToPoint(normals[index]), limit))
+                        throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+                }
+            }
         }
         maxError = error;
         return new MeshGeometry3D { Positions = positions, Indices = indices, Normals = normals };
+    }
+
+    private static MeshPoint ToPoint(Vector3 point) => new(point.X, point.Y, point.Z);
+    private static MeshPoint Subtract(MeshPoint a, MeshPoint b) => new(a.X-b.X, a.Y-b.Y, a.Z-b.Z);
+    private static MeshPoint Cross(MeshPoint a, MeshPoint b) =>
+        new(a.Y*b.Z-a.Z*b.Y, a.Z*b.X-a.X*b.Z, a.X*b.Y-a.Y*b.X);
+    private static MeshPoint FacetCross(MeshPoint a, MeshPoint b, MeshPoint c) =>
+        Cross(Subtract(b,a), Subtract(c,a));
+
+    // atan2 is well conditioned at small angles and checks orientation without
+    // relying on a float dot product rounding to 1. Both vectors need not be unit.
+    private static bool WithinAngle(MeshPoint facet, MeshPoint normal, double limit)
+    {
+        double dot = facet.X*normal.X + facet.Y*normal.Y + facet.Z*normal.Z;
+        if (!double.IsFinite(dot) || dot <= 0) return false;
+        var cross = Cross(facet, normal);
+        double magnitude = Math.Sqrt(cross.X*cross.X + cross.Y*cross.Y + cross.Z*cross.Z);
+        return double.IsFinite(magnitude) && Math.Atan2(magnitude, dot) <= limit;
     }
 
     private static float BoundedSingle(double value, ref double maxError)

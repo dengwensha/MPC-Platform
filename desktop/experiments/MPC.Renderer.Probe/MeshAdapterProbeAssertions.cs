@@ -1,5 +1,7 @@
 using System;
 using System.Numerics;
+using System.Collections.Generic;
+using System.Linq;
 using HelixToolkit.SharpDX;
 using MPC.Mesh.Contract;
 
@@ -99,6 +101,9 @@ internal static class MeshAdapterProbeAssertions
         Console.WriteLine("GENERAL_MESH_ADAPTER_PASS positive=1 negative=6");
         VerifySmoothMillimetreInput();
         VerifyDeclaredNormalPolicy();
+        VerifyParametricDeclaration();
+        VerifySmallRadiusNormalBoundary();
+        VerifyExplicitParametricAngles();
     }
 
     // Independent triangle: preserve the supplied non-identical unit normals.
@@ -173,6 +178,169 @@ internal static class MeshAdapterProbeAssertions
         ExpectRejection(Tagged(flat, [n,new(1e-50,0,1),n]), "STEP_ADAPTER_NORMAL_POLICY");
         ExpectRejection(Tagged(incompatible, [n,n,n]), "STEP_ADAPTER_NORMAL_POLICY");
         Console.WriteLine("DECLARED_NORMAL_POLICY_PASS positive=2 negative=4");
+    }
+
+    // Schema 2 keeps its declaration separate from the untagged geometry snapshot.
+    // The same float precision, winding and normal guards must still apply.
+    private static void VerifyParametricDeclaration()
+    {
+        var revision = new Guid("889fa146-0175-47eb-8085-1dd3eeb1a8fd");
+        MeshPoint[] points = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+        MeshPoint n = new(0, 0, 1), tilted = new(0.1, 0, Math.Sqrt(0.99));
+        int[] indices = [0, 1, 2];
+        var declaration = new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
+            ParametricMeshProvenance.PrototypeProducerVersion, new ParametricMeshProfile(2, 0.01), 0.01);
+        MeshSnapshot Snapshot(MeshPoint[] p, int[] i, MeshPoint[] ns) =>
+            new(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp, p, i, ns, [0]);
+        var mesh = Snapshot(points, indices, [n,n,n]);
+        var result = NeutralMeshAdapter.ConvertParametric(mesh, declaration, out double error);
+        if (mesh.Provenance is not null || error != 0 || result.Positions?.Count != 3 ||
+            result.Indices?.Count != 3 || result.Normals?.Count != 3)
+            throw new InvalidOperationException("PARAMETRIC_ADAPTER_BUFFER");
+
+        // Legacy path must continue to reject an untagged v2 snapshot.
+        ExpectRejection(mesh, "STEP_ADAPTER_PROVENANCE_REQUIRED");
+        var legacy = new MeshSnapshot(revision, MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+            points, indices, [n,n,n], [0], new MeshProvenance("probe.flat", "1", MeshNormalPolicy.Flat,
+                MeshSurfaceDeviationPolicy.PlanarNotApplicable));
+        Reject(legacy, "STEP_ADAPTER_PROVENANCE_CONFLICT");
+        Reject(Snapshot(points, [0,2,1], [n,n,n]), "STEP_ADAPTER_FLOAT_WINDING");
+        Reject(Snapshot(points, indices, [n,n,tilted]), "STEP_ADAPTER_FLOAT_WINDING");
+        Reject(Snapshot([new(1024.00003,0,0),new(1025,0,0),new(1024,1,0)], indices, [n,n,n]),
+            "STEP_ADAPTER_PRECISION");
+        Reject(Snapshot(points, indices, [n,n,new(0,0,2)]), "STEP_ADAPTER_INVALID_NORMAL");
+        Reject(Snapshot(points, indices, []), "MESH_ADAPTER_UNSUPPORTED_INPUT");
+        Console.WriteLine("PARAMETRIC_ADAPTER_PASS positive=1 negative=7");
+
+        void Reject(MeshSnapshot candidate, string code)
+        {
+            try { _ = NeutralMeshAdapter.ConvertParametric(candidate, declaration, out _); }
+            catch (InvalidOperationException ex) when (ex.Message == code) { return; }
+            throw new InvalidOperationException("Expected parametric adapter rejection: " + code);
+        }
+    }
+
+    // Exact analytic chord at s=0.01 mm. Correct radial normals and outward
+    // winding still fail today's fixed smooth gate for R2 and R5. This is a
+    // characterization of DR6-N02, not a relaxation or an admission change.
+    private static void VerifySmallRadiusNormalBoundary()
+    {
+        foreach (double radius in new[] { 2d, 5d })
+        {
+            const double sagitta = 0.01;
+            double x = radius - sagitta;
+            double y = Math.Sqrt(radius*radius-x*x);
+            MeshPoint[] points = [new(x,-y,0),new(x,y,0),new(x,y,1)];
+            MeshPoint[] normals = [new(x/radius,-y/radius,0),new(x/radius,y/radius,0),new(x/radius,y/radius,0)];
+            var snapshot = new MeshSnapshot(Guid.NewGuid(), MeshLengthUnit.Millimetre,
+                MeshCoordinateFrame.RightHandedZUp, points, [0,1,2], normals, [0],
+                new MeshProvenance("probe.curved", "1", MeshNormalPolicy.Smooth,
+                    MeshSurfaceDeviationPolicy.BoundedChordal, sagitta));
+            ExpectRejection(snapshot,"STEP_ADAPTER_FLOAT_WINDING");
+        }
+        Console.WriteLine("SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2");
+    }
+
+    // Independently constructed circular fixtures, not STEP/Worker input and not
+    // a producer admission change. Fixed segment counts chosen for s <= 0.01 mm.
+    internal static (MeshSnapshot Mesh, ParametricMeshProvenance Declaration) CreateSmallRadiusCylinder(double radius)
+    {
+        int segments = radius == 2 ? 32 : radius == 5 ? 50 : throw new ArgumentOutOfRangeException(nameof(radius));
+        double z = radius / 2;
+        var points = new List<MeshPoint>();
+        var normals = new List<MeshPoint>();
+        var indices = new List<int>();
+        var faces = new List<int>();
+        void Add(MeshPoint p, MeshPoint n) { points.Add(p); normals.Add(n); }
+        void Triangle(int a, int b, int c, int face) { indices.AddRange([a,b,c]); faces.Add(face); }
+        for (int ring = 0; ring < 2; ring++)
+            for (int i = 0; i < segments; i++)
+            {
+                double t = 2*Math.PI*i/segments;
+                var n = new MeshPoint(Math.Cos(t), Math.Sin(t), 0);
+                Add(new(radius*n.X, radius*n.Y, ring == 0 ? -z : z), n);
+            }
+        for (int i = 0; i < segments; i++)
+        {
+            int j = (i+1)%segments;
+            Triangle(i,j,i+segments,0);
+            Triangle(j,j+segments,i+segments,0);
+        }
+        for (int cap = 0; cap < 2; cap++)
+        {
+            int center = points.Count;
+            double height = cap == 0 ? -z : z;
+            var normal = new MeshPoint(0,0,cap == 0 ? -1 : 1);
+            Add(new(0,0,height),normal);
+            for (int i = 0; i < segments; i++)
+                Add(new(points[i].X,points[i].Y,height),normal);
+            for (int i = 0; i < segments; i++)
+            {
+                int a = center+1+i, b = center+1+(i+1)%segments;
+                if (cap == 0) Triangle(center,b,a,1); else Triangle(center,a,b,2);
+            }
+        }
+        double sagitta = radius*(1-Math.Cos(Math.PI/segments));
+        double explicitAngle = (radius == 2 ? 7 : 4)*Math.PI/180; // test inputs only
+        if (sagitta > 0.01 || Math.PI/segments >= explicitAngle)
+            throw new InvalidOperationException("PARAMETRIC_SMALL_FIXTURE");
+        var mesh = new MeshSnapshot(Guid.NewGuid(), MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+            points.ToArray(), indices.ToArray(), normals.ToArray(), faces.ToArray());
+        return (mesh, Declaration(explicitAngle));
+    }
+
+    private static ParametricMeshProvenance Declaration(double? radians) =>
+        new(ParametricMeshProvenance.PrototypeProducerId, ParametricMeshProvenance.PrototypeProducerVersion,
+            new ParametricMeshProfile(2,0.01,radians),0.01);
+
+    private static void VerifyExplicitParametricAngles()
+    {
+        foreach (double radius in new[] { 2d, 5d })
+        {
+            var (mesh, declaration) = CreateSmallRadiusCylinder(radius);
+            var rendered = NeutralMeshAdapter.ConvertParametric(mesh,declaration,out double error);
+            if (rendered.Indices?.Count != mesh.TriangleIndices.Count || rendered.Positions?.Count != mesh.Positions.Count ||
+                rendered.Normals?.Count != mesh.Normals.Count || error > 1e-5 || mesh.Provenance is not null)
+                throw new InvalidOperationException("PARAMETRIC_SMALL_BUFFER");
+            Reject(mesh,Declaration(null));
+            Reject(mesh,Declaration((radius == 2 ? 5 : 3)*Math.PI/180));
+            int[] reversed = mesh.TriangleIndices.ToArray();
+            (reversed[0],reversed[1]) = (reversed[1],reversed[0]);
+            Reject(Copy(mesh,reversed,mesh.Normals.ToArray()),declaration);
+            MeshPoint[] wrong = mesh.Normals.ToArray();
+            wrong[0] = new(-wrong[0].X,-wrong[0].Y,-wrong[0].Z);
+            Reject(Copy(mesh,mesh.TriangleIndices.ToArray(),wrong),declaration);
+            MeshPoint[] tiltedCap = mesh.Normals.ToArray();
+            // Uniformly tilt a cap's normals by 0.01 rad; within explicit profile,
+            // yet the strict flat-facet guard must still reject it.
+            for (int i = 0; i < tiltedCap.Length; i++)
+                if (tiltedCap[i].Z == 1) tiltedCap[i] = new(Math.Sin(0.01),0,Math.Cos(0.01));
+            Reject(Copy(mesh,mesh.TriangleIndices.ToArray(),tiltedCap),declaration);
+        }
+
+        // Both rounding directions: independent scalar angle for a known +Z facet.
+        // .02 radians rounds downward, .03 upward. A midpoint limit must fail
+        // whichever of original/rounded buffers exceeds it, without an epsilon.
+        foreach (double theta in new[] { 0.02, 0.03 })
+        {
+            double x = Math.Sin(theta), z = Math.Cos(theta);
+            double original = Math.Atan2(x,z), rounded = Math.Atan2((float)x,(float)z);
+            if (theta == 0.02 ? rounded >= original : rounded <= original)
+                throw new InvalidOperationException("PARAMETRIC_ROUNDING_CONTROL");
+            var mesh = new MeshSnapshot(Guid.NewGuid(),MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,
+                [new(0,0,0),new(1,0,0),new(0,1,0)],[0,1,2],[new(0,0,1),new(0,0,1),new(x,0,z)],[0]);
+            Reject(mesh,Declaration((original+rounded)/2));
+        }
+        Console.WriteLine("EXPLICIT_PARAMETRIC_ANGLE_PASS positive=2 negative=12 absent=2 rounding=2");
+
+        static MeshSnapshot Copy(MeshSnapshot m,int[] indices,MeshPoint[] normals) =>
+            new(m.Revision,m.Unit,m.Frame,m.Positions.ToArray(),indices,normals,m.FaceIndices.ToArray());
+        static void Reject(MeshSnapshot mesh,ParametricMeshProvenance declaration)
+        {
+            try { _ = NeutralMeshAdapter.ConvertParametric(mesh,declaration,out _); }
+            catch (InvalidOperationException e) when (e.Message == "STEP_ADAPTER_FLOAT_WINDING") { return; }
+            throw new InvalidOperationException("EXPECTED_EXPLICIT_ANGLE_REJECTION");
+        }
     }
 
     private static void ExpectRejection(MeshSnapshot snapshot, string code)

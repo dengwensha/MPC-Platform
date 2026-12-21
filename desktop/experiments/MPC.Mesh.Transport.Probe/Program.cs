@@ -15,7 +15,7 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length != 2) throw new ArgumentException("Expected T001 and T002 fixture paths.");
+        if (args.Length is not (2 or 3)) throw new ArgumentException("Expected T001 and T002 fixture paths, optionally T003.");
         Run(args[0], "T001", 12, "31F929F53E53A321399BDF0E6691A0DA34B8DF12F55BC73AB6EFBA458555751B",
             "mpc.planar.legacy", "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3");
         Run(args[1], "T002", 99224, "AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193",
@@ -23,8 +23,15 @@ internal static partial class Program
         BoundedPayloadAssertions.Complete();
         MeshEnvelopeAssertions.Complete();
         MeshRequestAssertions.Complete();
+        ParametricEnvelopeAssertions.Verify();
+        ParametricDiagnosticAssertions.Verify();
+        ParametricSpherePayloadAssertions.Verify(args[1]);
+        if (args.Length == 3) ParametricCylinderPayloadAssertions.Verify(args[2]);
         ManagedLifecycleSmoke();
+        ActualWorkerFaultSmoke(args[0]);
         ManagedWorkerSmoke(args[0], args[1]);
+        ParametricSphereWorkerSmoke(args[1],args[0]);
+        if (args.Length == 3) ParametricManagedWorkerSmoke(args[2], args[0]);
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;
     }

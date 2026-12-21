@@ -14,12 +14,38 @@ internal static class CanonicalSphereSolidTessellator
     private const double Epsilon=1e-8;
 
     internal static SolidMeshResult Create(Solid solid,Guid revision,CancellationToken token)
+        => CreateCore(solid,revision,token,null,out _);
+
+    // Headless opt-in only; the legacy seam, geometry and public admission are unchanged.
+    internal static (SolidMeshResult Result,CircularSectionTolerance Tolerance) CreateParametric(
+        Solid solid,Guid revision,ParametricGeometryTolerance profile,CancellationToken token)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        var result=CreateCore(solid,revision,token,profile,out var tolerance);
+        return (result,tolerance!);
+    }
+
+    private static SolidMeshResult CreateCore(Solid solid,Guid revision,CancellationToken token,
+        ParametricGeometryTolerance? profile,out CircularSectionTolerance? tolerance)
+    {
+        tolerance=null;
         token.ThrowIfCancellationRequested();
         Require(solid.InnerShells.Count==0&&solid.OuterShell.IsClosed&&solid.OuterShell.Count==2,
             "SPHERE_SOLID_SCOPE");
         var faces=solid.OuterShell.Faces.ToArray();
-        var boundaries=CanonicalSphereSeamSampler.Sample(faces[0],faces[1],SeamTolerance,token);
+        if(profile is not null)
+        {
+            if(faces[0].Surface is not Sphere3D requestedSphere)
+                throw new ArgumentException("SPHERE_SEAM_SURFACE");
+            tolerance=profile.PlanCircularSection(requestedSphere.Radius);
+        }
+        // Preserve the existing conservative seam-to-surface budget ratio.
+        // Never coarsen the qualified legacy producer; the actual whole-triangle
+        // bound below is authoritative, not the planning approximation.
+        double surfaceBudget=Math.Min(SurfaceTolerance,tolerance?.LocalChordBudgetMillimetres??SurfaceTolerance);
+        double seamBudget=Math.Min(SeamTolerance,surfaceBudget/4);
+        Require(seamBudget>0,"SPHERE_SOLID_TOLERANCE");
+        var boundaries=CanonicalSphereSeamSampler.Sample(faces[0],faces[1],seamBudget,token);
         var sphere=(Sphere3D)faces[0].Surface;
         var center=new MeshPoint(sphere.Center.X,sphere.Center.Y,sphere.Center.Z);
         double r=sphere.Radius;
@@ -58,8 +84,14 @@ internal static class CanonicalSphereSolidTessellator
             // most the largest vertex radius by convexity. This bounds the
             // entire triangle, not only samples or the centroid.
             double planeDistance=Dot(cross,Sub(a,center))/length;
-            Require(double.IsFinite(planeDistance)&&planeDistance>=r-SurfaceTolerance+Epsilon,
+            Require(double.IsFinite(planeDistance)&&planeDistance>=r-surfaceBudget+Epsilon,
                 "SPHERE_SOLID_DEVIATION");
+            if(profile?.MaximumFacetNormalDeviationRadians is double limit)
+            {
+                var unit=Scale(cross,1/length);
+                Require(Angle(unit,normals[ai])<=limit&&Angle(unit,normals[bi])<=limit&&
+                    Angle(unit,normals[ci])<=limit,"SPHERE_SOLID_ANGLE");
+            }
             area+=length/2;
             volume+=Dot(Sub(a,center),Cross(Sub(b,center),Sub(c,center)))/6;
             indices.AddRange([ai,bi,ci]);associations.Add(ordinal);
@@ -114,4 +146,5 @@ internal static class CanonicalSphereSolidTessellator
     private static MeshPoint Cross(MeshPoint a,MeshPoint b)=>new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);
     private static double Dot(MeshPoint a,MeshPoint b)=>a.X*b.X+a.Y*b.Y+a.Z*b.Z;
     private static double Length(MeshPoint a)=>Math.Sqrt(Dot(a,a));
+    private static double Angle(MeshPoint a,MeshPoint b)=>Math.Atan2(Length(Cross(a,b)),Dot(a,b));
 }
