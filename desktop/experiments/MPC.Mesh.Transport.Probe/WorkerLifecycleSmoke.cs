@@ -85,7 +85,9 @@ internal static partial class Program
                         string.Equals(Path.GetFullPath(target.MainModule?.FileName ?? ""), Path.GetFullPath(executable),
                             StringComparison.OrdinalIgnoreCase), "LIFECYCLE_CRASH_TARGET");
                     target.Kill(entireProcessTree: false);
-                    Require(target.WaitForExit(5000) && target.ExitCode != 0, "LIFECYCLE_CRASH_EXIT");
+                    // The observer proves exit only; the lease owner retains the process handle
+                    // and must prove the nonzero exit code below (LIFECYCLE_ROOT_CRASH).
+                    Require(target.WaitForExit(5000), "LIFECYCLE_CRASH_EXIT");
                 }
                 else
                 {
