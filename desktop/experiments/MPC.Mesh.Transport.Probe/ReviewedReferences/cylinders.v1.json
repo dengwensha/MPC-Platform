@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "references": [
+    {
+      "sourceSha256": "A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65",
+      "root": "#98",
+      "family": "finite-cylinder-two-halves",
+      "operation": 2,
+      "producer": "legacy-z",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "seam": [
+        1,
+        0,
+        0
+      ],
+      "radiusMm": 50,
+      "heightMm": 50,
+      "faces": [
+        {
+          "role": "half0",
+          "sourceId": "#89",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "half1",
+          "sourceId": "#101",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#55",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "top",
+          "sourceId": "#10",
+          "analyticAreaMm2": 7853.981633974483
+        }
+      ]
+    },
+    {
+      "sourceSha256": "B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05",
+      "root": "#98",
+      "family": "finite-cylinder-two-halves",
+      "operation": 2,
+      "producer": "oriented",
+      "origin": [
+        11,
+        -7,
+        19
+      ],
+      "axis": [
+        0.6666666666666666,
+        0.6666666666666666,
+        0.3333333333333333
+      ],
+      "seam": [
+        0.6666666666666666,
+        -0.3333333333333333,
+        -0.6666666666666666
+      ],
+      "radiusMm": 50,
+      "heightMm": 50,
+      "faces": [
+        {
+          "role": "half0",
+          "sourceId": "#89",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "half1",
+          "sourceId": "#101",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#55",
+          "analyticAreaMm2": 7853.981633974483
+        },
+        {
+          "role": "top",
+          "sourceId": "#10",
+          "analyticAreaMm2": 7853.981633974483
+        }
+      ]
+    }
+  ]
+}
