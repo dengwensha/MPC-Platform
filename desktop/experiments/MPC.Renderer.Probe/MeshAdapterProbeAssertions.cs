@@ -99,6 +99,7 @@ internal static class MeshAdapterProbeAssertions
         Console.WriteLine("GENERAL_MESH_ADAPTER_PASS positive=1 negative=6");
         VerifySmoothMillimetreInput();
         VerifyDeclaredNormalPolicy();
+        VerifySmallRadiusNormalBoundary();
     }
 
     // Independent triangle: preserve the supplied non-identical unit normals.
@@ -173,6 +174,27 @@ internal static class MeshAdapterProbeAssertions
         ExpectRejection(Tagged(flat, [n,new(1e-50,0,1),n]), "STEP_ADAPTER_NORMAL_POLICY");
         ExpectRejection(Tagged(incompatible, [n,n,n]), "STEP_ADAPTER_NORMAL_POLICY");
         Console.WriteLine("DECLARED_NORMAL_POLICY_PASS positive=2 negative=4");
+    }
+
+    // Exact analytic chord at s=0.01 mm. Correct radial normals and outward
+    // winding still fail today's fixed smooth gate for R2 and R5. This is a
+    // characterization of DR6-N02, not a relaxation or an admission change.
+    private static void VerifySmallRadiusNormalBoundary()
+    {
+        foreach (double radius in new[] { 2d, 5d })
+        {
+            const double sagitta = 0.01;
+            double x = radius - sagitta;
+            double y = Math.Sqrt(radius*radius-x*x);
+            MeshPoint[] points = [new(x,-y,0),new(x,y,0),new(x,y,1)];
+            MeshPoint[] normals = [new(x/radius,-y/radius,0),new(x/radius,y/radius,0),new(x/radius,y/radius,0)];
+            var snapshot = new MeshSnapshot(Guid.NewGuid(), MeshLengthUnit.Millimetre,
+                MeshCoordinateFrame.RightHandedZUp, points, [0,1,2], normals, [0],
+                new MeshProvenance("probe.curved", "1", MeshNormalPolicy.Smooth,
+                    MeshSurfaceDeviationPolicy.BoundedChordal, sagitta));
+            ExpectRejection(snapshot,"STEP_ADAPTER_FLOAT_WINDING");
+        }
+        Console.WriteLine("SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2");
     }
 
     private static void ExpectRejection(MeshSnapshot snapshot, string code)
