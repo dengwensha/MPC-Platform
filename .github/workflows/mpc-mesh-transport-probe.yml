@@ -76,7 +76,8 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_BASELINE_PASS samples=9 prism=3 sphere=3 other=3 observed_only=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
+          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' }).Count -ne 1) { throw 'Expected memory policy boundary evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

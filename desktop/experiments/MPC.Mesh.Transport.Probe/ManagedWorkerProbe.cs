@@ -15,6 +15,7 @@ internal static partial class Program
     private static void ManagedWorkerSmoke(string prismPath, string spherePath)
     {
         Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess, "WORKER_TEST_PLATFORM");
+        WorkerMemoryPolicy.VerifyBoundaries();
         string executable = Path.Combine(AppContext.BaseDirectory, "worker", "MPC.Mesh.Worker.Probe.exe");
         Require(File.Exists(executable), "WORKER_APPHOST_MISSING");
         byte[] prism = File.ReadAllBytes(prismPath), sphere = File.ReadAllBytes(spherePath);
@@ -37,7 +38,7 @@ internal static partial class Program
             Case("prism", prism, 12, "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3", 0, trial: trial);
             Case("sphere", sphere, 99224, "2A9A9133135CF698C4665D171217F35B12626F94D9C10D02459E39CC8C6580B3", 0, trial: trial);
         }
-        Console.WriteLine("MESH_WORKER_RESOURCE_BASELINE_PASS samples=9 prism=3 sphere=3 other=3 observed_only=1");
+        Console.WriteLine("MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1");
 
         void Case(string label, byte[] data, int triangles, string? content, uint expectedExit,
             bool corrupt = false, int budget = BoundedMeshPayload.MaxBytes, int trial = 1)
@@ -65,6 +66,7 @@ internal static partial class Program
                 uint exit = observed.ExitCode.GetValueOrDefault();
                 int pid = observed.Pid.GetValueOrDefault();
                 Equal(exit, expectedExit);
+                WorkerMemoryPolicy.RequireAccepted(observed.Resources);
                 string header = Path.Combine(dir, ResultName), body = Path.Combine(dir, PayloadName);
                 if (exit != 0)
                 {
@@ -90,7 +92,8 @@ internal static partial class Program
                     fixture = label, trial, pid, exit, triangles, source = expected.SourceSha256,
                     sourceBytes = expected.SourceBytes, elapsedMs = observed.ElapsedMilliseconds,
                     residentPeakBytes = resources.ResidentPeakBytes, jobCommitPeakBytes = resources.JobCommitPeakBytes,
-                    processCommitPeakBytes = resources.ProcessCommitPeakBytes
+                    processCommitPeakBytes = resources.ProcessCommitPeakBytes, jobCommitLimitBytes = resources.JobCommitLimitBytes,
+                    residentLimitBytes = WorkerMemoryPolicy.ResidentLimitBytes
                 }));
                 if (trial == 1)
                     Console.WriteLine($"MESH_MANAGED_WORKER_CASE_PASS case={label} triangles={triangles} exit={exit} terminal=1 pid={pid}");

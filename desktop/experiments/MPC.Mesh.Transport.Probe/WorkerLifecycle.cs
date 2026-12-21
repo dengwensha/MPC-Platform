@@ -30,6 +30,11 @@ internal static class WorkerLifecycle
             else
             {
                 using var observer = captureResources ? new WorkerResourceObserver(key) : null;
+                if (observer is not null)
+                {
+                    if (lease.ActiveProcesses != 0) throw new InvalidOperationException("RESOURCE_JOB_NOT_EMPTY");
+                    observer.ConfigurePrototypeLimit();
+                }
                 try { pid = lease.Start(executable, arguments, observer is null ? null : observer.BeforeResume); }
                 catch (Win32Exception) when (!captureResources) { outcome = WorkerOutcome.LaunchFailed; }
                 if (pid.HasValue)
