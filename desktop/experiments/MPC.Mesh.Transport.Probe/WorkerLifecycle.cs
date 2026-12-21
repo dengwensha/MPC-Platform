@@ -1,0 +1,61 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using B6P3.Library;
+
+// Single-owner, synchronous experimental controller. Caller must run off the UI thread.
+// Deadline starts after launch; cleanup has the qualified lease's separate bounded proof.
+// No concurrent Dispose, no uncontained fallback, no process budget claim.
+internal enum WorkerOutcome { Completed, Cancelled, TimedOut, LaunchFailed }
+internal sealed record WorkerObservation(WorkerOutcome Outcome, uint? ExitCode, int? Pid,
+    uint ActiveBeforeStop, long ElapsedMilliseconds);
+
+internal static class WorkerLifecycle
+{
+    public static WorkerObservation Run(string key, string executable, string arguments, TimeSpan executionLimit,
+        CancellationToken cancellation)
+    {
+        if (executionLimit <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(executionLimit));
+        if (cancellation.IsCancellationRequested) return new(WorkerOutcome.Cancelled, null, null, 0, 0);
+        WorkerOutcome outcome = WorkerOutcome.LaunchFailed;
+        uint? exit = null;
+        int? pid = null;
+        uint active = 0;
+        var watch = new Stopwatch();
+        using (var lease = Lease.TryAcquire(key, out var decision)
+            ?? throw new InvalidOperationException("WORKER_ADMISSION_" + decision))
+        {
+            if (cancellation.IsCancellationRequested)
+                outcome = WorkerOutcome.Cancelled;
+            else
+            {
+                try { pid = lease.Start(executable, arguments); }
+                catch (Win32Exception) { outcome = WorkerOutcome.LaunchFailed; }
+                if (pid.HasValue)
+                {
+                    watch.Start();
+                    while (true)
+                    {
+                        active = lease.ActiveProcesses;
+                        if (cancellation.IsCancellationRequested) { outcome = WorkerOutcome.Cancelled; break; }
+                        if (watch.Elapsed >= executionLimit) { outcome = WorkerOutcome.TimedOut; break; }
+                        if (active == 0)
+                        {
+                            exit = lease.WaitWorkerTerminal(1000);
+                            outcome = WorkerOutcome.Completed;
+                            break;
+                        }
+                        Thread.Sleep(20);
+                    }
+                }
+            }
+        }
+        // Do not return any observation if disposal/terminal proof failed.
+        // Cancellation wins over any completion already observed; UI publication needs its own atomic gate.
+        if (outcome == WorkerOutcome.Completed && cancellation.IsCancellationRequested)
+        {
+            outcome = WorkerOutcome.Cancelled;
+            exit = null;
+        }
+        return new(outcome, exit, pid, active, watch.ElapsedMilliseconds);
+    }
+}

@@ -42,19 +42,15 @@ internal static partial class Program
                 }
                 Require(!dir.Contains('"') && !dir.EndsWith('\\'), "WORKER_ARGUMENT");
                 cleanupAllowed = false;
-                uint exit;
-                int pid;
-                using (var lease = Lease.TryAcquire(AdmissionKey, out var decision)
-                    ?? throw new InvalidOperationException("WORKER_ADMISSION_" + decision))
-                {
-                    pid = lease.Start(executable, "\"" + dir + "\"");
-                    Require(pid != Environment.ProcessId, "WORKER_NOT_SEPARATE");
-                    exit = lease.WaitWorkerTerminal(30000);
-                    lease.WaitEmpty(5000);
-                    Require(lease.ActiveProcesses == 0, "WORKER_TREE_NOT_EMPTY");
-                }
-                // Lease disposal confirms retained process and job handles are closed, admission released.
+                var observed = WorkerLifecycle.Run(AdmissionKey, executable, "\"" + dir + "\"",
+                    TimeSpan.FromSeconds(30), CancellationToken.None);
+                // The owner returns only after lease disposal proves terminal cleanup.
                 cleanupAllowed = true;
+                Require(observed.Outcome == WorkerOutcome.Completed && observed.Pid.HasValue &&
+                    observed.Pid.GetValueOrDefault() != Environment.ProcessId && observed.ExitCode.HasValue,
+                    "WORKER_LIFECYCLE_COMPLETION");
+                uint exit = observed.ExitCode.GetValueOrDefault();
+                int pid = observed.Pid.GetValueOrDefault();
                 Equal(exit, expectedExit);
                 string header = Path.Combine(dir, ResultName), body = Path.Combine(dir, PayloadName);
                 if (exit != 0)

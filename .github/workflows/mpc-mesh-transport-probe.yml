@@ -7,6 +7,7 @@ on:
       - 'desktop/experiments/MPC.Mesh.Worker.Probe/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
       - 'desktop/experiments/MPC.Supervisor.Qualification/Library/**'
+      - 'desktop/experiments/MPC.Supervisor.Qualification/Client/**'
       - 'desktop/experiments/MPC.StepMesh.Preview/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - 'desktop/experiments/MPC.Renderer.Probe/StepMeshContentFingerprint.cs'
@@ -52,6 +53,16 @@ jobs:
           New-Item -ItemType Directory -Path $destination | Out-Null
           Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
           if (!(Test-Path (Join-Path $destination 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing staged worker apphost' }
+      - name: Stage existing B6 synthetic fault executable
+        run: |
+          dotnet build ../MPC.Supervisor.Qualification/Client/B6P3.Client.csproj -f net10.0 -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'B6 fault client build failed' }
+          $output = '../MPC.Supervisor.Qualification/Client/bin/Release/net10.0'
+          $destination = './bin/Release/net10.0/fault-worker'
+          if (Test-Path $destination) { throw 'Fault staging not fresh' }
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
+          if (!(Test-Path (Join-Path $destination 'B6P3.Client.exe'))) { throw 'Missing staged fault apphost' }
       - name: Compare encodings and verify bounded reader
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
@@ -64,6 +75,7 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
