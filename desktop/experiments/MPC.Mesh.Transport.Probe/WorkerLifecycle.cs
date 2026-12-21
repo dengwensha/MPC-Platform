@@ -7,12 +7,12 @@ using B6P3.Library;
 // No concurrent Dispose, no uncontained fallback, no process budget claim.
 internal enum WorkerOutcome { Completed, Cancelled, TimedOut, LaunchFailed }
 internal sealed record WorkerObservation(WorkerOutcome Outcome, uint? ExitCode, int? Pid,
-    uint ActiveBeforeStop, long ElapsedMilliseconds);
+    uint ActiveBeforeStop, long ElapsedMilliseconds, WorkerResourceObservation? Resources = null);
 
 internal static class WorkerLifecycle
 {
     public static WorkerObservation Run(string key, string executable, string arguments, TimeSpan executionLimit,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool captureResources = false)
     {
         if (executionLimit <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(executionLimit));
         if (cancellation.IsCancellationRequested) return new(WorkerOutcome.Cancelled, null, null, 0, 0);
@@ -21,6 +21,7 @@ internal static class WorkerLifecycle
         int? pid = null;
         uint active = 0;
         var watch = new Stopwatch();
+        WorkerResourceObservation? resources = null;
         using (var lease = Lease.TryAcquire(key, out var decision)
             ?? throw new InvalidOperationException("WORKER_ADMISSION_" + decision))
         {
@@ -28,8 +29,9 @@ internal static class WorkerLifecycle
                 outcome = WorkerOutcome.Cancelled;
             else
             {
-                try { pid = lease.Start(executable, arguments); }
-                catch (Win32Exception) { outcome = WorkerOutcome.LaunchFailed; }
+                using var observer = captureResources ? new WorkerResourceObserver(key) : null;
+                try { pid = lease.Start(executable, arguments, observer is null ? null : observer.BeforeResume); }
+                catch (Win32Exception) when (!captureResources) { outcome = WorkerOutcome.LaunchFailed; }
                 if (pid.HasValue)
                 {
                     watch.Start();
@@ -41,6 +43,7 @@ internal static class WorkerLifecycle
                         if (active == 0)
                         {
                             exit = lease.WaitWorkerTerminal(1000);
+                            resources = observer?.ReadTerminalPeaks();
                             outcome = WorkerOutcome.Completed;
                             break;
                         }
@@ -56,6 +59,6 @@ internal static class WorkerLifecycle
             outcome = WorkerOutcome.Cancelled;
             exit = null;
         }
-        return new(outcome, exit, pid, active, watch.ElapsedMilliseconds);
+        return new(outcome, exit, pid, active, watch.ElapsedMilliseconds, resources);
     }
 }

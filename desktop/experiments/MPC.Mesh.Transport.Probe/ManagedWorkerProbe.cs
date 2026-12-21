@@ -1,4 +1,6 @@
 using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
 using B6P3.Library;
 
 // Test-only executable mode: no native backend, no UI or production Worker.
@@ -16,6 +18,11 @@ internal static partial class Program
         string executable = Path.Combine(AppContext.BaseDirectory, "worker", "MPC.Mesh.Worker.Probe.exe");
         Require(File.Exists(executable), "WORKER_APPHOST_MISSING");
         byte[] prism = File.ReadAllBytes(prismPath), sphere = File.ReadAllBytes(spherePath);
+        string workerHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(executable)));
+        string dllHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(executable, ".dll"))));
+        string runtimeConfigHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(executable, ".runtimeconfig.json"))));
+        Console.WriteLine($"MESH_WORKER_RESOURCE_ENV parent_runtime={Environment.Version} os={Environment.OSVersion.Version} " +
+            $"process64={Environment.Is64BitProcess} worker_sha256={workerHash} dll_sha256={dllHash} runtimeconfig_sha256={runtimeConfigHash}");
         Case("prism", prism, 12, "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3", 0);
         Case("sphere", sphere, 99224, "2A9A9133135CF698C4665D171217F35B12626F94D9C10D02459E39CC8C6580B3", 0);
         byte[] unpinned = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(sphere)
@@ -25,9 +32,15 @@ internal static partial class Program
         Case("corrupt-source", prism, 0, null, 2, corrupt: true);
         Case("payload-budget", prism, 0, null, 3, budget: 1);
         Console.WriteLine("MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5");
+        for (int trial = 2; trial <= 3; trial++)
+        {
+            Case("prism", prism, 12, "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3", 0, trial: trial);
+            Case("sphere", sphere, 99224, "2A9A9133135CF698C4665D171217F35B12626F94D9C10D02459E39CC8C6580B3", 0, trial: trial);
+        }
+        Console.WriteLine("MESH_WORKER_RESOURCE_BASELINE_PASS samples=9 prism=3 sphere=3 other=3 observed_only=1");
 
         void Case(string label, byte[] data, int triangles, string? content, uint expectedExit,
-            bool corrupt = false, int budget = BoundedMeshPayload.MaxBytes)
+            bool corrupt = false, int budget = BoundedMeshPayload.MaxBytes, int trial = 1)
         {
             string dir = Directory.CreateTempSubdirectory("mpc-managed-worker-").FullName;
             bool cleanupAllowed = true;
@@ -43,7 +56,7 @@ internal static partial class Program
                 Require(!dir.Contains('"') && !dir.EndsWith('\\'), "WORKER_ARGUMENT");
                 cleanupAllowed = false;
                 var observed = WorkerLifecycle.Run(AdmissionKey, executable, "\"" + dir + "\"",
-                    TimeSpan.FromSeconds(30), CancellationToken.None);
+                    TimeSpan.FromSeconds(30), CancellationToken.None, captureResources: true);
                 // The owner returns only after lease disposal proves terminal cleanup.
                 cleanupAllowed = true;
                 Require(observed.Outcome == WorkerOutcome.Completed && observed.Pid.HasValue &&
@@ -71,7 +84,16 @@ internal static partial class Program
                             payload.Mesh.TriangleCount == triangles && payload.ContentSha256 == content,
                             "WORKER_MESH_CONTENT");
                 }
-                Console.WriteLine($"MESH_MANAGED_WORKER_CASE_PASS case={label} triangles={triangles} exit={exit} terminal=1 pid={pid}");
+                var resources = observed.Resources ?? throw new InvalidOperationException("RESOURCE_OBSERVATION_MISSING");
+                Console.WriteLine("MESH_WORKER_RESOURCE_SAMPLE " + JsonSerializer.Serialize(new
+                {
+                    fixture = label, trial, pid, exit, triangles, source = expected.SourceSha256,
+                    sourceBytes = expected.SourceBytes, elapsedMs = observed.ElapsedMilliseconds,
+                    residentPeakBytes = resources.ResidentPeakBytes, jobCommitPeakBytes = resources.JobCommitPeakBytes,
+                    processCommitPeakBytes = resources.ProcessCommitPeakBytes
+                }));
+                if (trial == 1)
+                    Console.WriteLine($"MESH_MANAGED_WORKER_CASE_PASS case={label} triangles={triangles} exit={exit} terminal=1 pid={pid}");
             }
             finally
             {
