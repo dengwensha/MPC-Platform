@@ -5,6 +5,7 @@ on:
     paths:
       - 'desktop/experiments/MPC.Mesh.Transport.Probe/**'
       - 'desktop/experiments/MPC.Mesh.Contract/**'
+      - 'desktop/experiments/MPC.Supervisor.Qualification/Library/**'
       - 'desktop/experiments/MPC.StepMesh.Preview/**'
       - 'desktop/experiments/MPC.PlanarFace.Probe/**'
       - 'desktop/experiments/MPC.Renderer.Probe/StepMeshContentFingerprint.cs'
@@ -47,6 +48,7 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_TRANSPORT_REJECTION_PASS *' }).Count -ne 22 -or @($lines | Where-Object { $_ -eq 'MESH_TRANSPORT_BOUNDED_READER_PASS positive=2 negative=22' }).Count -ne 1) { throw 'Expected bounded reader evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

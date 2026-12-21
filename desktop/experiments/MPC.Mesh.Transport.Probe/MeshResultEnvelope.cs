@@ -49,9 +49,16 @@ internal static class MeshResultEnvelope
         return new(MeshResultStatus.Success, decoded);
     }
 
-    // Only used to construct controlled test envelopes; not a general writer.
-    public static byte[] FixtureHeader(ExpectedMeshRequest expected, MeshResultStatus status, byte[]? payload)
+    // Writer for the controlled managed-worker experiment.
+    public static byte[] Encode(ExpectedMeshRequest expected, MeshResultStatus status, byte[]? payload)
     {
+        Check(expected.Id != Guid.Empty && expected.SourceBytes is > 0 and <= MaxSourceBytes &&
+            expected.MaxPayloadBytes is > 0 and <= BoundedMeshPayload.MaxBytes &&
+            expected.SourceSha256.Length == 64 && expected.SourceSha256.All(Uri.IsHexDigit), "RESULT_EXPECTED");
+        Check(status is MeshResultStatus.Success or MeshResultStatus.UnsupportedGeometry, "RESULT_STATUS");
+        Check(status == MeshResultStatus.Success
+            ? payload is not null && payload.Length > 0 && payload.Length <= expected.MaxPayloadBytes
+            : payload is null, "RESULT_WRITE_PAYLOAD");
         byte[] h = new byte[Size];
         Put(h, 0, Magic); Put(h, 4, 1); Put(h, 8, 1);
         expected.Id.ToByteArray().CopyTo(h, 12);

@@ -7,7 +7,7 @@ using MPC.StepMesh.Evidence;
 using MPC.StepMesh.Preview;
 
 // Trusted golden-fixture format sizing only. This is not an untrusted wire decoder.
-internal static class Program
+internal static partial class Program
 {
     private const int FaceTextBudget = 64;
     private const int Repeats = 3;
@@ -19,6 +19,7 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--managed-mesh-worker") return RunManagedWorker(args[1]);
         if (args.Length != 2) throw new ArgumentException("Expected T001 and T002 fixture paths.");
         Run(args[0], "T001", 12, "31F929F53E53A321399BDF0E6691A0DA34B8DF12F55BC73AB6EFBA458555751B",
             "mpc.planar.legacy", "02AC48F5A3DC7F36CDF84B308FE84DDBD97A7F3500B02C158504ABEC56A603D3");
@@ -27,6 +28,7 @@ internal static class Program
         BoundedPayloadAssertions.Complete();
         MeshEnvelopeAssertions.Complete();
         MeshRequestAssertions.Complete();
+        ManagedWorkerSmoke(args[0], args[1]);
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;
     }
@@ -46,13 +48,7 @@ internal static class Program
         Equal(p.ProducerId, producer);
         var fingerprint = StepMeshContentFingerprint.Compute(mesh);
         if (content is not null) Equal(fingerprint, content);
-        var sample = new Sample(1, MeshSnapshot.FormatVersion, StepMeshContentFingerprint.Version,
-            new Guid("b0677d94-1edf-4da2-b5b8-a8b3e05754f1"), mesh.Revision, preview.SourceSha256,
-            fingerprint, preview.SourceRoot, (int)mesh.Unit, (int)mesh.Frame,
-            new Policy(MeshProvenance.SchemaVersion, p.ProducerId, p.ProducerVersion, (int)p.NormalPolicy,
-                (int)p.SurfaceDeviationPolicy, p.MaximumChordalDeviationMillimetres),
-            mesh.Positions.ToArray(), mesh.Normals.ToArray(), mesh.TriangleIndices.ToArray(),
-            mesh.FaceIndices.ToArray(), preview.Faces.ToArray());
+        var sample = CreateSample(preview, new Guid("b0677d94-1edf-4da2-b5b8-a8b3e05754f1"), fingerprint);
         Require(sample.Positions.Length <= MeshSnapshot.DensePrototypeMaxPositions &&
             sample.Normals.Length == sample.Positions.Length &&
             sample.Indices.Length == triangles * 3 && triangles <= MeshSnapshot.DensePrototypeMaxTriangles &&
@@ -94,6 +90,19 @@ internal static class Program
             binarySha256 = Convert.ToHexString(SHA256.HashData(binary.Bytes)),
             jsonSha256 = Convert.ToHexString(SHA256.HashData(json.Bytes)), equivalentFields = true
         }));
+    }
+
+    private static Sample CreateSample(StepMeshPreview preview, Guid request, string fingerprint)
+    {
+        var mesh = preview.Mesh;
+        var p = mesh.Provenance ?? throw new InvalidOperationException("PROVENANCE_REQUIRED");
+        return new Sample(1, MeshSnapshot.FormatVersion, StepMeshContentFingerprint.Version,
+            request, mesh.Revision, preview.SourceSha256,
+            fingerprint, preview.SourceRoot, (int)mesh.Unit, (int)mesh.Frame,
+            new Policy(MeshProvenance.SchemaVersion, p.ProducerId, p.ProducerVersion, (int)p.NormalPolicy,
+                (int)p.SurfaceDeviationPolicy, p.MaximumChordalDeviationMillimetres),
+            mesh.Positions.ToArray(), mesh.Normals.ToArray(), mesh.TriangleIndices.ToArray(),
+            mesh.FaceIndices.ToArray(), preview.Faces.ToArray());
     }
 
     private static Measurement Measure(Func<byte[]> encode)

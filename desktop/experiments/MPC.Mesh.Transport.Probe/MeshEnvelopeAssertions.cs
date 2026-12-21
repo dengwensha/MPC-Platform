@@ -8,7 +8,7 @@ internal static class MeshEnvelopeAssertions
         int sourceBytes, bool negatives)
     {
         var expected = new ExpectedMeshRequest(request, preview.SourceSha256, sourceBytes, BoundedMeshPayload.MaxBytes);
-        var header = MeshResultEnvelope.FixtureHeader(expected, MeshResultStatus.Success, bytes);
+        var header = MeshResultEnvelope.Encode(expected, MeshResultStatus.Success, bytes);
         var result = Read(header, bytes);
         Require(result.Status == MeshResultStatus.Success && result.Payload is { } decoded &&
             decoded.ContentSha256 == fingerprint && decoded.Mesh.TriangleCount == preview.Mesh.TriangleCount);
@@ -16,7 +16,7 @@ internal static class MeshEnvelopeAssertions
         if (!negatives) return;
 
         // Synthetic rejection response, not a new geometry admission or actual worker call.
-        var rejected = MeshResultEnvelope.FixtureHeader(expected, MeshResultStatus.UnsupportedGeometry, null);
+        var rejected = MeshResultEnvelope.Encode(expected, MeshResultStatus.UnsupportedGeometry, null);
         var denial = Read(rejected, null);
         Require(denial.Status == MeshResultStatus.UnsupportedGeometry && denial.Payload is null);
         _positive++;
