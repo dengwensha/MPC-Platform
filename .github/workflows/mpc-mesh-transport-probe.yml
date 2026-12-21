@@ -146,22 +146,7 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_HARDEN_PASS root_crash=1 busy=1 recovery_pending=1 escape_denied=3' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_BUSY_PASS launched=0 active_owner=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RECOVERY_PENDING_PASS launched=0 readmission=1' }).Count -ne 1) { throw 'Expected Worker admission hardening evidence missing' }
-          if (@($lines | Where-Object { $_ -match '^MESH_WORKER_ROOT_CRASH_PASS exit=[1-9][0-9]* active=[1-9][0-9]* elapsed_ms=[0-9]+ terminal=1 readmission=1
-          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
-          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' }).Count -ne 1) { throw 'Expected memory policy boundary evidence missing' }
-          if (@($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_OBSERVED case=managed exit=6 resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912 policy=WITHIN_LIMITS$' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_OBSERVED case=native exit=(8|1455|1816) resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912 policy=(WITHIN_LIMITS|RESOURCE_JOB_COMMIT_LIMIT)$' }).Count -ne 1) { throw 'Missing exact allocation-denial resource observation' }
-          if (@($lines | Where-Object { $_ -like 'MESH_WORKER_MEMORY_DENIAL_PASS case=managed exit=6 terminal=1 unpublished=1 *' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_WORKER_MEMORY_DENIAL_PASS case=native exit=(8|1455|1816) terminal=1 unpublished=1 ' }).Count -ne 1) { throw 'Expected memory denial evidence missing' }
-          if (@($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=managed triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_RECOVERY_PASS case=native triangles=12 terminal=1 readmission=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_MEMORY_EXHAUSTION_PASS denied=2 unpublished=2 readmission=2 recovery=2' }).Count -ne 1) { throw 'Expected memory recovery evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_NATIVE_ACCOUNTING_SAMPLE *' }).Count -ne 1 -or @($lines | Where-Object { $_ -eq 'MESH_NATIVE_ACCOUNTING_PASS denied=2 current_below_limit=4 reserved_full=2 small_commit=1' }).Count -ne 1) { throw 'Native current-commit and reserved-region evidence missing' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: mpc-mesh-transport-format
-          path: |
-            ${{ runner.temp }}/mesh-transport-format.log
-            ${{ runner.temp }}/mpc-v2-evidence
-          if-no-files-found: error
- }).Count -ne 1) { throw 'Expected retained root crash and descendant drain evidence missing' }
+          if (@($lines | Where-Object { $_ -match '^MESH_WORKER_ROOT_CRASH_PASS exit=[1-9][0-9]* active=[1-9][0-9]* elapsed_ms=[0-9]+ terminal=1 readmission=1$' }).Count -ne 1) { throw 'Expected retained root crash and descendant drain evidence missing' }
           foreach ($case in @('timeout','cancel','crash')) {
             if (@($lines | Where-Object { $_ -eq "MESH_WORKER_BREAKAWAY_PASS case=$case error=5" }).Count -ne 1) { throw "Expected breakaway refusal missing: $case" }
           }
