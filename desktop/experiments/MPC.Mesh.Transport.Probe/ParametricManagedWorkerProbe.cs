@@ -17,13 +17,15 @@ internal static partial class Program
             ??throw new InvalidOperationException("V2_WORKER_REFERENCE");
         Require(reference.Fingerprint==StepMeshPreviewService.ReviewedCylinderSourceFingerprint,"V2_WORKER_SOURCE");
         string[] sourceIds=reference.SourceFaces.Keys.ToArray();
+        string? baselineContent=null;
         Case("absent",cylinder,new(2,0.01),632,0);
+        Case("below",cylinder,new(60,0.01),632,0);
         Case("explicit",cylinder,new(2,0.01,Math.PI/360),1448,0);
         Case("corrupt",cylinder,new(2,0.01),0,2,corrupt:true);
         Case("payload-cap",cylinder,new(2,0.01),0,3,budget:1);
         Case("segment-cap",cylinder,new(2,0.01,Math.PI/1800),0,3);
         Case("unsupported",prism,new(2,0.01),0,4);
-        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=2 failed=4 terminal=6 cleanup=6 readmission=6");
+        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=4 terminal=7 cleanup=7 readmission=7");
 
         void Case(string label,byte[] source,ParametricMeshProfile profile,int triangles,uint expectedExit,
             bool corrupt=false,int budget=BoundedMeshPayload.MaxBytes)
@@ -63,6 +65,15 @@ internal static partial class Program
                     var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
                     Require(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres,"V2_WORKER_CHORD_PLAN");
                     var (radial,angle)=ParametricCylinderPayloadAssertions.Audit(decoded,reference);
+                    if(label=="absent")baselineContent=decoded.MeshContentSha256;
+                    if(label=="below")
+                    {
+                        Require(decoded.MeshContentSha256==baselineContent&&decoded.Inspection.Count==4&&
+                            decoded.Inspection.Count(x=>x.ActualRadiusMillimetres==50&&x.BelowSelectedMachinableRadius)==2&&
+                            decoded.Inspection.Count(x=>x.ActualRadiusMillimetres is null&&!x.BelowSelectedMachinableRadius)==2,
+                            "V2_WORKER_INSPECTION_THRESHOLD");
+                        Console.WriteLine("MESH_V2_RADIUS_INSPECTION_PASS threshold_mm=60 actual_mm=50 below=2 planar_na=2 unchanged=1");
+                    }
                     h.Position=0;
                     byte[] resultHeader=new byte[ParametricMeshEnvelopes.ResultSize];
                     h.ReadExactly(resultHeader);

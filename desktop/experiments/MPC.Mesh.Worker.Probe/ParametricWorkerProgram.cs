@@ -25,7 +25,7 @@ internal static class ParametricWorkerProgram
             var links=produced.Result.CanonicalFaceIds.Select((id,i)=>new StepMeshFaceLink(i,id,reverse[id])).ToArray();
             var declaration=new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
                 ParametricMeshProvenance.PrototypeProducerVersion,input.Request.Profile,produced.Tolerance.LocalChordBudgetMillimetres);
-            byte[] payload=ParametricCylinderPayload.Encode(input.Request,mesh,declaration,reference.Root,links);
+            byte[] payload=ParametricCylinderPayload.Encode(input.Request,mesh,declaration,reference.Root,links,reference);
             ParametricWorkerStaging.WriteSuccess(directory,input.Request,payload);
             return 0;
         }
@@ -53,7 +53,7 @@ internal static class ParametricWorkerProgram
             var links=produced.Result.CanonicalFaceIds.Select((id,i)=>new StepMeshFaceLink(i,id,reverse[id])).ToArray();
             var declaration=ParametricMeshProvenance.CreateSphere(ParametricMeshProvenance.SpherePrototypeProducerId,
                 ParametricMeshProvenance.PrototypeProducerVersion,input.Request.Profile,produced.Tolerance.LocalChordBudgetMillimetres);
-            byte[] payload=ParametricCylinderPayload.EncodeSphere(input.Request,mesh,declaration,reference.Root,links);
+            byte[] payload=ParametricCylinderPayload.EncodeSphere(input.Request,mesh,declaration,reference.Root,links,reference);
             ParametricWorkerStaging.WriteSuccess(directory,input.Request,payload);
             return 0;
         }

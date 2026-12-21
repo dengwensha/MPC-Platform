@@ -39,7 +39,7 @@ internal static class ParametricSpherePayloadAssertions
             var links=result.Result.CanonicalFaceIds.Select((id,i)=>new StepMeshFaceLink(i,id,reverse[id])).ToArray();
             var declaration=ParametricMeshProvenance.CreateSphere(ParametricMeshProvenance.SpherePrototypeProducerId,
                 ParametricMeshProvenance.PrototypeProducerVersion,profile,result.Tolerance.LocalChordBudgetMillimetres);
-            byte[] payload=ParametricCylinderPayload.EncodeSphere(expected,mesh,declaration,producerReference.Root,links);
+            byte[] payload=ParametricCylinderPayload.EncodeSphere(expected,mesh,declaration,producerReference.Root,links,producerReference);
             VerifiedParametricOpaquePayload Wrap(byte[] bytes)
             {
                 using var h=new MemoryStream(ParametricMeshEnvelopes.EncodeSuccess(expected,bytes),false);
@@ -73,7 +73,7 @@ internal static class ParametricSpherePayloadAssertions
             Reject("V2_RESULT_OPERATION",()=>ParametricMeshEnvelopes.ReadResult(new MemoryStream(ParametricMeshEnvelopes.EncodeSuccess(expected,payload)),new MemoryStream(payload),cylinder,0,true,true,false));
             Reject("V2_MESH_OPERATION",()=>ParametricCylinderPayload.Decode(Wrap(payload),expected,reference.Root,ids));
             Reject("V2_MESH_PROVENANCE",()=>ParametricCylinderPayload.EncodeSphere(expected,mesh,
-                new(ParametricMeshProvenance.PrototypeProducerId,"1",profile,0.01),reference.Root,links));
+                new(ParametricMeshProvenance.PrototypeProducerId,"1",profile,0.01),reference.Root,links,reference));
             byte[] changedSource=source.ToArray();changedSource[0]^=1;
             var wrongSource=ExpectedParametricMeshRequest.CreateSphere(expected.Id,changedSource,BoundedMeshPayload.MaxBytes,profile);
             Reject("V2_MESH_SPHERE_SOURCE",()=>ParametricCylinderPayload.DecodeSphere(new(wrongSource,payload),wrongSource,reference.Root,ids));
@@ -84,6 +84,15 @@ internal static class ParametricSpherePayloadAssertions
             var mismatch=payload.ToArray();new ParametricMeshProfile(60,0.01).EncodeCanonical().CopyTo(mismatch,offset);
             Reject("V2_MESH_PROFILE_MISMATCH",()=>Read(mismatch));
             Reject("V2_MESH_TRAILING",()=>Read(payload.Concat(new byte[]{0}).ToArray()));
+            int curvedOrdinal=Array.FindIndex(decoded.Inspection.ToArray(),x=>x.ActualRadiusMillimetres.HasValue);
+            Check(curvedOrdinal>=0);
+            int inspectionOffset=payload.Length-12*decoded.Faces.Count+12*curvedOrdinal;
+            byte[] wrongFlag=payload.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(wrongFlag.AsSpan(inspectionOffset+8),1);
+            Reject("V2_MESH_INSPECTION",()=>Read(wrongFlag));
+            byte[] wrongRadius=payload.ToArray();
+            BinaryPrimitives.WriteInt64LittleEndian(wrongRadius.AsSpan(inspectionOffset),BitConverter.DoubleToInt64Bits(49d));
+            Reject("V2_MESH_INSPECTION_REFERENCE",()=>Audit(Read(wrongRadius),reference));
             var cap=ExpectedParametricMeshRequest.CreateSphere(expected.Id,source,1,profile);
             Reject("V2_RESULT_LENGTH",()=>ParametricMeshEnvelopes.EncodeSuccess(cap,payload));
             // Existing cylinder staging remains incapable of dispatching operation 3.
@@ -96,12 +105,13 @@ internal static class ParametricSpherePayloadAssertions
             }
             finally{Directory.Delete(dir,true);}
         }
-        Check(positive==2&&negative==10);
+        Check(positive==2&&negative==12);
         Console.WriteLine($"MESH_V2_SPHERE_PAYLOAD_PASS positive={positive} negative={negative}");
     }
 
     internal static (double Radial,double Angle) Audit(DecodedParametricSphere decoded,StepCanonicalGeometryPreview reference)
     {
+        ParametricCylinderPayload.VerifyInspection(reference,decoded.Faces,decoded.Declaration.RequestedProfile,decoded.Inspection);
         var radius=reference.SourceFaces.Values.Select(f=>f.Surface).OfType<Sphere3D>().First().Radius;
         var profile=decoded.Declaration.RequestedProfile;
         var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(radius);

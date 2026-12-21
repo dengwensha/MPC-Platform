@@ -40,7 +40,7 @@ internal static class ParametricCylinderPayloadAssertions
             var links=produced.Result.CanonicalFaceIds.Select((id,i)=>new StepMeshFaceLink(i,id,reverse[id])).ToArray();
             var declaration=new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
                 ParametricMeshProvenance.PrototypeProducerVersion,profile,produced.Tolerance.LocalChordBudgetMillimetres);
-            byte[] payload=ParametricCylinderPayload.Encode(expected,mesh,declaration,producerReference.Root,links);
+            byte[] payload=ParametricCylinderPayload.Encode(expected,mesh,declaration,producerReference.Root,links,producerReference);
             var decoded=Repack(payload,expected,reference.Root,sourceIds);
             Require(decoded.Mesh.Revision==mesh.Revision&&decoded.Mesh.Unit==mesh.Unit&&decoded.Mesh.Frame==mesh.Frame&&
                 decoded.Mesh.Provenance is null&&decoded.MeshContentSha256==StepMeshContentFingerprint.Compute(mesh)&&
@@ -86,8 +86,17 @@ internal static class ParametricCylinderPayloadAssertions
             Reject("V2_MESH_COUNTS",()=>Read(Put(payload,offset+enc.Length,int.MaxValue)));
             Reject("V2_MESH_TRUNCATED",()=>Read(payload[..^1]));
             Reject("V2_MESH_TRAILING",()=>Read(payload.Concat(new byte[]{0}).ToArray()));
+            int curvedOrdinal=Array.FindIndex(decoded.Inspection.ToArray(),x=>x.ActualRadiusMillimetres.HasValue);
+            Require(curvedOrdinal>=0);
+            int inspectionOffset=payload.Length-12*decoded.Faces.Count+12*curvedOrdinal;
+            byte[] wrongFlag=payload.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(wrongFlag.AsSpan(inspectionOffset+8),1);
+            Reject("V2_MESH_INSPECTION",()=>Read(wrongFlag));
+            byte[] wrongRadius=payload.ToArray();
+            BinaryPrimitives.WriteInt64LittleEndian(wrongRadius.AsSpan(inspectionOffset),BitConverter.DoubleToInt64Bits(49d));
+            Reject("V2_MESH_INSPECTION_REFERENCE",()=>Audit(Read(wrongRadius),reference));
         }
-        Require(positive==2&&negative==13);
+        Require(positive==2&&negative==15);
         Console.WriteLine($"MESH_V2_CYLINDER_PAYLOAD_PASS positive={positive} negative={negative}");
     }
 
@@ -102,6 +111,7 @@ internal static class ParametricCylinderPayloadAssertions
 
     internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference)
     {
+        ParametricCylinderPayload.VerifyInspection(reference,decoded.Faces,decoded.Declaration.RequestedProfile,decoded.Inspection);
         var mesh=decoded.Mesh;double radial=0,angle=0;int curved=0,flat=0;
         for(int i=0;i<mesh.TriangleCount;i++)
         {

@@ -2,33 +2,37 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using MPC.Mesh.Contract;
+using MPC.Application.Step;
+using MPC.Geometry.Primitives;
 using MPC.StepMesh.Evidence;
 using MPC.StepMesh.Preview;
 
-// Isolated v2 cylinder payload. The v1 writer/reader and MeshSnapshot
+// Isolated v2 envelope with version-3 mesh payload (face inspection). The v1 writer/reader and MeshSnapshot
 // provenance field are intentionally untouched.
+internal sealed record ParametricFaceInspection(string SourceFaceId,double? ActualRadiusMillimetres,bool BelowSelectedMachinableRadius);
+
 internal sealed record DecodedParametricCylinder(MeshSnapshot Mesh,ParametricMeshProvenance Declaration,
-    string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256);
+    string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256,IReadOnlyList<ParametricFaceInspection> Inspection);
 
 internal sealed record DecodedParametricSphere(MeshSnapshot Mesh,ParametricMeshProvenance Declaration,
-    string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256);
+    string SourceRoot,IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256,IReadOnlyList<ParametricFaceInspection> Inspection);
 
 internal static class ParametricCylinderPayload
 {
-    private const int Magic=0x324D504D; // MPM2
-    private const int Version=2;
+    private const int Magic=0x334D504D; // MPM3; old payloads are not silently reinterpreted
+    private const int Version=3;
     private static readonly UTF8Encoding Utf8=new(false,true);
 
     public static byte[] Encode(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
-        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces)
-        => EncodeCore(request,mesh,declaration,root,faces,false);
+        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces,StepCanonicalGeometryPreview reference)
+        => EncodeCore(request,mesh,declaration,root,faces,reference,false);
 
     public static byte[] EncodeSphere(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
-        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces)
-        => EncodeCore(request,mesh,declaration,root,faces,true);
+        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces,StepCanonicalGeometryPreview reference)
+        => EncodeCore(request,mesh,declaration,root,faces,reference,true);
 
     private static byte[] EncodeCore(ExpectedParametricMeshRequest request,MeshSnapshot mesh,
-        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces,bool sphere)
+        ParametricMeshProvenance declaration,string root,IReadOnlyList<StepMeshFaceLink> faces,StepCanonicalGeometryPreview reference,bool sphere)
     {
         CheckFamily(request,sphere);
         Check(declaration.ProducerId==(sphere?ParametricMeshProvenance.SpherePrototypeProducerId:
@@ -57,6 +61,12 @@ internal static class ParametricCylinderPayload
         Points(w,mesh.Positions);Points(w,mesh.Normals);Ints(w,mesh.TriangleIndices);Ints(w,mesh.FaceIndices);
         w.Write(faces.Count);
         foreach(var f in faces){w.Write(f.Ordinal);w.Write(f.CanonicalFaceId.ToByteArray());Text(w,f.SourceFaceId);}
+        Check(root==reference.Root&&reference.Fingerprint==request.SourceSha256,"V2_MESH_INSPECTION_SOURCE");
+        foreach(var item in Inspect(reference,faces,request.Profile))
+        {
+            w.Write(item.ActualRadiusMillimetres??0d);
+            w.Write(item.BelowSelectedMachinableRadius?1:0);
+        }
         w.Flush();
         Check(stream.Length<=request.MaxPayloadBytes,"V2_MESH_LENGTH");
         return stream.ToArray();
@@ -68,18 +78,18 @@ internal static class ParametricCylinderPayload
         ExpectedParametricMeshRequest expected,string expectedRoot,IReadOnlyCollection<string> expectedSourceFaces)
     {
         var d=DecodeCore(packet,expected,expectedRoot,expectedSourceFaces,false);
-        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256);
+        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256,d.Inspection);
     }
 
     public static DecodedParametricSphere DecodeSphere(VerifiedParametricOpaquePayload packet,
         ExpectedParametricMeshRequest expected,string expectedRoot,IReadOnlyCollection<string> expectedSourceFaces)
     {
         var d=DecodeCore(packet,expected,expectedRoot,expectedSourceFaces,true);
-        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256);
+        return new(d.Mesh,d.Declaration,d.SourceRoot,d.Faces,d.MeshContentSha256,d.Inspection);
     }
 
     private static (MeshSnapshot Mesh,ParametricMeshProvenance Declaration,string SourceRoot,
-        IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256) DecodeCore(
+        IReadOnlyList<StepMeshFaceLink> Faces,string MeshContentSha256,IReadOnlyList<ParametricFaceInspection> Inspection) DecodeCore(
         VerifiedParametricOpaquePayload packet,ExpectedParametricMeshRequest expected,string expectedRoot,
         IReadOnlyCollection<string> expectedSourceFaces,bool sphere)
     {
@@ -123,6 +133,14 @@ internal static class ParametricCylinderPayload
             Check(ordinal==i&&id!=Guid.Empty&&canonicalIds.Add(id)&&sourceIds.Add(source),"V2_MESH_FACE_ID");
             faces[i]=new(ordinal,id,source);
         }
+        var inspection=new ParametricFaceInspection[faceCount];
+        for(int i=0;i<faceCount;i++)
+        {
+            double value=r.Double();int flag=r.Int();
+            Check(double.IsFinite(value)&&value>=0&&(flag is 0 or 1)&&
+                (flag==1)==(value>0&&value<expected.Profile.MinimumMachinableRadiusMillimetres),"V2_MESH_INSPECTION");
+            inspection[i]=new(faces[i].SourceFaceId,value==0?null:value,flag==1);
+        }
         Check(r.Remaining==0,"V2_MESH_TRAILING");
         Check(sourceIds.SetEquals(expectedSourceFaces),"V2_MESH_SOURCE_FACES");
         Check(associations.All(x=>x>=0&&x<faceCount)&&associations.Distinct().Count()==faceCount,"V2_MESH_COVERAGE");
@@ -132,8 +150,31 @@ internal static class ParametricCylinderPayload
             positions,indices,normals,associations);}
         catch(ArgumentException){throw new InvalidDataException("V2_MESH_INVALID");}
         Check(StepMeshContentFingerprint.Compute(mesh)==hash,"V2_MESH_CONTENT_HASH");
-        return (mesh,declaration,root,Array.AsReadOnly(faces),hash);
+        return (mesh,declaration,root,Array.AsReadOnly(faces),hash,Array.AsReadOnly(inspection));
     }
+
+    // Independent of tessellation and producer provenance; derive only from canonical face surfaces.
+    internal static ParametricFaceInspection[] Inspect(StepCanonicalGeometryPreview reference,
+        IReadOnlyList<StepMeshFaceLink> faces,ParametricMeshProfile profile)
+    {
+        return faces.Select(f =>
+        {
+            double? radius=reference.SourceFaces[f.SourceFaceId].Surface switch
+            {
+                Cylinder3D cylinder=>cylinder.Radius,
+                Sphere3D sphere=>sphere.Radius,
+                Plane3D=>null,
+                _=>throw new InvalidDataException("V2_MESH_INSPECTION_SURFACE")
+            };
+            Check(radius is null||(double.IsFinite(radius.Value)&&radius.Value>0),"V2_MESH_INSPECTION_RADIUS");
+            return new ParametricFaceInspection(f.SourceFaceId,radius,
+                radius.HasValue&&radius.Value<profile.MinimumMachinableRadiusMillimetres);
+        }).ToArray();
+    }
+
+    internal static void VerifyInspection(StepCanonicalGeometryPreview reference,
+        IReadOnlyList<StepMeshFaceLink> faces,ParametricMeshProfile profile,IReadOnlyList<ParametricFaceInspection> actual)
+        => Check(actual.SequenceEqual(Inspect(reference,faces,profile)),"V2_MESH_INSPECTION_REFERENCE");
 
     private static void CheckFamily(ExpectedParametricMeshRequest request,bool sphere)
     {

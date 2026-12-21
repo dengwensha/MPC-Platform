@@ -8,21 +8,21 @@ using MPC.Mesh.Contract;
 using MPC.PlanarFace.Probe;
 using MPC.StepMesh.Preview;
 
-// Schema 4 is an isolated headless evidence experiment, not a v1 manifest,
+// Schema 5 is an isolated headless evidence experiment, not a v1 manifest,
 // signature, publication grant, or proof of a historical OS observation.
 internal static class ParametricEvidenceBundle
 {
-    private const int Schema=4;
+    private const int Schema=5;
     private const int MaxJsonBytes=8192;
     private sealed record Record(int SchemaVersion,string Case,Guid RequestId,string RequestSha256,
         string SourceSha256,string ProfileSha256,string ResultSha256,string PayloadSha256,
         string MeshContentSha256,Guid Revision,string SourceRoot,string ProducerId,string ProducerVersion,
         string Unit,int Triangles,int Positions,int PayloadBytes,double ChordBudgetMm,
         double? RequestedAngleRad,double MeasuredRadialMm,double MeasuredFacetRad,
-        long ElapsedMs,ulong ResidentPeak,ulong ProcessCommitPeak,ulong JobCommitPeak,ulong CommitLimit);
+        long ElapsedMs,ulong ResidentPeak,ulong ProcessCommitPeak,ulong JobCommitPeak,ulong CommitLimit,IReadOnlyList<ParametricFaceInspection> FaceInspection);
 
     private sealed record EvidenceMesh(MeshSnapshot Mesh,ParametricMeshProvenance Declaration,
-        string SourceRoot,string MeshContentSha256);
+        string SourceRoot,string MeshContentSha256,IReadOnlyList<ParametricFaceInspection> Inspection);
     private sealed record Bundle(byte[] Source,byte[] Request,byte[] Result,byte[] Payload,byte[] Json,byte[] Digest);
     private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     private static byte[] Digest(byte[] bytes)=>Encoding.ASCII.GetBytes(Hash(bytes));
@@ -34,7 +34,7 @@ internal static class ParametricEvidenceBundle
     {
         Check(expected.Operation==2,"V2_EVIDENCE_OPERATION");
         VerifyAndPersistCore(label,expected,source,request,result,payload,
-            new(mesh.Mesh,mesh.Declaration,mesh.SourceRoot,mesh.MeshContentSha256),radial,angle,elapsed,resources);
+            new(mesh.Mesh,mesh.Declaration,mesh.SourceRoot,mesh.MeshContentSha256,mesh.Inspection),radial,angle,elapsed,resources);
     }
 
     public static void VerifyAndPersistSphere(string label,ExpectedParametricMeshRequest expected,
@@ -43,7 +43,7 @@ internal static class ParametricEvidenceBundle
     {
         Check(expected.Operation==3,"V2_EVIDENCE_OPERATION");
         VerifyAndPersistCore(label,expected,source,request,result,payload,
-            new(mesh.Mesh,mesh.Declaration,mesh.SourceRoot,mesh.MeshContentSha256),radial,angle,elapsed,resources);
+            new(mesh.Mesh,mesh.Declaration,mesh.SourceRoot,mesh.MeshContentSha256,mesh.Inspection),radial,angle,elapsed,resources);
     }
 
     private static void VerifyAndPersistCore(string label,ExpectedParametricMeshRequest expected,
@@ -73,9 +73,12 @@ internal static class ParametricEvidenceBundle
             var bytes=JsonSerializer.SerializeToUtf8Bytes(altered);
             return bundle with { Json=bytes,Digest=Digest(bytes) };
         }
-        Reject("V2_EVIDENCE_RECORD",Change(record with { SchemaVersion=3 }));
+        Reject("V2_EVIDENCE_RECORD",Change(record with { SchemaVersion=4 }));
         Reject("V2_EVIDENCE_RECORD",Change(record with { ProfileSha256=new string('0',64) }));
         Reject("V2_EVIDENCE_RECORD",Change(record with { MeasuredRadialMm=radial+0.001 }));
+        var changedInspection=record.FaceInspection.Select(x=>x.ActualRadiusMillimetres.HasValue?
+            x with { BelowSelectedMachinableRadius=!x.BelowSelectedMachinableRadius }:x).ToArray();
+        Reject("V2_EVIDENCE_RECORD",Change(record with { FaceInspection=changedInspection }));
         Reject("RESOURCE_RESIDENT_LIMIT",Change(record with { ResidentPeak=WorkerMemoryPolicy.ResidentLimitBytes+1 }));
         Reject("V2_EVIDENCE_OBSERVATION",Change(record with { ElapsedMs=elapsed+1 }));
         Reject("V2_EVIDENCE_DIGEST",bundle with { Digest=Flip(bundle.Digest) });
@@ -90,13 +93,13 @@ internal static class ParametricEvidenceBundle
             Reject("V2_REQUEST_OPERATION",bundle with { Request=wrongOperation });
             Reject("V2_EVIDENCE_RECORD",Change(record with { ProducerId=ParametricMeshProvenance.PrototypeProducerId }));
         }
-        Check(rejected==(sphere?11:9),"V2_EVIDENCE_REJECTION_COUNT");
+        Check(rejected==(sphere?12:10),"V2_EVIDENCE_REJECTION_COUNT");
 
         // CI provides a fresh root. No other code consumes this evidence.
         string? root=Environment.GetEnvironmentVariable("MPC_V2_EVIDENCE_DIR");
         if(!string.IsNullOrEmpty(root))
         {
-            Check(label is "absent" or "explicit","V2_EVIDENCE_LABEL");
+            Check(label is "absent" or "explicit" or "below","V2_EVIDENCE_LABEL");
             string path=Path.Combine(root,sphere?"sphere-"+label:label);
             Check(!Directory.Exists(path),"V2_EVIDENCE_EXISTS");
             Directory.CreateDirectory(path);
@@ -124,7 +127,7 @@ internal static class ParametricEvidenceBundle
                 return bytes;
             }
         }
-        Console.WriteLine($"{marker}_REPLAY_PASS case={label} schema=4 negative={rejected}");
+        Console.WriteLine($"{marker}_REPLAY_PASS case={label} schema=5 negative={rejected}");
     }
 
     private static void Verify(Bundle bundle,string label,ExpectedParametricMeshRequest expected,
@@ -161,7 +164,7 @@ internal static class ParametricEvidenceBundle
         {
             var decoded=ParametricCylinderPayload.DecodeSphere(opaque,expected,reference.Root,reference.SourceFaces.Keys.ToArray());
             (radial,angle)=ParametricSpherePayloadAssertions.Audit(decoded,reference);
-            mesh=new(decoded.Mesh,decoded.Declaration,decoded.SourceRoot,decoded.MeshContentSha256);
+            mesh=new(decoded.Mesh,decoded.Declaration,decoded.SourceRoot,decoded.MeshContentSha256,decoded.Inspection);
         }
         else
         {
@@ -170,7 +173,7 @@ internal static class ParametricEvidenceBundle
             var plan=new ParametricGeometryTolerance(expected.Profile).PlanCircularSection(cylinder.Radius);
             Check(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres,"V2_EVIDENCE_PLAN");
             (radial,angle)=ParametricCylinderPayloadAssertions.Audit(decoded,reference);
-            mesh=new(decoded.Mesh,decoded.Declaration,decoded.SourceRoot,decoded.MeshContentSha256);
+            mesh=new(decoded.Mesh,decoded.Declaration,decoded.SourceRoot,decoded.MeshContentSha256,decoded.Inspection);
         }
         var independentlyDerived=Describe(label,expected,bundle.Result,opaque.Bytes,mesh,radial,angle,elapsed,resources);
         Check(bundle.Json.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(independentlyDerived)),
@@ -185,7 +188,7 @@ internal static class ParametricEvidenceBundle
             decoded.Mesh.Unit.ToString(),decoded.Mesh.TriangleCount,decoded.Mesh.Positions.Count,payload.Length,
             decoded.Declaration.MaximumChordalDeviationMillimetres,expected.Profile.MaximumFacetNormalDeviationRadians,
             radial,angle,elapsed,resources.ResidentPeakBytes,resources.ProcessCommitPeakBytes,resources.JobCommitPeakBytes,
-            resources.JobCommitLimitBytes);
+            resources.JobCommitLimitBytes,decoded.Inspection);
 
     private static byte[] Flip(byte[] bytes){var copy=bytes.ToArray();copy[0]^=1;return copy;}
 }

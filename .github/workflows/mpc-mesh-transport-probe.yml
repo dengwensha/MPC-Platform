@@ -79,13 +79,14 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_REQUEST_REJECTION_PASS *' }).Count -ne 20 -or @($lines | Where-Object { $_ -eq 'MESH_REQUEST_STAGING_PASS positive=2 negative=20' }).Count -ne 1) { throw 'Expected request staging evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_ENVELOPE_REJECTION_PASS *' }).Count -ne 32 -or @($lines | Where-Object { $_ -eq 'MESH_V2_ENVELOPE_BINDING_PASS positive=2 negative=32' }).Count -ne 1) { throw 'Expected isolated v2 envelope binding evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_REJECTION_PASS *' }).Count -ne 10 -or @($lines | Where-Object { $_ -eq 'MESH_V2_SPHERE_PAYLOAD_PASS positive=2 negative=10' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_SPHERE_SAMPLE_PASS explicit=[01] triangles=(99224|117648) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 sphere payload evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_CYLINDER_REJECTION_PASS *' }).Count -ne 13 -or @($lines | Where-Object { $_ -eq 'MESH_V2_CYLINDER_PAYLOAD_PASS positive=2 negative=13' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_CYLINDER_SAMPLE_PASS explicit=[01] triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 cylinder payload evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_REJECTION_PASS *' }).Count -ne 12 -or @($lines | Where-Object { $_ -eq 'MESH_V2_SPHERE_PAYLOAD_PASS positive=2 negative=12' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_SPHERE_SAMPLE_PASS explicit=[01] triangles=(99224|117648) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 sphere payload evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_CYLINDER_REJECTION_PASS *' }).Count -ne 15 -or @($lines | Where-Object { $_ -eq 'MESH_V2_CYLINDER_PAYLOAD_PASS positive=2 negative=15' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_CYLINDER_SAMPLE_PASS explicit=[01] triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$' }).Count -ne 2) { throw 'Expected isolated v2 cylinder payload evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_WORKER_CASE_PASS *' }).Count -ne 8 -or @($lines | Where-Object { $_ -eq 'MESH_V2_SPHERE_WORKER_PASS success=2 failed=6 terminal=8 cleanup=8 readmission=8' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_SPHERE_WORKER_EVIDENCE case=(absent|explicit) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(99224|117648) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 2) { throw 'Expected isolated sphere Worker evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_CASE_PASS *' }).Count -ne 6 -or @($lines | Where-Object { $_ -eq 'MESH_V2_MANAGED_WORKER_PASS success=2 failed=4 terminal=6 cleanup=6 readmission=6' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_WORKER_EVIDENCE case=(absent|explicit) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 2) { throw 'Expected isolated v2 Worker evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_EVIDENCE_REJECTION_PASS *' }).Count -ne 18) { throw 'Expected evidence rejection cases missing' }
-          foreach ($case in @('absent','explicit')) {
-            if ($lines -notcontains "MESH_V2_EVIDENCE_REPLAY_PASS case=$case schema=4 negative=9" -or $lines -notcontains "MESH_V2_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected evidence replay missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_CASE_PASS *' }).Count -ne 7 -or @($lines | Where-Object { $_ -eq 'MESH_V2_MANAGED_WORKER_PASS success=3 failed=4 terminal=7 cleanup=7 readmission=7' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_WORKER_EVIDENCE case=(absent|explicit|below) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 3) { throw 'Expected isolated v2 Worker evidence missing' }
+          if (@($lines | Where-Object { $_ -eq 'MESH_V2_RADIUS_INSPECTION_PASS threshold_mm=60 actual_mm=50 below=2 planar_na=2 unchanged=1' }).Count -ne 1) { throw 'Expected independent minimum radius evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_EVIDENCE_REJECTION_PASS *' }).Count -ne 30) { throw 'Expected evidence rejection cases missing' }
+          foreach ($case in @('absent','explicit','below')) {
+            if ($lines -notcontains "MESH_V2_EVIDENCE_REPLAY_PASS case=$case schema=5 negative=10" -or $lines -notcontains "MESH_V2_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected evidence replay missing' }
             $folder = Join-Path $env:MPC_V2_EVIDENCE_DIR $case
             if (@(Get-ChildItem -LiteralPath $folder -File).Count -ne 6) { throw 'Unexpected evidence file count' }
             foreach ($name in @('source.step','request.bin','result.bin','mesh.bin','evidence.json','evidence.sha256')) {
@@ -93,10 +94,20 @@ jobs:
             }
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder 'evidence.json')).Hash
             if ($hash -cne (Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.sha256'))) { throw 'Evidence digest mismatch' }
+            $record = Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.json') | ConvertFrom-Json
+            if ($record.SchemaVersion -ne 5 -or $record.Case -cne $case -or $record.ProducerId -cne 'mpc.cylinder.parametric') { throw 'Cylinder evidence family mismatch' }
+            $bindings = @{ 'source.step' = $record.SourceSha256; 'request.bin' = $record.RequestSha256; 'result.bin' = $record.ResultSha256; 'mesh.bin' = $record.PayloadSha256 }
+            foreach ($name in $bindings.Keys) {
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder $name)).Hash -cne $bindings[$name]) { throw 'Cylinder evidence byte binding mismatch' }
+            }
+            $curved = @($record.FaceInspection | Where-Object { $_.ActualRadiusMillimetres -eq 50 })
+            $planar = @($record.FaceInspection | Where-Object { $null -eq $_.ActualRadiusMillimetres -and !$_.BelowSelectedMachinableRadius })
+            $below = @($curved | Where-Object { $_.BelowSelectedMachinableRadius })
+            if ($curved.Count -ne 2 -or $planar.Count -ne 2 -or $below.Count -ne $(if ($case -eq 'below') { 2 } else { 0 })) { throw 'Cylinder face inspection mismatch' }
           }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_EVIDENCE_REJECTION_PASS *' }).Count -ne 22) { throw 'Expected sphere evidence rejection cases missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_EVIDENCE_REJECTION_PASS *' }).Count -ne 24) { throw 'Expected sphere evidence rejection cases missing' }
           foreach ($case in @('absent','explicit')) {
-            if ($lines -notcontains "MESH_V2_SPHERE_EVIDENCE_REPLAY_PASS case=$case schema=4 negative=11" -or $lines -notcontains "MESH_V2_SPHERE_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected sphere evidence replay missing' }
+            if ($lines -notcontains "MESH_V2_SPHERE_EVIDENCE_REPLAY_PASS case=$case schema=5 negative=12" -or $lines -notcontains "MESH_V2_SPHERE_EVIDENCE_PERSISTED_PASS case=$case files=6") { throw 'Expected sphere evidence replay missing' }
             $folder = Join-Path $env:MPC_V2_EVIDENCE_DIR "sphere-$case"
             if (@(Get-ChildItem -LiteralPath $folder -File).Count -ne 6) { throw 'Unexpected sphere evidence file count' }
             foreach ($name in @('source.step','request.bin','result.bin','mesh.bin','evidence.json','evidence.sha256')) {
@@ -105,13 +116,14 @@ jobs:
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder 'evidence.json')).Hash
             if ($hash -cne (Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.sha256'))) { throw 'Sphere evidence digest mismatch' }
             $record = Get-Content -Raw -LiteralPath (Join-Path $folder 'evidence.json') | ConvertFrom-Json
-            if ($record.SchemaVersion -ne 4 -or $record.Case -cne $case -or $record.ProducerId -cne 'mpc.sphere.parametric') { throw 'Sphere evidence family mismatch' }
+            if ($record.SchemaVersion -ne 5 -or $record.Case -cne $case -or $record.ProducerId -cne 'mpc.sphere.parametric') { throw 'Sphere evidence family mismatch' }
+            if (@($record.FaceInspection).Count -ne 2 -or @($record.FaceInspection | Where-Object { $_.ActualRadiusMillimetres -eq 50 -and !$_.BelowSelectedMachinableRadius }).Count -ne 2) { throw 'Sphere face inspection mismatch' }
             $bindings = @{ 'source.step' = $record.SourceSha256; 'request.bin' = $record.RequestSha256; 'result.bin' = $record.ResultSha256; 'mesh.bin' = $record.PayloadSha256 }
             foreach ($name in $bindings.Keys) {
               if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $folder $name)).Hash -cne $bindings[$name]) { throw 'Sphere evidence byte binding mismatch' }
             }
           }
-          if (@(Get-ChildItem -LiteralPath $env:MPC_V2_EVIDENCE_DIR -Directory).Count -ne 4) { throw 'Unexpected v2 evidence directory count' }
+          if (@(Get-ChildItem -LiteralPath $env:MPC_V2_EVIDENCE_DIR -Directory).Count -ne 5) { throw 'Unexpected v2 evidence directory count' }
           if (@($lines | Where-Object { $_ -like 'MESH_MANAGED_WORKER_CASE_PASS *' }).Count -ne 5 -or @($lines | Where-Object { $_ -eq 'MESH_MANAGED_WORKER_SMOKE_PASS success=2 rejected=1 failed=2 terminal=5 cleanup=5' }).Count -ne 1) { throw 'Expected managed worker evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_LIFECYCLE_CASE_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_LIFECYCLE_PASS cases=4 aborted_trees=2 readmission=4' }).Count -ne 1) { throw 'Expected worker lifecycle evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_WORKER_RESOURCE_SAMPLE *' }).Count -ne 9 -or @($lines | Where-Object { $_ -eq 'MESH_WORKER_RESOURCE_CAPPED_PASS samples=9 prism=3 sphere=3 other=3 capped=1' }).Count -ne 1) { throw 'Expected resource evidence missing' }
