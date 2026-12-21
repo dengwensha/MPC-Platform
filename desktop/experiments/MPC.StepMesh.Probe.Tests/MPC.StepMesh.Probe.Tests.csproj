@@ -14,6 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/MPC.Application/MPC.Application.csproj" />
+    <None Update="TestData/T003_OBLIQUE_R50.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
           Link="TestData/Step/Golden/T001_PRISM.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step"
@@ -33,5 +34,7 @@
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentTrimCoverage.cs" Link="IndependentTrimCoverage.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentObliqueCylinderAudit.cs" Link="IndependentObliqueCylinderAudit.cs" />
   </ItemGroup>
 </Project>

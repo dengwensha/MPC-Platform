@@ -144,6 +144,24 @@ internal static class ParametricCylinderPayloadAssertions
     internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference,bool reportTrim=false)
     {
         ParametricCylinderPayload.VerifyInspection(reference,decoded.Faces,decoded.Declaration.RequestedProfile,decoded.Inspection);
+        if(reference.Fingerprint==IndependentObliqueCylinderAudit.SourceHash)
+        {
+            var profile=decoded.Declaration.RequestedProfile;
+            var audit=IndependentObliqueCylinderAudit.Verify(reference,decoded.Mesh,
+                decoded.Faces.Select(f=>f.SourceFaceId).ToArray(),profile,decoded.MeshContentSha256);
+            // Analytic 1-cos and stable sin-squared budgets may differ by roundoff.
+            Require(Math.Abs(audit.Chord-decoded.Declaration.MaximumChordalDeviationMillimetres)<=1e-12);
+            Require(decoded.Inspection.Count(x=>x.ActualRadiusMillimetres==50&&
+                x.BelowSelectedMachinableRadius==audit.BelowSelectedMinimum)==2&&
+                decoded.Inspection.Count(x=>x.ActualRadiusMillimetres is null&&!x.BelowSelectedMachinableRadius)==2);
+            if(reportTrim)
+            {
+                Console.WriteLine(FormattableString.Invariant($"MESH_V2_OBLIQUE_AUDIT_PASS source_sha256={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} below={(audit.BelowSelectedMinimum?1:0)} radial_mm={audit.Radial:R} plane_mm={audit.Plane:R} normal_rad={audit.Normal:R} facet_rad={audit.Facet:R}"));
+                foreach(var face in audit.Coverage.Select((x,i)=>(x,i)))
+                    Console.WriteLine(FormattableString.Invariant($"MESH_V2_OBLIQUE_TRIM_PASS profile_sha256={audit.ProfileSha256} face={face.i} projected_mm2={face.x.ProjectedArea:R} analytic_mm2={face.x.ExpectedArea:R} boundary_edges={face.x.BoundaryEdges}"));
+            }
+            return(audit.Radial,audit.Facet);
+        }
         IndependentTrimCoverage.Verify(decoded.Mesh,reference,decoded.Faces,decoded.Declaration.MaximumChordalDeviationMillimetres,reportTrim);
         var mesh=decoded.Mesh;double radial=0,angle=0;int curved=0,flat=0;
         for(int i=0;i<mesh.TriangleCount;i++)

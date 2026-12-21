@@ -6,7 +6,7 @@ using MPC.Topology.Primitives;
 namespace MPC.PlanarFace.Probe;
 
 // Exact narrow right-cylinder experiment: two semicylinder faces, two
-// circular caps, two axial line edges, Z-aligned, no holes. All four arc
+// circular caps, two axial line edges, Z-aligned legacy path; explicit oriented prototype path, no holes. All four arc
 // samples are owned once per canonical edge, shared across the two faces.
 internal static class CanonicalCylinderSolidTessellator
 {
@@ -25,8 +25,18 @@ internal static class CanonicalCylinderSolidTessellator
         return (result,tolerance!);
     }
 
+    // Explicit opt-in for the independently qualified off-axis prototype.
+    // No Viewer/Worker or legacy API selects this path.
+    internal static (SolidMeshResult Result,CircularSectionTolerance Tolerance) CreateOrientedParametric(
+        Solid solid,Guid revision,ParametricGeometryTolerance profile,CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var result=CreateCore(solid,revision,token,profile,out var tolerance,oriented:true);
+        return (result,tolerance!);
+    }
+
     private static SolidMeshResult CreateCore(Solid solid,Guid revision,CancellationToken token,
-        ParametricGeometryTolerance? profile,out CircularSectionTolerance? tolerance)
+        ParametricGeometryTolerance? profile,out CircularSectionTolerance? tolerance,bool oriented=false)
     {
         tolerance=null;
         token.ThrowIfCancellationRequested();
@@ -34,24 +44,44 @@ internal static class CanonicalCylinderSolidTessellator
         var faces=solid.OuterShell.Faces.ToArray();
         Require(faces.Select(f=>f.Id).Distinct().Count()==4&&faces.All(f=>f.InnerLoopUses.Count==0),"CYL_SCOPE");
         var sides=faces.Where(f=>f.Surface is Cylinder3D).ToArray();
-        var caps=faces.Where(f=>f.Surface is Plane3D).OrderBy(f=>((Plane3D)f.Surface).Origin.Z).ToArray();
-        Require(sides.Length==2&&caps.Length==2,"CYL_SURFACE");
+        var capFaces=faces.Where(f=>f.Surface is Plane3D).ToArray();
+        Require(sides.Length==2&&capFaces.Length==2,"CYL_SURFACE");
         var cylinder=(Cylinder3D)sides[0].Surface;
-        double cx=cylinder.AxisOrigin.X,cy=cylinder.AxisOrigin.Y,r=cylinder.Radius;
+        var frame=oriented?CylinderFrame.Create(cylinder):null;
+        MeshPoint Local(MeshPoint p)=>frame is null?p:frame.Local(p);
+        MeshPoint LocalVector(MeshPoint p)=>frame is null?p:frame.LocalVector(p);
+        MeshPoint World(MeshPoint p)=>frame is null?p:frame.World(p);
+        MeshPoint WorldVector(MeshPoint p)=>frame is null?p:frame.WorldVector(p);
+        bool Same(double a,double b)=>oriented?Math.Abs(a-b)<=Epsilon:a==b;
+        bool IsAxial(Vector3D v)
+        {
+            if(!oriented)return Axial(v);
+            var q=LocalVector(new(v.X,v.Y,v.Z));
+            return Math.Abs(q.X)<=Epsilon&&Math.Abs(q.Y)<=Epsilon&&Same(Math.Abs(q.Z),1);
+        }
+        double Height(Plane3D p)=>Local(Point(p.Origin)).Z;
+        double CircleHeight(Circle3D c)=>Local(Point(c.Center)).Z;
+        var caps=capFaces.OrderBy(f=>Height((Plane3D)f.Surface)).ToArray();
+        var axisOrigin=Local(Point(cylinder.AxisOrigin));
+        double cx=axisOrigin.X,cy=axisOrigin.Y,r=cylinder.Radius;
         tolerance=profile?.PlanCircularSection(r);
-        double low=((Plane3D)caps[0].Surface).Origin.Z,high=((Plane3D)caps[1].Surface).Origin.Z;
+        double low=Height((Plane3D)caps[0].Surface),high=Height((Plane3D)caps[1].Surface);
         Require(high-low>Epsilon,"CYL_HEIGHT");
         foreach(var side in sides)
         {
             var s=(Cylinder3D)side.Surface;
-            Require(Axial(s.AxisDirection)&&s.AxisOrigin.X==cx&&s.AxisOrigin.Y==cy&&s.Radius==r&&
+            var p=Local(Point(s.AxisOrigin));
+            Require(IsAxial(s.AxisDirection)&&Same(p.X,cx)&&Same(p.Y,cy)&&s.Radius==r&&
                 side.Orientation==FaceOrientation.Forward,"CYL_AXIS");
         }
         for(int i=0;i<2;i++)
         {
             var cap=caps[i];var plane=(Plane3D)cap.Surface;
             double sign=cap.Orientation==FaceOrientation.Forward?1:-1;
-            Require(Enum.IsDefined(cap.Orientation)&&Axial(plane.Normal)&&sign*plane.Normal.Z==(i==0?-1:1),
+            var normal=LocalVector(new(plane.Normal.X,plane.Normal.Y,plane.Normal.Z));
+            var center=Local(Point(plane.Origin));
+            Require(Enum.IsDefined(cap.Orientation)&&IsAxial(plane.Normal)&&Same(sign*normal.Z,(i==0?-1:1))&&
+                (!oriented||(Same(center.X,cx)&&Same(center.Y,cy))),
                 "CYL_CAP_NORMAL");
         }
 
@@ -83,14 +113,15 @@ internal static class CanonicalCylinderSolidTessellator
             var edge=pair.Key;var uses=pair.Value;
             Require(uses.Count==2&&!ReferenceEquals(uses[0].Face,uses[1].Face)&&uses[0].Sign+uses[1].Sign==0,
                 "CYL_TOPOLOGY");
-            var a=Point(edge.StartVertex.Position);var b=Point(edge.EndVertex.Position);
+            var a=Local(Point(edge.StartVertex.Position));var b=Local(Point(edge.EndVertex.Position));
             if(edge.Curve is Circle3D circle)
             {
-                Require(uses.Count(u=>u.Face.Surface is Plane3D)==1&&Axial(circle.Normal)&&circle.Radius==r&&
-                    circle.Center.X==cx&&circle.Center.Y==cy&&a.Z==circle.Center.Z&&b.Z==a.Z&&
-                    (a.Z==low||a.Z==high),"CYL_CIRCLE");
+                var center=Local(Point(circle.Center));
+                Require(uses.Count(u=>u.Face.Surface is Plane3D)==1&&IsAxial(circle.Normal)&&circle.Radius==r&&
+                    Same(center.X,cx)&&Same(center.Y,cy)&&Same(a.Z,center.Z)&&Same(b.Z,a.Z)&&
+                    (Same(a.Z,low)||Same(a.Z,high)),"CYL_CIRCLE");
                 var cap=uses.Single(u=>u.Face.Surface is Plane3D).Face;
-                Require(((Plane3D)cap.Surface).Origin.Z==a.Z,"CYL_CIRCLE");
+                Require(Same(Height((Plane3D)cap.Surface),a.Z),"CYL_CIRCLE");
                 if(profile is null)
                     samples.Add(edge,CanonicalCircularEdgeSampler.SampleHalfCircle(edge,ChordTolerance,token));
                 else
@@ -102,9 +133,10 @@ internal static class CanonicalCylinderSolidTessellator
             }
             else if(edge.Curve is Line3D line)
             {
-                Require(uses.All(u=>u.Face.Surface is Cylinder3D)&&Axial(line.Direction)&&
-                    a.X==b.X&&a.Y==b.Y&&line.Origin.X==a.X&&line.Origin.Y==a.Y&&
-                    Math.Min(a.Z,b.Z)==low&&Math.Max(a.Z,b.Z)==high,"CYL_LINE");
+                var p=Local(Point(line.Origin));
+                Require(uses.All(u=>u.Face.Surface is Cylinder3D)&&IsAxial(line.Direction)&&
+                    Same(a.X,b.X)&&Same(a.Y,b.Y)&&Same(p.X,a.X)&&Same(p.Y,a.Y)&&
+                    Same(Math.Min(a.Z,b.Z),low)&&Same(Math.Max(a.Z,b.Z),high),"CYL_LINE");
             }
             else throw new ArgumentException("CYL_BOUNDARY");
         }
@@ -117,9 +149,10 @@ internal static class CanonicalCylinderSolidTessellator
             ?face.OuterLoopUse.Loop.EdgeUses.ToArray():face.OuterLoopUse.Loop.EdgeUses.Reverse().ToArray();
         MeshPoint Radial(MeshPoint p)
         {
-            double x=p.X-cx,y=p.Y-cy,length=Math.Sqrt(x*x+y*y);
+            var q=Local(p);
+            double x=q.X-cx,y=q.Y-cy,length=Math.Sqrt(x*x+y*y);
             Require(Math.Abs(length-r)<=Epsilon,"CYL_RADIUS");
-            return new(x/length,y/length,0);
+            return WorldVector(new(x/length,y/length,0));
         }
         int Add(MeshPoint p,MeshPoint normal)
         {
@@ -141,19 +174,19 @@ internal static class CanonicalCylinderSolidTessellator
                 var arcs=Ordered(face).Select(u=>Directed(face,u)).ToArray();
                 Require(arcs[0][^1]==arcs[1][0]&&arcs[1][^1]==arcs[0][0],"CYL_RING");
                 var ring=arcs.SelectMany(a=>a.Take(a.Length-1)).ToArray();
-                double sign=plane.Origin.Z==low?-1:1;
+                double sign=Same(Height(plane),low)?-1:1;
                 Require(ring.Length==n&&ring.Distinct().Count()==n,"CYL_RING");
                 double sweep=0;
                 for(int i=0;i<n;i++)
                 {
-                    var a=Radial(ring[i]);var b=Radial(ring[(i+1)%n]);
+                    var a=LocalVector(Radial(ring[i]));var b=LocalVector(Radial(ring[(i+1)%n]));
                     double turn=Math.Atan2(sign*Cross(a,b).Z,Dot(a,b));
                     Require(turn>0&&turn<Math.PI,"CYL_RING");
                     sweep+=turn;
                 }
                 Require(Math.Abs(sweep-2*Math.PI)<=Epsilon,"CYL_RING");
-                var normal=new MeshPoint(0,0,sign);
-                int center=Add(new(cx,cy,plane.Origin.Z),normal);
+                var normal=WorldVector(new(0,0,sign));
+                int center=Add(World(new(cx,cy,Height(plane))),normal);
                 int start=positions.Count;
                 foreach(var point in ring)Add(point,normal);
                 for(int i=0;i<n;i++)Triangle(center,start+i,start+(i+1)%n,ordinal);
@@ -162,9 +195,9 @@ internal static class CanonicalCylinderSolidTessellator
             {
                 var uses=Ordered(face);
                 var arcs=uses.Where(u=>u.Edge.Curve is Circle3D).ToArray();
-                Require(arcs.Count(u=>((Circle3D)u.Edge.Curve).Center.Z==low)==1,"CYL_BOUNDARY");
-                var bottom=Directed(face,arcs.Single(u=>((Circle3D)u.Edge.Curve).Center.Z==low));
-                var top=Directed(face,arcs.Single(u=>((Circle3D)u.Edge.Curve).Center.Z==high)).Reverse().ToArray();
+                Require(arcs.Count(u=>Same(CircleHeight((Circle3D)u.Edge.Curve),low))==1,"CYL_BOUNDARY");
+                var bottom=Directed(face,arcs.Single(u=>Same(CircleHeight((Circle3D)u.Edge.Curve),low)));
+                var top=Directed(face,arcs.Single(u=>Same(CircleHeight((Circle3D)u.Edge.Curve),high))).Reverse().ToArray();
                 Require(bottom.Length==half+1&&top.Length==bottom.Length,"CYL_SAMPLING");
                 var lines=uses.Where(u=>u.Edge.Curve is Line3D).Select(u=>u.Edge).ToArray();
                 bool Joins(Edge e,MeshPoint a,MeshPoint b)
@@ -177,9 +210,10 @@ internal static class CanonicalCylinderSolidTessellator
                 int start=positions.Count;
                 for(int i=0;i<bottom.Length;i++)
                 {
-                    // Exact sample correspondence; reject twist/near matches.
-                    Require(bottom[i].X==top[i].X&&bottom[i].Y==top[i].Y&&
-                        bottom[i].Z==low&&top[i].Z==high,"CYL_RING_ALIGNMENT");
+                    // Legacy exact correspondence; oriented path allows only the
+                    // arithmetic comparison reserve in the local chart. No welding or snapping.
+                    var a=Local(bottom[i]);var b=Local(top[i]);
+                    Require(Same(a.X,b.X)&&Same(a.Y,b.Y)&&Same(a.Z,low)&&Same(b.Z,high),"CYL_RING_ALIGNMENT");
                     Add(bottom[i],Radial(bottom[i]));Add(top[i],Radial(top[i]));
                 }
                 for(int i=0;i<half;i++)
@@ -216,6 +250,33 @@ internal static class CanonicalCylinderSolidTessellator
         return new SolidMeshResult(new MeshSnapshot(revision,MeshLengthUnit.UnitlessSynthetic,
             MeshCoordinateFrame.RightHandedZUp,positions.ToArray(),ix.ToArray(),normals.ToArray(),associations.ToArray()),
             Array.AsReadOnly(faces.Select(f=>f.Id).ToArray()));
+    }
+
+    private sealed record CylinderFrame(MeshPoint Origin,MeshPoint U,MeshPoint V,MeshPoint N)
+    {
+        internal static CylinderFrame Create(Cylinder3D c)
+        {
+            var origin=Point(c.AxisOrigin);
+            var n=Normalize(new(c.AxisDirection.X,c.AxisDirection.Y,c.AxisDirection.Z));
+            double x=Math.Abs(n.X),y=Math.Abs(n.Y),z=Math.Abs(n.Z);
+            MeshPoint seed=x<=y&&x<=z?new(1,0,0):y<=z?new(0,1,0):new(0,0,1);
+            var u=Normalize(Cross(n,seed));
+            var v=Normalize(Cross(n,u));
+            return new(origin,u,v,n);
+        }
+        internal MeshPoint Local(MeshPoint p)=>LocalVector(Sub(p,Origin));
+        internal MeshPoint LocalVector(MeshPoint p)=>new(Dot(p,U),Dot(p,V),Dot(p,N));
+        internal MeshPoint WorldVector(MeshPoint p)=>new(
+            p.X*U.X+p.Y*V.X+p.Z*N.X,p.X*U.Y+p.Y*V.Y+p.Z*N.Y,p.X*U.Z+p.Y*V.Z+p.Z*N.Z);
+        internal MeshPoint World(MeshPoint p)
+        {
+            var q=WorldVector(p);return new(q.X+Origin.X,q.Y+Origin.Y,q.Z+Origin.Z);
+        }
+        private static MeshPoint Normalize(MeshPoint p)
+        {
+            double length=Math.Sqrt(Dot(p,p));Require(double.IsFinite(length)&&length>0,"CYL_AXIS");
+            return new(p.X/length,p.Y/length,p.Z/length);
+        }
     }
 
     private static bool Axial(Vector3D v)=>v.X==0&&v.Y==0&&Math.Abs(v.Z)==1;

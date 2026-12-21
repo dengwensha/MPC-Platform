@@ -17,7 +17,7 @@ internal static partial class Program
             ??throw new InvalidOperationException("V2_WORKER_REFERENCE");
         Require(reference.Fingerprint==StepMeshPreviewService.ReviewedCylinderSourceFingerprint,"V2_WORKER_SOURCE");
         string[] sourceIds=reference.SourceFaces.Keys.ToArray();
-        string? baselineContent=null;
+        string? baselineContent=null,obliqueBaselineContent=null;
         Case("absent",cylinder,new(2,0.01),632,0);
         Case("below",cylinder,new(60,0.01),632,0);
         Case("explicit",cylinder,new(2,0.01,Math.PI/360),1448,0);
@@ -26,7 +26,16 @@ internal static partial class Program
         Case("payload-cap",cylinder,new(2,0.01),0,3,budget:1);
         Case("segment-cap",cylinder,new(2,0.01,Math.PI/1800),0,3);
         Case("unsupported",prism,new(2,0.01),0,4);
-        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=3 failed=5 terminal=8 cleanup=8 readmission=8");
+        byte[] oblique=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","T003_OBLIQUE_R50.step"));
+        Require(Convert.ToHexString(SHA256.HashData(oblique))==IndependentObliqueCylinderAudit.SourceHash,"V2_OBLIQUE_SOURCE");
+        Case("oblique-absent",oblique,new(2,0.01),632,0);
+        Case("oblique-below",oblique,new(60,0.01),632,0);
+        Case("oblique-explicit",oblique,new(2,0.01,Math.PI/360),1448,0);
+        Case("oblique-payload-cap",oblique,new(2,0.01),0,3,budget:1);
+        Case("oblique-segment-cap",oblique,new(2,0.01,Math.PI/1800),0,3);
+        // Syntactically identical STEP with a trailing LF is not the reviewed byte identity.
+        Case("unsupported-oblique-unreviewed",oblique.Concat(new byte[]{10}).ToArray(),new(2,0.01),0,4);
+        Console.WriteLine("MESH_V2_MANAGED_WORKER_PASS success=6 failed=8 terminal=14 cleanup=14 readmission=14");
 
         void Case(string label,byte[] source,ParametricMeshProfile profile,int triangles,uint expectedExit,
             bool corrupt=false,int budget=BoundedMeshPayload.MaxBytes,bool malformed=false)
@@ -76,9 +85,9 @@ internal static partial class Program
                         var wanted=label switch
                         {
                             "corrupt"=>ParametricDiagnosticCode.InvalidSource,
-                            "payload-cap"=>ParametricDiagnosticCode.PayloadLimit,
-                            "segment-cap"=>ParametricDiagnosticCode.SegmentLimit,
-                            "unsupported"=>ParametricDiagnosticCode.UnsupportedGeometry,
+                            "payload-cap" or "oblique-payload-cap"=>ParametricDiagnosticCode.PayloadLimit,
+                            "segment-cap" or "oblique-segment-cap"=>ParametricDiagnosticCode.SegmentLimit,
+                            "unsupported" or "unsupported-oblique-unreviewed"=>ParametricDiagnosticCode.UnsupportedGeometry,
                             _=>throw new InvalidOperationException("V2_DIAG_CASE")
                         };
                         Require(code==wanted,"V2_DIAG_WORKER_CODE");
@@ -91,13 +100,28 @@ internal static partial class Program
                     using var h=File.OpenRead(header);
                     using var p=File.OpenRead(payload);
                     var opaque=ParametricMeshEnvelopes.ReadResult(h,p,expected,0,true,true,false);
-                    var decoded=ParametricCylinderPayload.Decode(opaque,expected,reference.Root,sourceIds);
+                    bool isOblique=expected.SourceSha256==IndependentObliqueCylinderAudit.SourceHash;
+                    // Caller-owned separate import of the exact staged bytes; never use the Worker's canonical GUIDs.
+                    var caseReference=isOblique?
+                        StepCanonicalGeometryPreviewService.ImportCaptured(source).Geometry??throw new InvalidOperationException("V2_OBLIQUE_REFERENCE"):
+                        reference;
+                    var decoded=ParametricCylinderPayload.Decode(opaque,expected,caseReference.Root,
+                        isOblique?caseReference.SourceFaces.Keys.ToArray():sourceIds);
                     Require(decoded.Mesh.TriangleCount==triangles,"V2_WORKER_TRIANGLES");
                     // Independently compare the declared plan against caller-owned reference.
-                    var cylinderSurface=reference.SourceFaces.Values.Select(f=>f.Surface).OfType<Cylinder3D>().First();
+                    var cylinderSurface=caseReference.SourceFaces.Values.Select(f=>f.Surface).OfType<Cylinder3D>().First();
                     var plan=new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
                     Require(decoded.Declaration.MaximumChordalDeviationMillimetres==plan.LocalChordBudgetMillimetres,"V2_WORKER_CHORD_PLAN");
-                    var (radial,angle)=ParametricCylinderPayloadAssertions.Audit(decoded,reference);
+                    var (radial,angle)=ParametricCylinderPayloadAssertions.Audit(decoded,caseReference,reportTrim:isOblique);
+                    if(label=="oblique-absent")obliqueBaselineContent=decoded.MeshContentSha256;
+                    if(label=="oblique-below")
+                    {
+                        Require(decoded.MeshContentSha256==obliqueBaselineContent&&
+                            decoded.Inspection.Count(x=>x.ActualRadiusMillimetres==50&&x.BelowSelectedMachinableRadius)==2&&
+                            decoded.Inspection.Count(x=>x.ActualRadiusMillimetres is null&&!x.BelowSelectedMachinableRadius)==2,
+                            "V2_OBLIQUE_INSPECTION_THRESHOLD");
+                        Console.WriteLine("MESH_V2_OBLIQUE_RADIUS_INSPECTION_PASS threshold_mm=60 actual_mm=50 below=2 planar_na=2 unchanged=1");
+                    }
                     if(label=="absent")baselineContent=decoded.MeshContentSha256;
                     if(label=="below")
                     {

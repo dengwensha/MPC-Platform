@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "90" -or $c.executed -ne "90" -or $c.passed -ne "90") { throw "Expected exactly ninety isolated mesh cases." }
+            if ($c.total -ne "132" -or $c.executed -ne "132" -or $c.passed -ne "132") { throw "Expected exactly 132 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -378,6 +378,58 @@ jobs:
               $measurement = (Get-Content $report -Raw).Trim()
               if ($measurement -cnotmatch "^ANGULAR_POLICY_CANDIDATE radius_mm=$radius sagitta_mm=0\.01 dot=[0-9.Ee+-]+ measured_rad=[0-9.Ee+-]+ declared_rad=[0-9.Ee+-]+ cap_rad=[0-9.Ee+-]+ legacy=REJECT candidate=ACCEPT$") { throw "Malformed angular policy candidate evidence for R$radius" }
               Write-Host $measurement
+            }
+            foreach ($orientation in @("forward", "reversed")) {
+              $report = Join-Path $evidence "generalized-plane-${orientation}.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing generalized plane evidence for $orientation" }
+              $sign = if ($orientation -eq "forward") { 1 } else { 0 }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^GENERALIZED_PLANE forward=$sign inward_mm=[0-9.Ee+-]+ outward_mm=[0-9.Ee+-]+$") { throw "Malformed generalized plane evidence for $orientation" }
+              Write-Host $measurement
+            }
+            $normalReport = Join-Path $evidence "generalized-cylinder-facet-angle.txt"
+            if (-not (Test-Path $normalReport -PathType Leaf)) { throw "Missing generalized normal evidence" }
+            $measurement = (Get-Content $normalReport -Raw).Trim()
+            if ($measurement -cnotmatch "^GENERALIZED_NORMAL measured_rad=[0-9.Ee+-]+ analytic_rad=[0-9.Ee+-]+$") { throw "Malformed generalized normal evidence" }
+            Write-Host $measurement
+            foreach ($frame in @(0, 1, 2)) {
+              $report = Join-Path $evidence "generalized-trim-frame-$frame.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing generalized trim evidence for frame $frame" }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 4) { throw "Expected four generalized trim faces for frame $frame" }
+              foreach ($face in @(0, 1, 2, 3)) {
+                $boundary = if ($face -lt 2) { 10 } else { 8 }
+                $matching = @($records | Where-Object { $_ -cmatch "^GENERALIZED_TRIM_COVERAGE frame=$frame face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$boundary$" })
+                if ($matching.Count -ne 1) { throw "Missing or duplicate generalized trim face $face for frame $frame" }
+                Write-Host $matching[0]
+              }
+            }
+            $obliqueReport = Join-Path $evidence "oblique-step-reference.txt"
+            if (-not (Test-Path $obliqueReport -PathType Leaf)) { throw "Missing oblique STEP reference evidence" }
+            $measurement = (Get-Content $obliqueReport -Raw).Trim()
+            if ($measurement -cne "OBLIQUE_STEP_REFERENCE_PASS sha256=B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05 root=#98 faces=4 edges=6 vertices=4 radius_mm=50 height_mm=50") { throw "Malformed oblique STEP reference evidence" }
+            Write-Host $measurement
+            foreach ($explicit in @(0, 1)) {
+              $report = Join-Path $evidence "oblique-producer-$explicit.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing oblique producer evidence for profile $explicit" }
+              $triangles = if ($explicit -eq 0) { 632 } else { 1448 }
+              $measurement = (Get-Content $report -Raw).Trim()
+              if ($measurement -cnotmatch "^OBLIQUE_PRODUCER_PASS explicit=$explicit triangles=$triangles faces=4 radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ chord_mm=[0-9.Ee+-]+$") { throw "Malformed oblique producer evidence for profile $explicit" }
+              Write-Host $measurement
+            }
+            foreach ($explicit in @(0, 1)) {
+              $report = Join-Path $evidence "oblique-audit-$explicit.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent oblique audit evidence for $explicit" }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 5) { throw "Expected one binding and four face records" }
+              $triangles = if ($explicit -eq 0) { 632 } else { 1448 }
+              if ($records[0] -cnotmatch "^OBLIQUE_AUDIT_BINDING_PASS explicit=$explicit source_sha256=B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05 profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} triangles=$triangles below=0$") { throw "Malformed independent audit binding" }
+              Write-Host $records[0]
+              foreach ($face in @(0, 1, 2, 3)) {
+                $matching = @($records | Where-Object { $_ -cmatch "^OBLIQUE_AUDIT_FACE explicit=$explicit face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=[0-9]+$" })
+                if ($matching.Count -ne 1) { throw "Missing or duplicate independent oblique audit face $face" }
+                Write-Host $matching[0]
+              }
             }
             $parametricReport = Join-Path $evidence "parametric-circular-sections.txt"
             if (-not (Test-Path $parametricReport -PathType Leaf)) { throw "Missing parametric circular section evidence" }
@@ -414,7 +466,7 @@ jobs:
             if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
             $measurement = (Get-Content $sphereReport -Raw).Trim()
             if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 90/90"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 132/132"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -544,6 +596,19 @@ jobs:
           if sha(sphere_blob.replace(b"\n", b"\r\n")) != "3C9C1DA19858C6640C57EA9EBCC7F9536AD78EC32463063753D671953895CA15":
               raise SystemExit("Historical Windows T002 rejection bytes drifted.")
           print("T002_REVIEWED_SOURCE_AUDIT_PASS " + sha(sphere_blob))
+          # A02-V01: exact prototype source, still NOT admitted by legacy Viewer preview.
+          oblique = "desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step"
+          oblique_blob_id = git("rev-parse", "HEAD:" + oblique).decode().strip()
+          oblique_blob = git("cat-file", "blob", oblique_blob_id)
+          oblique_sha = "B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05"
+          if oblique_blob_id != "c5cc91e1e85b8a0af1de6a2a94f7ff474a1eda2b" or len(oblique_blob) != 9136 or sha(oblique_blob) != oblique_sha or b"\r" in oblique_blob:
+              raise SystemExit("Independent off-axis STEP reference bytes changed.")
+          oblique_attrs = git("check-attr", "text", "eol", "--", oblique).decode().splitlines()
+          if oblique_attrs != [oblique + ": text: unset", oblique + ": eol: unspecified"] or pathlib.Path(oblique).read_bytes() != oblique_blob:
+              raise SystemExit("Off-axis reference checkout must preserve exact bytes.")
+          if oblique_sha in preview:
+              raise SystemExit("Off-axis reference must not become a Viewer admission pin.")
+          print("OBLIQUE_TEST_REFERENCE_SOURCE_AUDIT_PASS " + oblique_sha)
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -575,7 +640,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder, sphere) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere, oblique) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -591,9 +656,9 @@ jobs:
               }
               fixture_inventory.append(row)
               print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
-          if len(fixture_inventory) != 20:
+          if len(fixture_inventory) != 21:
               raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
-          print("STEP_FIXTURE_INVENTORY_PASS 20/20")
+          print("STEP_FIXTURE_INVENTORY_PASS 21/21")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -621,6 +686,8 @@ jobs:
               "reviewed_sphere_pin": sphere_pin.group(1),
               "reviewed_sphere_blob_id": sphere_blob_id,
               "reviewed_sphere_checkout_sha256": sha(pathlib.Path(sphere).read_bytes()),
+              "test_only_oblique_blob_id": oblique_blob_id,
+              "test_only_oblique_checkout_sha256": sha(pathlib.Path(oblique).read_bytes()),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
@@ -1206,6 +1273,36 @@ jobs:
             'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
             if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate integration evidence: $marker" }
           }
+          # Exact S03 Worker evidence, independently audited again before publication.
+          # Run the original six-producer lifecycle sequence for each oblique profile.
+          $oblique = (Resolve-Path 'MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step').Path
+          $obliqueHash = 'B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'
+          if ((Get-FileHash $oblique -Algorithm SHA256).Hash -cne $obliqueHash) { throw 'Unexpected oblique STEP identity' }
+          $unreviewed = Join-Path $env:RUNNER_TEMP 'viewer-oblique-unreviewed.step'
+          [IO.File]::WriteAllBytes($unreviewed, [byte[]]([IO.File]::ReadAllBytes($oblique) + [byte]10))
+          $cases = @(
+            @{ Label='oblique-absent'; Triangles=632; Profile='40ABEBB650F3DAC193AA3C6C7C464E45DF4247F12379611F463CA63D7B747F79'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='CE1BF1508396924DEA1B1E281D7AEC82466BBF1DAD30130C1BB88CDFDCF8C5E4'; Below=0 },
+            @{ Label='oblique-explicit'; Triangles=1448; Profile='8D2AC29C117B36D16B9482ED27C3FED5CA8CC4B20CECDDE3562EEF67CA2D000A'; Content='685BA97D8B07CEACBAB329C3B36965F509E56777D7DF6B80C0F4BD700F5D57C5'; Binding='17B01F01C3703F1350998C3E9D8FDBCF823883ACF63C1D8B2DB531F0E9F0FCD9'; Below=0 },
+            @{ Label='oblique-below'; Triangles=632; Profile='EA9DAE8D5710A41F8DF521683FA66880560755F8E5E43B25D8F1B5F9B1E72F48'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='FD8D16A4545AE865E0D8F602EBC0C0E4B5A93FDDF0930AC36E6130D75228BFA3'; Below=1 }
+          )
+          foreach ($case in $cases) {
+            $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label | Tee-Object -FilePath $caseLog
+            if ($LASTEXITCODE -ne 0) { throw "Oblique Viewer Worker runtime failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $caseLog)
+            foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
+              'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$obliqueHash",
+              "VIEWER_V2_OBLIQUE_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content)",
+              'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
+              'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0',
+              'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
+              if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate oblique integration evidence: $marker" }
+            }
+            if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) below=$($case.Below) radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$" }).Count -ne 3) { throw "Missing independent pre-publication audit: $($case.Label)" }
+            foreach ($face in 0..3) {
+              if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_TRIM_PASS profile_sha256=$($case.Profile) face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=[0-9]+$" }).Count -ne 3) { throw "Missing oblique Viewer trim audit: $($case.Label) face=$face" }
+            }
+          }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }
@@ -1214,6 +1311,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mpc-viewer-worker-integration
-          path: ${{ runner.temp }}/viewer-worker-integration.log
+          path: ${{ runner.temp }}/viewer-worker-integration*.log
           if-no-files-found: warn
           retention-days: 30

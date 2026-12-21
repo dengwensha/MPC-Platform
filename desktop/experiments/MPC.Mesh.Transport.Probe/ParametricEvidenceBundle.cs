@@ -99,7 +99,8 @@ internal static class ParametricEvidenceBundle
         string? root=Environment.GetEnvironmentVariable("MPC_V2_EVIDENCE_DIR");
         if(!string.IsNullOrEmpty(root))
         {
-            Check(label is "absent" or "explicit" or "below","V2_EVIDENCE_LABEL");
+            Check(sphere?label is "absent" or "explicit":
+                label is "absent" or "explicit" or "below" or "oblique-absent" or "oblique-explicit" or "oblique-below","V2_EVIDENCE_LABEL");
             string path=Path.Combine(root,sphere?"sphere-"+label:label);
             Check(!Directory.Exists(path),"V2_EVIDENCE_EXISTS");
             Directory.CreateDirectory(path);
@@ -152,8 +153,9 @@ internal static class ParametricEvidenceBundle
             ??throw new InvalidDataException("V2_EVIDENCE_SOURCE");
         bool sphere=expected.Operation==3;
         Check(expected.Operation is 2 or 3,"V2_EVIDENCE_OPERATION");
-        Check(reference.Fingerprint==(sphere?StepMeshPreviewService.ReviewedSphereSourceFingerprint:
-            StepMeshPreviewService.ReviewedCylinderSourceFingerprint),"V2_EVIDENCE_SOURCE");
+        Check(sphere?reference.Fingerprint==StepMeshPreviewService.ReviewedSphereSourceFingerprint:
+            reference.Fingerprint==StepMeshPreviewService.ReviewedCylinderSourceFingerprint||
+            reference.Fingerprint==IndependentObliqueCylinderAudit.SourceHash,"V2_EVIDENCE_SOURCE");
         using var header=new MemoryStream(bundle.Result,false);
         using var payload=new MemoryStream(bundle.Payload,false);
         // Replay of successful bytes only: terminal/current flags are not historical claims.
