@@ -27,7 +27,7 @@ internal static partial class Program
         Case("segment-cap",cylinder,new(2,0.01,Math.PI/1800),0,3);
         Case("unsupported",prism,new(2,0.01),0,4);
         byte[] oblique=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","T003_OBLIQUE_R50.step"));
-        Require(Convert.ToHexString(SHA256.HashData(oblique))==IndependentObliqueCylinderAudit.SourceHash,"V2_OBLIQUE_SOURCE");
+        Require(ReviewedCylinderReferences.Find(Convert.ToHexString(SHA256.HashData(oblique)))?.Producer=="oriented","V2_OBLIQUE_SOURCE");
         Case("oblique-absent",oblique,new(2,0.01),632,0);
         Case("oblique-below",oblique,new(60,0.01),632,0);
         Case("oblique-explicit",oblique,new(2,0.01,Math.PI/360),1448,0);
@@ -100,7 +100,7 @@ internal static partial class Program
                     using var h=File.OpenRead(header);
                     using var p=File.OpenRead(payload);
                     var opaque=ParametricMeshEnvelopes.ReadResult(h,p,expected,0,true,true,false);
-                    bool isOblique=expected.SourceSha256==IndependentObliqueCylinderAudit.SourceHash;
+                    bool isOblique=ReviewedCylinderReferences.Find(expected.SourceSha256)?.Producer=="oriented";
                     // Caller-owned separate import of the exact staged bytes; never use the Worker's canonical GUIDs.
                     var caseReference=isOblique?
                         StepCanonicalGeometryPreviewService.ImportCaptured(source).Geometry??throw new InvalidOperationException("V2_OBLIQUE_REFERENCE"):

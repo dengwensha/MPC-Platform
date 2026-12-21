@@ -14,6 +14,9 @@ internal static class ReviewedCylinderReferences
         MeshPoint Origin,MeshPoint Axis,MeshPoint Seam,double RadiusMm,double HeightMm,
         IReadOnlyList<Face> Faces);
 
+    private static readonly Lazy<IReadOnlyDictionary<string,Reference>> Registry=new(LoadEmbedded);
+    internal static Reference? Find(string sourceSha256)=>Registry.Value.TryGetValue(sourceSha256,out var reference)?reference:null;
+
     internal static IReadOnlyDictionary<string,Reference> LoadEmbedded()
     {
         using var stream=typeof(ReviewedCylinderReferences).Assembly.GetManifestResourceStream(ResourceName)

@@ -214,7 +214,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
             IntegrationProgram.Require(decoded.Declaration.MaximumChordalDeviationMillimetres == plan.LocalChordBudgetMillimetres, "CHORD_PLAN");
             bool oblique = label != "legacy";
-            IntegrationProgram.Require(!oblique || reference.Fingerprint == IndependentObliqueCylinderAudit.SourceHash,
+            IntegrationProgram.Require(!oblique || ReviewedCylinderReferences.Find(reference.Fingerprint)?.Producer == "oriented",
                 "OBLIQUE_REFERENCE");
             _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference, reportTrim: oblique);
             IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "AUDITED_TRIANGLES");
@@ -242,7 +242,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         uiThread = Environment.CurrentManagedThreadId;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
         if (label != "legacy")
-            IntegrationProgram.Require(hash == IndependentObliqueCylinderAudit.SourceHash, "OBLIQUE_SOURCE");
+            IntegrationProgram.Require(ReviewedCylinderReferences.Find(hash)?.Producer == "oriented", "OBLIQUE_SOURCE");
         window.ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ViewerViewModel.State) && window.ViewModel.State == ViewerState.PreviewVisible)
