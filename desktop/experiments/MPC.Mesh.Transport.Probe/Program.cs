@@ -28,6 +28,7 @@ internal static partial class Program
         ParametricSpherePayloadAssertions.Verify(args[1]);
         if (args.Length == 3) ParametricCylinderPayloadAssertions.Verify(args[2]);
         ManagedLifecycleSmoke();
+        ActualWorkerFaultSmoke(args[0]);
         ManagedWorkerSmoke(args[0], args[1]);
         ParametricSphereWorkerSmoke(args[1],args[0]);
         if (args.Length == 3) ParametricManagedWorkerSmoke(args[2], args[0]);

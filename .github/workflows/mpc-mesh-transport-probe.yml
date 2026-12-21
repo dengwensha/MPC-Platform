@@ -55,6 +55,16 @@ jobs:
           New-Item -ItemType Directory -Path $destination | Out-Null
           Copy-Item (Join-Path $output '*') -Destination $destination -Recurse
           if (!(Test-Path (Join-Path $destination 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing staged worker apphost' }
+      - name: Build opt-in actual mesh Worker lifecycle fault executable
+        run: |
+          $destination = Join-Path (Resolve-Path './bin/Release/net10.0') 'mesh-fault-worker'
+          if (Test-Path $destination) { throw 'Mesh fault staging not fresh' }
+          dotnet build ../MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror -p:MpcLifecycleFaultProbe=true -o $destination
+          if ($LASTEXITCODE -ne 0) { throw 'Mesh lifecycle fault build failed' }
+          if (!(Test-Path (Join-Path $destination 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing mesh fault apphost' }
+          $normalDll = './bin/Release/net10.0/worker/MPC.Mesh.Worker.Probe.dll'
+          $faultDll = Join-Path $destination 'MPC.Mesh.Worker.Probe.dll'
+          if ((Get-FileHash $normalDll).Hash -ceq (Get-FileHash $faultDll).Hash) { throw 'Normal and fault assemblies unexpectedly identical' }
       - name: Stage existing B6 synthetic fault executable
         run: |
           dotnet build ../MPC.Supervisor.Qualification/Client/B6P3.Client.csproj -f net10.0 -c Release --warnaserror
@@ -69,11 +79,25 @@ jobs:
         run: |
           $fixtures = Join-Path $env:GITHUB_WORKSPACE 'tests/MPC.Tests/TestData/Step/Golden'
           $log = Join-Path $env:RUNNER_TEMP 'mesh-transport-format.log'
+          $env:DOTNET_DbgEnableMiniDump = '0'
           $env:MPC_V2_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 'mpc-v2-evidence'
           if (Test-Path $env:MPC_V2_EVIDENCE_DIR) { throw 'V2 evidence root not fresh' }
           dotnet ./bin/Release/net10.0/MPC.Mesh.Transport.Probe.dll (Join-Path $fixtures 'T001_PRISM.step') (Join-Path $fixtures 'T002_SPHERE.step') (Join-Path $fixtures 'T003_CYLINDER.step') | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'Transport format probe failed' }
           $lines = @(Get-Content -LiteralPath $log)
+          foreach ($marker in @(
+            'MESH_ACTUAL_FAULT_ISOLATION_PASS normal_type=0 test_type=1 normal_mode_denied=1',
+            'MESH_ACTUAL_WORKER_BUSY_PASS launched=0 unpublished=1',
+            'MESH_ACTUAL_WORKER_BREAKAWAY_PASS case=crash error=5',
+            'MESH_ACTUAL_WORKER_BREAKAWAY_PASS case=timeout error=5',
+            'MESH_ACTUAL_WORKER_RECOVERY_PASS case=crash triangles=12 terminal=1 readmission=1',
+            'MESH_ACTUAL_WORKER_RECOVERY_PASS case=timeout triangles=12 terminal=1 readmission=1',
+            'MESH_ACTUAL_WORKER_FAULT_MATRIX_PASS crash=1 timeout=1 escape_denied=2 busy=1 recovery=2'
+          )) {
+            if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate actual fault evidence: $marker" }
+          }
+          if (@($lines | Where-Object { $_ -match '^MESH_ACTUAL_WORKER_CRASH_PASS exit=[1-9][0-9]* active=[1-9][0-9]* terminal=1 unpublished=1 readmission=1$' }).Count -ne 1) { throw 'Missing actual crash terminal proof' }
+          if (@($lines | Where-Object { $_ -match '^MESH_ACTUAL_WORKER_TIMEOUT_PASS elapsed_ms=[1-9][0-9]* active=[1-9][0-9]* terminal=1 unpublished=1 readmission=1$' }).Count -ne 1) { throw 'Missing actual timeout terminal proof' }
           if (@($lines | Where-Object { $_ -like '*"result":"MESH_TRANSPORT_FORMAT_SAMPLE_PASS"*' }).Count -ne 2 -or $lines -notcontains 'MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4') { throw 'Expected format evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_TRANSPORT_REJECTION_PASS *' }).Count -ne 22 -or @($lines | Where-Object { $_ -eq 'MESH_TRANSPORT_BOUNDED_READER_PASS positive=2 negative=22' }).Count -ne 1) { throw 'Expected bounded reader evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_RESULT_REJECTION_PASS *' }).Count -ne 25 -or @($lines | Where-Object { $_ -eq 'MESH_RESULT_ENVELOPE_PASS positive=3 negative=25' }).Count -ne 1) { throw 'Expected result envelope evidence missing' }

@@ -6,6 +6,12 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(MpcLifecycleFaultProbe)' == 'true'">
+    <DefineConstants>$(DefineConstants);MPC_LIFECYCLE_FAULT_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MpcLifecycleFaultProbe)' != 'true'">
+    <Compile Remove="WorkerLifecycleFaultProbe.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
