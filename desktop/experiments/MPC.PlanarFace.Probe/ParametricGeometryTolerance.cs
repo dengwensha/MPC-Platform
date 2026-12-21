@@ -22,6 +22,13 @@ public sealed class ParametricGeometryTolerance
         MaximumFacetNormalDeviationRadians=maximumFacetNormalDeviationRadians;
     }
 
+    // Bridge from the versioned headless request; retain legacy constructor and diagnostics.
+    public ParametricGeometryTolerance(MPC.Mesh.Contract.ParametricMeshProfile profile)
+        : this((profile ?? throw new ArgumentNullException(nameof(profile))).MinimumMachinableRadiusMillimetres,
+            profile.MaximumChordDeviationMillimetres,profile.MaximumFacetNormalDeviationRadians)
+    {
+    }
+
     public CircularSectionTolerance PlanCircularSection(double actualRadiusMillimetres)
     {
         Require(Positive(actualRadiusMillimetres),"TOLERANCE_ACTUAL_RADIUS");
