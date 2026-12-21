@@ -16,7 +16,7 @@ internal static class WorkerProgram
             if (!Environment.Is64BitProcess || !OperatingSystem.IsWindows()) return 4;
             var input = MeshRequestStaging.Read(directory);
             // Explicit test-only CLI modes; never selected by STEP content.
-            if (args.Length == 2) return WorkerMemoryFaultProbe.Run(args[1]);
+            if (args.Length == 2) return WorkerMemoryFaultProbe.Run(args[1], directory);
             using var source = new MemoryStream(input.SourceBytes, writable: false);
             var result = StepMeshPreviewService.CreateViewerFromStream(source);
             byte[]? payload = null;

@@ -97,6 +97,7 @@ internal static partial class Program
                 if (exit != 0)
                 {
                     Require(!File.Exists(header) && !File.Exists(body), "WORKER_FAILED_PUBLICATION");
+                    if (mode == "--probe-native-commit") VerifyNativeAccounting(dir, exit);
                 }
                 else
                 {
@@ -132,11 +133,39 @@ internal static partial class Program
                 if (cleanupAllowed)
                 {
                     foreach (string name in new[] { MeshRequestStaging.HeaderName, MeshRequestStaging.SourceName,
-                        ResultName, PayloadName }) File.Delete(Path.Combine(dir, name));
+                        ResultName, PayloadName, "native-commit-accounting.txt" }) File.Delete(Path.Combine(dir, name));
                     Directory.Delete(dir);
                     Require(!Directory.Exists(dir), "WORKER_STAGING_LEAK");
                 }
             }
         }
     }
+
+    // Only the trusted fault harness reads this separate diagnostic, after terminal proof.
+    private static void VerifyNativeAccounting(string directory, uint exit)
+    {
+        var path = Path.Combine(directory, "native-commit-accounting.txt");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Require(stream.Length is > 0 and <= 512, "NATIVE_ACCOUNTING_SIZE");
+        using var reader = new StreamReader(stream);
+        string[] fields = reader.ReadToEnd().Split(',');
+        Require(fields.Length == 14, "NATIVE_ACCOUNTING_FIELDS");
+        var v = new ulong[fields.Length];
+        for (int i = 0; i < fields.Length; i++)
+            Require(ulong.TryParse(fields[i], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out v[i]), "NATIVE_ACCOUNTING_NUMBER");
+        ulong limit = WorkerMemoryPolicy.JobCommitLimitBytes;
+        Require(v[0] == exit && v[4] is 8 or 1455 or 1816, "NATIVE_ACCOUNTING_DENIAL");
+        Require(v[1] > 0 && v[2] > 0 && v[5] > 0 && v[6] > 0 &&
+            v[3] >= Math.Max(v[1], v[2]) && v[7] >= Math.Max(v[5], v[6]), "NATIVE_ACCOUNTING_INVALID");
+        Console.WriteLine($"MESH_NATIVE_ACCOUNTING_SAMPLE direct_exit={v[0]} direct_before={v[1]} direct_after={v[2]} " +
+            $"direct_peak={v[3]} reserve_exit={v[4]} reserve_before={v[5]} reserve_after={v[6]} reserve_peak={v[7]} " +
+            $"before_state={v[8]} before_region={v[9]} after_state={v[10]} after_region={v[11]} " +
+            $"control_state={v[12]} control_region={v[13]} limit={limit}");
+        Require(v[1] < limit && v[2] < limit && v[5] < limit && v[6] < limit, "NATIVE_CURRENT_COMMIT_LIMIT");
+        Require(v[8] == 0x2000 && v[9] >= limit && v[10] == 0x2000 && v[11] >= limit &&
+            v[12] == 0x1000 && v[13] >= 4096 && v[13] < limit, "NATIVE_REGION_STATE");
+        Console.WriteLine("MESH_NATIVE_ACCOUNTING_PASS denied=2 current_below_limit=4 reserved_full=2 small_commit=1");
+    }
+
 }
