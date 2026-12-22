@@ -7,7 +7,11 @@ using MPC.StepMesh.Preview;
 // Failure is a nonzero process exit, optional bound diagnostic, and no success publication.
 internal static class ParametricWorkerProgram
 {
-    public static int Run(string directory)
+    public static int Run(string directory
+#if MPC_LIFECYCLE_FAULT_PROBE
+        , bool incorrectGeometry=false
+#endif
+        )
     {
         ParametricDiagnosticBinding? binding=null;
         bool reading=true;
@@ -35,6 +39,9 @@ internal static class ParametricWorkerProgram
             if(raw.Unit!=MeshLengthUnit.UnitlessSynthetic||raw.Provenance is not null)return Fail(directory,binding,ParametricDiagnosticCode.InternalFailure);
             var mesh=new MeshSnapshot(raw.Revision,MeshLengthUnit.Millimetre,raw.Frame,
                 raw.Positions.ToArray(),raw.TriangleIndices.ToArray(),raw.Normals.ToArray(),raw.FaceIndices.ToArray());
+#if MPC_LIFECYCLE_FAULT_PROBE
+            if(incorrectGeometry)mesh=WorkerGeometryFaultProbe.ExpandRadius(mesh,reviewed);
+#endif
             var reverse=reference.SourceFaces.ToDictionary(x=>x.Value.Id,x=>x.Key);
             var links=produced.Result.CanonicalFaceIds.Select((id,i)=>new StepMeshFaceLink(i,id,reverse[id])).ToArray();
             var declaration=new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
@@ -109,3 +116,25 @@ internal static class ParametricWorkerProgram
         return exit;
     }
 }
+
+#if MPC_LIFECYCLE_FAULT_PROBE
+// CI-only injection after accepted STEP and actual tessellation, before the
+// ordinary encoder computes payload/content hashes and inspection evidence.
+internal static class WorkerGeometryFaultProbe
+{
+    internal const string Mode="--probe-parametric-wrong-radius";
+    internal static MeshSnapshot ExpandRadius(MeshSnapshot mesh,ReviewedCylinderReferences.Reference reviewed)
+    {
+        if(reviewed.Producer!="oriented")throw new InvalidDataException("FAULT_GEOMETRY_SCOPE");
+        var o=reviewed.Origin;var n=reviewed.Axis;
+        var positions=mesh.Positions.Select(p=>
+        {
+            double x=p.X-o.X,y=p.Y-o.Y,z=p.Z-o.Z;
+            double h=x*n.X+y*n.Y+z*n.Z;
+            return new MeshPoint(p.X+0.02*(x-h*n.X),p.Y+0.02*(y-h*n.Y),p.Z+0.02*(z-h*n.Z));
+        }).ToArray();
+        return new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,positions,
+            mesh.TriangleIndices.ToArray(),mesh.Normals.ToArray(),mesh.FaceIndices.ToArray());
+    }
+}
+#endif

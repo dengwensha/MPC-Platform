@@ -1274,6 +1274,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Integration build failed' }
           dotnet build MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+          $faultOutput = Join-Path $env:RUNNER_TEMP 'viewer-geometry-fault-worker'
+          if (Test-Path $faultOutput) { throw 'Geometry fault staging not fresh' }
+          dotnet build MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror -p:MpcLifecycleFaultProbe=true -o $faultOutput
+          if ($LASTEXITCODE -ne 0) { throw 'Geometry fault Worker build failed' }
+          if (!(Test-Path (Join-Path $faultOutput 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing geometry fault Worker' }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency lock drift' }
       - name: Observe real v2 Worker publication and close drain
@@ -1306,18 +1311,31 @@ jobs:
             @{ Label='oblique-explicit'; Triangles=1448; Profile='8D2AC29C117B36D16B9482ED27C3FED5CA8CC4B20CECDDE3562EEF67CA2D000A'; Content='685BA97D8B07CEACBAB329C3B36965F509E56777D7DF6B80C0F4BD700F5D57C5'; Binding='17B01F01C3703F1350998C3E9D8FDBCF823883ACF63C1D8B2DB531F0E9F0FCD9'; Below=0 },
             @{ Label='oblique-below'; Triangles=632; Profile='EA9DAE8D5710A41F8DF521683FA66880560755F8E5E43B25D8F1B5F9B1E72F48'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='FD8D16A4545AE865E0D8F602EBC0C0E4B5A93FDDF0930AC36E6130D75228BFA3'; Below=1 }
           )
+          $faultWorker = Join-Path $env:RUNNER_TEMP 'viewer-geometry-fault-worker/MPC.Mesh.Worker.Probe.exe'
           foreach ($case in $cases) {
             $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-$($case.Label).log"
-            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label | Tee-Object -FilePath $caseLog
+            $extra = @()
+            $producers = 6
+            $rejected = 2
+            if ($case.Label -ceq 'oblique-absent') { $extra = @($faultWorker); $producers = 7; $rejected = 3 }
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label @extra | Tee-Object -FilePath $caseLog
             if ($LASTEXITCODE -ne 0) { throw "Oblique Viewer Worker runtime failed: $($case.Label)" }
             $records = @(Get-Content -LiteralPath $caseLog)
             foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
               'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$obliqueHash",
               "VIEWER_V2_OBLIQUE_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content)",
               'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
-              'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0',
-              'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
+              "VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=$producers outstanding=0",
+              "VIEWER_V2_WORKER_INTEGRATION_PASS producers=$producers stale=2 rejected=$rejected visible=1 close_drain=1")) {
               if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate oblique integration evidence: $marker" }
+            }
+            if ($case.Label -ceq 'oblique-absent') {
+              foreach ($marker in @('VIEWER_V2_GEOMETRY_FAULT_ISOLATION_PASS normal_type=0 test_type=1',
+                'VIEWER_V2_GEOMETRY_PUBLICATION_REJECT_PASS visible=0 triangles=0 published=0')) {
+                if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate fault evidence: $marker" }
+              }
+              $faultRecords = @($records | Where-Object { $_ -cmatch "^VIEWER_V2_GEOMETRY_AUDIT_REJECT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} worker_exit=0 transport_valid=1 inspection_valid=1 code=OBLIQUE_AUDIT_RADIAL$" })
+              if ($faultRecords.Count -ne 1 -or $faultRecords[0] -cmatch "content_sha256=$($case.Content) ") { throw 'Missing or unchanged geometry fault audit evidence' }
             }
             if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) below=$($case.Below) radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$" }).Count -ne 3) { throw "Missing independent pre-publication audit: $($case.Label)" }
             foreach ($face in 0..3) {
