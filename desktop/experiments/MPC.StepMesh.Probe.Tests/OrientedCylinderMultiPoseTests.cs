@@ -96,9 +96,9 @@ public sealed class OrientedCylinderMultiPoseTests
             {
                 var p=Assert.IsType<Plane3D>(face.Surface);
                 var o=new MeshPoint(p.Origin.X,p.Origin.Y,p.Origin.Z);
-                var normal=Oracle.PlaneNormal(new(p.Normal.X,p.Normal.Y,p.Normal.Z),face.Orientation==FaceOrientation.Forward);
+                var capNormal=Oracle.PlaneNormal(new(p.Normal.X,p.Normal.Y,p.Normal.Z),face.Orientation==FaceOrientation.Forward);
                 Near(0,Length(Sub(o,i==3?top:origin)));
-                Near(0,Oracle.CompareNormal(normal,Scale(N,i==3?1:-1)).AngleRadians,1e-10);
+                Near(0,Oracle.CompareNormal(capNormal,Scale(N,i==3?1:-1)).AngleRadians,1e-10);
                 Assert.Equal(2,face.OuterLoopUse.Loop.EdgeUses.Count);
             }
         }
