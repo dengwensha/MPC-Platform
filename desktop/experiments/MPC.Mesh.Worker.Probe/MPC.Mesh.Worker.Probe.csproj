@@ -22,6 +22,11 @@
     <Compile Include="../MPC.Mesh.Transport.Probe/MeshRequestStaging.cs" Link="MeshRequestStaging.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricMeshEnvelopes.cs" Link="ParametricMeshEnvelopes.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricCylinderPayload.cs" Link="ParametricCylinderPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ConicalMeshPayload.cs" Link="ConicalMeshPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedConicalReferences.cs" Link="ReviewedConicalReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cones.v1.json" LogicalName="MPC.ReviewedConicalReferences.v1.json" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedCylinderReferences.cs" Link="ReviewedCylinderReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cylinders.v1.json" LogicalName="MPC.ReviewedCylinderReferences.v1.json" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricWorkerStaging.cs" Link="ParametricWorkerStaging.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ParametricFailureEnvelope.cs" Link="ParametricFailureEnvelope.cs" />
   </ItemGroup>

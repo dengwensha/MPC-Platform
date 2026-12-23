@@ -22,6 +22,7 @@ on:
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
       - '.gitattributes'
+      - 'tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
@@ -356,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "132" -or $c.executed -ne "132" -or $c.passed -ne "132") { throw "Expected exactly 132 isolated mesh cases." }
+            if ($c.total -ne "206" -or $c.executed -ne "206" -or $c.passed -ne "206") { throw "Expected exactly 206 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -404,6 +405,22 @@ jobs:
                 Write-Host $matching[0]
               }
             }
+            foreach ($frame in @(0, 1, 2)) {
+              $report = Join-Path $evidence "generalized-sphere-trim-frame-$frame.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent sphere trim evidence for frame $frame" }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 2) { throw "Expected two hemisphere records for frame $frame" }
+              foreach ($face in @(0, 1)) {
+                $matching = @($records | Where-Object { $_ -cmatch "^GENERALIZED_SPHERE_TRIM frame=$frame face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=4$" })
+                if ($matching.Count -ne 1) { throw "Missing or duplicate sphere trim face $face for frame $frame" }
+                Write-Host $matching[0]
+              }
+            }
+            $coneReport = Join-Path $evidence "conical-step-reference.txt"
+            if (-not (Test-Path $coneReport -PathType Leaf)) { throw "Missing conical STEP reference evidence" }
+            $measurement = (Get-Content $coneReport -Raw).Trim()
+            if ($measurement -cne "CONICAL_STEP_REFERENCE_PASS sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 root=#1000 faces=5 edges=9 vertices=6 r0_mm=1 r1_mm=2 h0_mm=1 h1_mm=2 semi_deg=45") { throw "Malformed conical STEP reference evidence" }
+            Write-Host $measurement
             $obliqueReport = Join-Path $evidence "oblique-step-reference.txt"
             if (-not (Test-Path $obliqueReport -PathType Leaf)) { throw "Missing oblique STEP reference evidence" }
             $measurement = (Get-Content $obliqueReport -Raw).Trim()
@@ -466,7 +483,110 @@ jobs:
             if (-not (Test-Path $sphereReport -PathType Leaf)) { throw "Missing parametric sphere evidence" }
             $measurement = (Get-Content $sphereReport -Raw).Trim()
             if ($measurement -cnotmatch "^PARAMETRIC_SPHERE radius_mm=[0-9.Ee+-]+ local_chord_mm=[0-9.Ee+-]+ measured_chord_mm=[0-9.Ee+-]+ explicit_angle_rad=[0-9.Ee+-]+ measured_angle_rad=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ legacy_positions=[0-9]+ positions=[0-9]+ legacy_triangles=[0-9]+ triangles=[0-9]+ elapsed_ticks=[0-9]+ allocated_bytes=[0-9]+ stopwatch_frequency=[0-9]+$") { throw "Malformed sphere evidence" }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 132/132"
+            foreach ($pose in @(0,1)) {
+              foreach ($explicit in @(0,1)) {
+                $report = Join-Path $evidence "oriented-multipose-$pose-$explicit.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing oriented producer pose evidence." }
+                $triangles = if ($explicit -eq 1) { 1448 } else { 632 }
+                $record = (Get-Content $report -Raw).Trim()
+                if ($record -cnotmatch "^ORIENTED_MULTIPOSE_PASS pose=$pose explicit=$explicit triangles=$triangles source_sha256=[A-F0-9]{64} radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ chord_mm=[0-9.Ee+-]+$") { throw "Malformed oriented producer pose evidence." }
+                Write-Host $record
+              }
+            }
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-oracle-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical oracle evidence." }
+                $record = (Get-Content $report -Raw).Trim()
+                if ($record -cnotmatch "^CONICAL_WHOLE_TRIANGLE_PASS semi_deg=$semi pose=$pose analytic_sag_mm=[0-9.Ee+-]+ budget_mm=[0-9.Ee+-]+ lower_mm=[0-9.Ee+-]+ upper_mm=[0-9.Ee+-]+ cells=[0-9]+ interior_rejected=1$") { throw "Malformed conical oracle evidence." }
+                Write-Host $record
+              }
+            }
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-normal-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical normal certificate." }
+                $record = (Get-Content $report -Raw).Trim()
+                if ($record -cnotmatch "^CONICAL_NORMAL_CERTIFICATE_PASS semi_deg=$semi pose=$pose exact_min_dot=[0-9.Ee+-]+ certified_min_dot=[0-9.Ee+-]+ explicit_rad=[0-9.Ee+-]+ vertex_vector=[0-9.Ee+-]+ length_squared=[0-9.Ee+-]+ cells=[0-9]+ absent=1 tight_rejected=1$") { throw "Malformed conical normal certificate." }
+                Write-Host $record
+              }
+            }
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-trim-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical trim certificate." }
+                $records = @(Get-Content $report)
+                $segments = if (($semi -eq 45 -and $pose -eq 0) -or ($semi -eq 5 -and $pose -eq 1)) { 4 } else { 8 }
+                if ($records.Count -ne 5) { throw "Expected five conical trim face records." }
+                foreach ($face in 0..4) {
+                  $edges = if ($face -eq 0) { 2*$segments+2 } elseif ($face -le 2) { $segments+2 } else { 4 }
+                  $matched = @($records | Where-Object { $_ -cmatch "^CONICAL_TRIM_CERTIFICATE_PASS semi_deg=$semi pose=$pose segments=$segments face=$face chart_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$edges$" })
+                  if ($matched.Count -ne 1) { throw "Malformed conical trim face certificate." }
+                  Write-Host $matched[0]
+                }
+              }
+            }
+            foreach ($explicit in @(0,1)) {
+              $report = Join-Path $evidence "conical-producer-$explicit.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent conical producer evidence." }
+              $records = @(Get-Content $report)
+              if ($records.Count -ne 6) { throw "Expected conical producer summary and five trim records." }
+              if (-not ($records[0] -cmatch "^CONICAL_PRODUCER_PASS explicit=$explicit source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} segments=([1-9][0-9]*) triangles=([1-9][0-9]*) faces=5 lower_mm=[0-9.Ee+-]+ upper_mm=[0-9.Ee+-]+ min_facet_dot=[0-9.Ee+-]+ chord_mm=0\.025$")) { throw "Invalid conical producer summary." }
+              $segments = [int]$Matches[1]
+              if ($segments -gt 512 -or [int]$Matches[2] -ne 4*$segments+4) { throw "Invalid conical producer triangle count." }
+              $roles = @('#805','#801','#802','#803','#804')
+              Write-Host $records[0]
+              foreach ($role in 0..4) {
+                $edges = if ($role -eq 0) { 2*$segments+2 } elseif ($role -le 2) { $segments+2 } else { 4 }
+                if ($records[1+$role] -cnotmatch "^CONICAL_PRODUCER_TRIM_PASS role=$role source_face=$($roles[$role]) chart_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$edges$") { throw "Invalid conical producer trim evidence." }
+                Write-Host $records[1+$role]
+              }
+            }
+            $coneVariants = @(
+              @{semi=45; pose=1; sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'},
+              @{semi=5; pose=0; sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'},
+              @{semi=5; pose=1; sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'}
+            )
+            foreach ($variant in $coneVariants) {
+              $semi = $variant.semi; $pose = $variant.pose; $sha = $variant.sha
+              $report = Join-Path $evidence "conical-multipose-reference-$semi-$pose.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical variant reference." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_MULTIPOSE_REFERENCE_PASS semi_deg=$semi pose=$pose source_sha256=$sha faces=5 edges=9 vertices=6 r0_mm=[0-9.Ee+-]+ r1_mm=[0-9.Ee+-]+$") { throw "Malformed conical variant reference." }
+              Write-Host $record[0]
+              foreach ($explicit in @(0,1)) {
+                $report = Join-Path $evidence "conical-multipose-$semi-$pose-$explicit.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical variant producer evidence." }
+                $records = @(Get-Content $report)
+                if ($records.Count -ne 6) { throw "Expected variant summary and five trim records." }
+                $tight = if ($semi -eq 5 -and $explicit -eq 0) { 1 } else { 0 }
+                if (-not ($records[0] -cmatch "^CONICAL_MULTIPOSE_PRODUCER_PASS semi_deg=$semi pose=$pose explicit=$explicit source_sha256=$sha profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} segments=([1-9][0-9]*) triangles=([1-9][0-9]*) lower_mm=[0-9.Ee+-]+ upper_mm=[0-9.Ee+-]+ min_facet_dot=[0-9.Ee+-]+ tight_rejected=$tight$")) { throw "Malformed conical variant producer evidence." }
+                $segments = [int]$Matches[1]
+                if ($segments -gt 512 -or [int]$Matches[2] -ne 4*$segments+4) { throw "Invalid variant triangle count." }
+                $roles = @('#805','#801','#802','#803','#804')
+                Write-Host $records[0]
+                foreach ($role in 0..4) {
+                  $edges = if ($role -eq 0) { 2*$segments+2 } elseif ($role -le 2) { $segments+2 } else { 4 }
+                  if ($records[1+$role] -cnotmatch "^CONICAL_MULTIPOSE_TRIM_PASS role=$role source_face=$($roles[$role]) chart_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$edges$") { throw "Malformed conical variant trim record." }
+                  Write-Host $records[1+$role]
+                }
+              }
+            }
+            $parentCases = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; explicit=0; relation='NoneBelow'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; explicit=1; relation='NoneBelow'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; explicit=0; relation='PartBelow'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; explicit=1; relation='PartBelow'}
+            )
+            foreach ($case in $parentCases) {
+              $sha = $case.sha; $explicit = $case.explicit; $relation = $case.relation
+              $report = Join-Path $evidence "conical-parent-$sha.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical parent audit." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_PARENT_AUDIT_PASS source_sha256=$sha explicit=$explicit profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} radius_min_mm=[0-9.Ee+-]+ radius_max_mm=[0-9.Ee+-]+ relation=$relation threshold_mm=0\.1 faces=5 higher_all_below=1$") { throw "Malformed conical parent audit." }
+              Write-Host $record[0]
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 206/206"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -609,6 +729,41 @@ jobs:
           if oblique_sha in preview:
               raise SystemExit("Off-axis reference must not become a Viewer admission pin.")
           print("OBLIQUE_TEST_REFERENCE_SOURCE_AUDIT_PASS " + oblique_sha)
+          # A03-V02: exact conical reference only; no product/Viewer admission.
+          cone = "tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step"
+          cone_blob_id = git("rev-parse", "HEAD:" + cone).decode().strip()
+          cone_blob = git("cat-file", "blob", cone_blob_id)
+          cone_sha = "56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2"
+          if cone_blob_id != "06191758ce6f8cf2bff50f3471b901917595aa5d" or len(cone_blob) != 4005 or sha(cone_blob) != cone_sha or b"\r" in cone_blob:
+              raise SystemExit("Independent conical STEP reference bytes changed.")
+          cone_attrs = git("check-attr", "text", "eol", "--", cone).decode().splitlines()
+          if cone_attrs != [cone + ": text: unset", cone + ": eol: unspecified"] or pathlib.Path(cone).read_bytes() != cone_blob:
+              raise SystemExit("Conical reference checkout must preserve exact bytes.")
+          cone_reference = pathlib.Path("desktop/experiments/MPC.StepMesh.Probe.Tests/ConicalStepReferenceTests.cs").read_text(encoding="utf-8")
+          cone_pin = re.search(r'private const string Hash="([0-9A-F]{64})";', cone_reference)
+          if not cone_pin or cone_pin.group(1) != cone_sha or cone_sha in preview:
+              raise SystemExit("Conical reference must bind to test only, not a Viewer admission pin.")
+          print("CONICAL_TEST_REFERENCE_SOURCE_AUDIT_PASS " + cone_sha)
+          # A03-S04: three independently pinned test-only conical references.
+          cone_variants = [
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step", "917bebcf1c8a14ae2ffcf5ca47bb61e112308942", 5039, "71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937"),
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step", "6fadfd8122e0d60768a3830acb19a72d01506e5e", 4216, "00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0"),
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step", "6b47c8ea167851ea0dc1b0616de0c65349202048", 5046, "504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B"),
+          ]
+          cone_variant_test = pathlib.Path("desktop/experiments/MPC.StepMesh.Probe.Tests/ConicalMultiPoseTests.cs").read_text(encoding="utf-8")
+          cone_variant_evidence = []
+          for variant, expected_blob, expected_size, expected_sha in cone_variants:
+              variant_id = git("rev-parse", "HEAD:" + variant).decode().strip()
+              variant_raw = git("cat-file", "blob", variant_id)
+              variant_attrs = git("check-attr", "text", "eol", "--", variant).decode().splitlines()
+              if variant_id != expected_blob or len(variant_raw) != expected_size or sha(variant_raw) != expected_sha or b"\r" in variant_raw:
+                  raise SystemExit("Conical variant raw identity changed: " + variant)
+              if variant_attrs != [variant + ": text: unset", variant + ": eol: unspecified"] or pathlib.Path(variant).read_bytes() != variant_raw:
+                  raise SystemExit("Conical variant checkout identity changed: " + variant)
+              if f'"{pathlib.Path(variant).name}","{expected_sha}",{expected_size}' not in cone_variant_test or expected_sha in preview:
+                  raise SystemExit("Conical variant must bind to test only: " + variant)
+              cone_variant_evidence.append({"path": variant, "git_blob_id": variant_id, "checkout_sha256": expected_sha})
+              print("CONICAL_VARIANT_SOURCE_AUDIT_PASS " + expected_sha)
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -640,7 +795,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder, sphere, oblique) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere, oblique, cone) and path not in {v[0] for v in cone_variants} and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -656,9 +811,9 @@ jobs:
               }
               fixture_inventory.append(row)
               print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
-          if len(fixture_inventory) != 21:
+          if len(fixture_inventory) != 24:
               raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
-          print("STEP_FIXTURE_INVENTORY_PASS 21/21")
+          print("STEP_FIXTURE_INVENTORY_PASS 24/24")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -688,6 +843,9 @@ jobs:
               "reviewed_sphere_checkout_sha256": sha(pathlib.Path(sphere).read_bytes()),
               "test_only_oblique_blob_id": oblique_blob_id,
               "test_only_oblique_checkout_sha256": sha(pathlib.Path(oblique).read_bytes()),
+              "test_only_cone_blob_id": cone_blob_id,
+              "test_only_cone_checkout_sha256": sha(pathlib.Path(cone).read_bytes()),
+              "test_only_cone_variants": cone_variant_evidence,
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
@@ -1253,6 +1411,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Integration build failed' }
           dotnet build MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror
           if ($LASTEXITCODE -ne 0) { throw 'Worker build failed' }
+          $faultOutput = Join-Path $env:RUNNER_TEMP 'viewer-geometry-fault-worker'
+          if (Test-Path $faultOutput) { throw 'Geometry fault staging not fresh' }
+          dotnet build MPC.Mesh.Worker.Probe/MPC.Mesh.Worker.Probe.csproj -c Release --warnaserror -p:MpcLifecycleFaultProbe=true -o $faultOutput
+          if ($LASTEXITCODE -ne 0) { throw 'Geometry fault Worker build failed' }
+          if (!(Test-Path (Join-Path $faultOutput 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing geometry fault Worker' }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency lock drift' }
       - name: Observe real v2 Worker publication and close drain
@@ -1285,27 +1448,144 @@ jobs:
             @{ Label='oblique-explicit'; Triangles=1448; Profile='8D2AC29C117B36D16B9482ED27C3FED5CA8CC4B20CECDDE3562EEF67CA2D000A'; Content='685BA97D8B07CEACBAB329C3B36965F509E56777D7DF6B80C0F4BD700F5D57C5'; Binding='17B01F01C3703F1350998C3E9D8FDBCF823883ACF63C1D8B2DB531F0E9F0FCD9'; Below=0 },
             @{ Label='oblique-below'; Triangles=632; Profile='EA9DAE8D5710A41F8DF521683FA66880560755F8E5E43B25D8F1B5F9B1E72F48'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1'; Binding='FD8D16A4545AE865E0D8F602EBC0C0E4B5A93FDDF0930AC36E6130D75228BFA3'; Below=1 }
           )
+          $faultWorker = Join-Path $env:RUNNER_TEMP 'viewer-geometry-fault-worker/MPC.Mesh.Worker.Probe.exe'
           foreach ($case in $cases) {
             $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-$($case.Label).log"
-            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label | Tee-Object -FilePath $caseLog
+            $extra = @()
+            $producers = 6
+            $rejected = 2
+            if ($case.Label -ceq 'oblique-absent') { $extra = @($faultWorker); $producers = 7; $rejected = 3 }
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $oblique $unreviewed $case.Label @extra | Tee-Object -FilePath $caseLog
             if ($LASTEXITCODE -ne 0) { throw "Oblique Viewer Worker runtime failed: $($case.Label)" }
             $records = @(Get-Content -LiteralPath $caseLog)
             foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
               'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$obliqueHash",
               "VIEWER_V2_OBLIQUE_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content)",
               'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
-              'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0',
-              'VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1')) {
+              "VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=$producers outstanding=0",
+              "VIEWER_V2_WORKER_INTEGRATION_PASS producers=$producers stale=2 rejected=$rejected visible=1 close_drain=1")) {
               if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate oblique integration evidence: $marker" }
+            }
+            if ($case.Label -ceq 'oblique-absent') {
+              foreach ($marker in @('VIEWER_V2_GEOMETRY_FAULT_ISOLATION_PASS normal_type=0 test_type=1',
+                'VIEWER_V2_GEOMETRY_PUBLICATION_REJECT_PASS visible=0 triangles=0 published=0')) {
+                if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate fault evidence: $marker" }
+              }
+              $faultRecords = @($records | Where-Object { $_ -cmatch "^VIEWER_V2_GEOMETRY_AUDIT_REJECT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} worker_exit=0 transport_valid=1 inspection_valid=1 code=OBLIQUE_AUDIT_RADIAL$" })
+              if ($faultRecords.Count -ne 1 -or $faultRecords[0] -cmatch "content_sha256=$($case.Content) ") { throw 'Missing or unchanged geometry fault audit evidence' }
             }
             if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$obliqueHash profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) below=$($case.Below) radial_mm=[0-9.Ee+-]+ plane_mm=[0-9.Ee+-]+ normal_rad=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+$" }).Count -ne 3) { throw "Missing independent pre-publication audit: $($case.Label)" }
             foreach ($face in 0..3) {
               if (@($records | Where-Object { $_ -cmatch "^MESH_V2_OBLIQUE_TRIM_PASS profile_sha256=$($case.Profile) face=$face projected_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=[0-9]+$" }).Count -ne 3) { throw "Missing oblique Viewer trim audit: $($case.Label) face=$face" }
             }
           }
+          # S06 exact-head normal Worker hashes, now re-audited and observed in the real Viewer.
+          $coneCases = @(
+            @{ Label='cone-45-z'; File='../../tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'; Triangles=36; Hash='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; Profile='F3DE29E651A35EE6E4E669392DE4223B564FB1B27BD9AAFC6A43AB6CA159B033'; Content='4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4'; Binding='8C6BD8D4872CB634B41F983DAEAD1A72C49DB694ED2A38B33F79CA570B5FC873'; Relation='NoneBelow' },
+            @{ Label='cone-45-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step'; Triangles=76; Hash='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; Profile='ECAEE633394E7225D8BDB565B2DA7F59618C9E3E986AC0BD63C6930B24F55940'; Content='8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA'; Binding='C1D42D2A38BF444C16141B26058F52CE65DA56DF4466A0B20B5445256EEC736B'; Relation='NoneBelow' },
+            @{ Label='cone-5-z'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step'; Triangles=24; Hash='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; Profile='F2DA0C53D671221EDBAE80B46A9B8AEAD346278FE5227243AD6FDFA1BE864B38'; Content='C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47'; Binding='6E28517B93E074D363655D45D0EE8ED2DE6BF4E1D2DDF2B400F6C793CE7DA9D4'; Relation='PartBelow' },
+            @{ Label='cone-5-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step'; Triangles=96; Hash='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; Profile='E38539AA2F3CB3304A5562A36D55A701B037E72010A58DDE1D650EE34A8404A5'; Content='9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A'; Binding='5A51686C368BA09079FF4239F2DD1C70991A0D31487B789FB7EAC6516BDB6208'; Relation='PartBelow' }
+          )
+          foreach ($case in $coneCases) {
+            $cone = (Resolve-Path $case.File).Path
+            if ((Get-FileHash $cone -Algorithm SHA256).Hash -cne $case.Hash) { throw 'Unexpected cone STEP identity' }
+            $unreviewedCone = Join-Path $env:RUNNER_TEMP "viewer-$($case.Label)-unreviewed.step"
+            [IO.File]::WriteAllBytes($unreviewedCone, [byte[]]([IO.File]::ReadAllBytes($cone) + [byte]10))
+            $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $cone $unreviewedCone $case.Label | Tee-Object -FilePath $caseLog
+            if ($LASTEXITCODE -ne 0) { throw "Cone Viewer runtime failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $caseLog)
+            foreach ($marker in @('VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1',
+              'VIEWER_V2_CANCEL_PASS stale=0', "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$($case.Hash)",
+              "VIEWER_CONE_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding)",
+              'VIEWER_V2_CORRUPT_REJECT_PASS visible=0',
+              'VIEWER_V2_GEOMETRY_PUBLICATION_REJECT_PASS visible=0 triangles=0 published=0',
+              'VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=7 outstanding=0',
+              'VIEWER_V2_WORKER_INTEGRATION_PASS producers=7 stale=2 rejected=3 visible=1 close_drain=1')) {
+              if (@($records | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Missing or duplicate cone Viewer evidence: $marker" }
+            }
+            $audit = "VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) relation=$($case.Relation) faces=5"
+            if (@($records | Where-Object { $_ -ceq $audit }).Count -ne 3) { throw "Missing cone parent audit: $($case.Label)" }
+            if (@($records | Where-Object { $_ -cmatch "^VIEWER_CONE_AUDIT_REJECT_PASS case=$($case.Label) transport_valid=1 mutated_parent_packet=1 code=CONE_AUDIT_[A-Z_]+$" }).Count -ne 1) { throw "Missing cone geometric reject: $($case.Label)" }
+          }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }
+      - name: Qualify PV03 manual entry and prepare internal hardware package
+        run: |
+          $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path
+          $integration = (Resolve-Path 'MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows').Path
+          $package = Join-Path $env:RUNNER_TEMP 'mpc-pv03-physical-validation'
+          if (Test-Path $package) { throw 'PV03 package directory is not fresh' }
+          $cases = @(
+            @{ Label='oblique-absent'; File='MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step'; Triangles=632; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1' },
+            @{ Label='cone-45-z'; File='../../tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'; Triangles=36; Content='4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4' },
+            @{ Label='cone-45-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step'; Triangles=76; Content='8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA' },
+            @{ Label='cone-5-z'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step'; Triangles=24; Content='C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47' },
+            @{ Label='cone-5-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step'; Triangles=96; Content='9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A' }
+          )
+          $null = New-Item -ItemType Directory -Path $package
+          $null = New-Item -ItemType Directory -Path (Join-Path $package 'fixtures'),(Join-Path $package 'worker'),(Join-Path $package 'integration')
+          Get-ChildItem -LiteralPath $integration -Force | Copy-Item -Destination (Join-Path $package 'integration') -Recurse
+          Get-ChildItem -LiteralPath (Split-Path -Parent $worker) -Force | Copy-Item -Destination (Join-Path $package 'worker') -Recurse
+          Copy-Item -LiteralPath '../../desktop/tools/Invoke-PV03.ps1' -Destination $package
+          foreach ($case in $cases) {
+            $source = (Resolve-Path $case.File).Path
+            $target = Join-Path (Join-Path $package 'fixtures') (Split-Path -Leaf $source)
+            Copy-Item -LiteralPath $source -Destination $target
+            $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $hash) { throw 'PV03 fixture copy mismatch' }
+            $negative = Join-Path $env:RUNNER_TEMP "pv03-$($case.Label)-unreviewed.step"
+            [IO.File]::WriteAllBytes($negative, [byte[]]([IO.File]::ReadAllBytes($source) + [byte]10))
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-pv03-$($case.Label).log"
+            dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') (Join-Path $package 'worker/MPC.Mesh.Worker.Probe.exe') $target $negative $case.Label --physical-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "PV03 manual entry runtime failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $log)
+            if (@($records | Where-Object { $_ -cmatch "^VIEWER_PV03_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a)$" }).Count -ne 1 -or
+                $records -notcontains "VIEWER_PV03_CLOSE_PASS case=$($case.Label) calls=1 cleanup=1 outstanding=0") { throw 'PV03 manual entry evidence missing' }
+            if (@($records | Where-Object { $_ -ceq 'VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6' }).Count -ne 1) { throw 'PV03 camera force evidence missing' }
+          }
+          $scriptTokens = $null
+          $scriptErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $package 'Invoke-PV03.ps1'), [ref]$scriptTokens, [ref]$scriptErrors)
+          if ($scriptErrors.Count -ne 0) { throw 'PV03 owner script parse failed' }
+          @'
+          MPC PV03 - INTERNAL PROTOTYPE / not an installer or product release
+          Windows x64 and installed .NET 10 Desktop Runtime only. No SDK, SOLIDWORKS, elevation, installation or repo checkout.
+          Download from this exact trusted CI run, verify artifact digest, extract to a fresh folder.
+          In PowerShell from that folder execute:
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-PV03.ps1 -ExpectedCandidate <exact PR head SHA>
+          The process-scoped execution-policy option does not alter system policy. Only use after validating trusted package origin.
+          Each automatic run verifies hardware mode; each manual run opens one fixture and waits for you to close the window.
+          Save a screenshot for each case in the printed evidence folder. Check orbit/pan/zoom, visible shape and no unexpected clipping.
+          Record visual PASS/FAIL per fixture, driver, GPU and any error. If multiple GPUs, note active device in Task Manager.
+          Close each window to continue. Keep original logs and manifest. Do not change driver/machine settings to obtain PASS.
+          No physical result is claimed by CI's auto-close test. No external distribution or product approval.
+          '@ | Set-Content -LiteralPath (Join-Path $package 'README.txt') -Encoding utf8
+          $checkout = (git rev-parse HEAD).Trim()
+          $files = @(Get-ChildItem -LiteralPath $package -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+            @{ path = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\','/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          })
+          [ordered]@{ schema=1; purpose='PV03 internal hardware validation only'; checkout_sha=$checkout; candidate_sha="${{ github.event.pull_request.head.sha }}"; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; files=$files } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding utf8
+          git diff --check
+          if ($LASTEXITCODE -ne 0 -or (git status --porcelain)) { throw 'PV03 package changed worktree' }
+          # Re-run the real packaged verifier in Windows PowerShell 5.1.
+          # Disposable negative copy; neither the upload nor repository is mutated.
+          $cultureLog = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pv03-culture.log'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File '../../desktop/tools/Test-PV03Package.ps1' -Package $package -ExpectedCandidate "${{ github.event.pull_request.head.sha }}" | Tee-Object -FilePath $cultureLog
+          if ($LASTEXITCODE -ne 0) { throw 'PV03 culture verification failed' }
+          $cultureLines = @(Get-Content -LiteralPath $cultureLog)
+          if (@($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_VERIFY_PASS *' }).Count -ne 2 -or
+              @($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_REJECTION_PASS *' }).Count -ne 7 -or
+              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127') { throw 'PV03 culture evidence missing' }
+          "PV03_PACKAGE_READY fixtures=5 files=$($files.Count) checkout=$checkout"
+      - name: Upload internal PV03 hardware package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-pv03-physical-validation-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mpc-pv03-physical-validation/
+          if-no-files-found: error
+          retention-days: 7
       - name: Preserve integration evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

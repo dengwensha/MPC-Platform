@@ -7,24 +7,26 @@ using MPC.StepMesh.Evidence;
 using MPC.Topology;
 using Oracle=MPC.StepMesh.Probe.Tests.IndependentGeometricDeviationOracle;
 
-// Test/parent-probe only. No producer call or admission. This exact candidate
-// is the V01 reference; source IDs are independently known, not inferred from mesh.
-internal static class IndependentObliqueCylinderAudit
+// Parent/test-only, reviewed finite cylinder family. The historical source
+// filename and evidence domain are retained for compatibility; the reference
+// values and dispatch now come from the embedded, independently reviewed registry.
+internal static class IndependentCylinderReferenceAudit
 {
-    internal const string SourceHash="B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05";
-    private const double R=50,H=50;
-    private static readonly MeshPoint O=new(11,-7,19),N=new(2d/3,2d/3,1d/3),U=new(2d/3,-1d/3,-2d/3);
-    private static MeshPoint Top=>new(O.X+H*N.X,O.Y+H*N.Y,O.Z+H*N.Z);
-    private static readonly string[] SourceIds={"#89","#101","#55","#10"};
 
     internal sealed record Evidence(string SourceSha256,string ProfileSha256,string ContentSha256,
         string BindingSha256,bool BelowSelectedMinimum,double Chord,double Radial,double Plane,
         double Normal,double Facet,IndependentTrimCoverage.FaceCoverage[] Coverage);
 
-    internal static Evidence Verify(StepCanonicalGeometryPreview reference,MeshSnapshot mesh,
+    internal static Evidence Verify(string expectedSourceSha256,StepCanonicalGeometryPreview reference,MeshSnapshot mesh,
         IReadOnlyList<string> sourceByOrdinal,ParametricMeshProfile profile,string claimedContentSha256)
     {
-        Check(reference.Fingerprint==SourceHash&&reference.Root=="#98"&&reference.SourceFaces.Count==4&&
+        var reviewed=ReviewedCylinderReferences.Find(expectedSourceSha256)
+            ??throw new InvalidDataException("OBLIQUE_AUDIT_REFERENCE");
+        double R=reviewed.RadiusMm,H=reviewed.HeightMm;
+        var O=reviewed.Origin;var N=reviewed.Axis;var U=reviewed.Seam;
+        var Top=new MeshPoint(O.X+H*N.X,O.Y+H*N.Y,O.Z+H*N.Z);
+        string[] SourceIds=reviewed.Faces.Select(f=>f.SourceId).ToArray();
+        Check(reference.Fingerprint==reviewed.SourceSha256&&reference.Root==reviewed.Root&&reference.SourceFaces.Count==4&&
             SourceIds.All(reference.SourceFaces.ContainsKey),"OBLIQUE_AUDIT_REFERENCE");
         Check(sourceByOrdinal.Count==4&&sourceByOrdinal.Distinct(StringComparer.Ordinal).Count()==4&&
             SourceIds.All(id=>sourceByOrdinal.Contains(id,StringComparer.Ordinal)),"OBLIQUE_AUDIT_ASSOCIATION");
@@ -36,10 +38,10 @@ internal static class IndependentObliqueCylinderAudit
 
         // Reconcile independently imported reference against the analytic
         // pose. Do not trust a producer radius, cap normal or axis claim.
-        foreach(string id in SourceIds)
+        foreach(var role in reviewed.Faces)
         {
-            var face=reference.SourceFaces[id];
-            if(id is "#89" or "#101")
+            var face=reference.SourceFaces[role.SourceId];
+            if(role.Role is "half0" or "half1")
             {
                 if(face.Surface is not Cylinder3D c)throw new InvalidDataException("OBLIQUE_AUDIT_REFERENCE");
                 double a=Oracle.CompareNormal(new(c.AxisDirection.X,c.AxisDirection.Y,c.AxisDirection.Z),N).AngleRadians;
@@ -53,8 +55,9 @@ internal static class IndependentObliqueCylinderAudit
                 if(face.Surface is not Plane3D p)throw new InvalidDataException("OBLIQUE_AUDIT_REFERENCE");
                 var center=new MeshPoint(p.Origin.X,p.Origin.Y,p.Origin.Z);
                 var normal=Oracle.PlaneNormal(new(p.Normal.X,p.Normal.Y,p.Normal.Z),face.Orientation==FaceOrientation.Forward);
-                Check(Length(Sub(center,id=="#10"?Top:O))<=1e-8&&
-                    Oracle.CompareNormal(normal,Oracle.PlaneNormal(N,id=="#10")).AngleRadians<=1e-10,"OBLIQUE_AUDIT_REFERENCE");
+                bool top=role.Role=="top";
+                Check(Length(Sub(center,top?Top:O))<=1e-8&&
+                    Oracle.CompareNormal(normal,Oracle.PlaneNormal(N,top)).AngleRadians<=1e-10,"OBLIQUE_AUDIT_REFERENCE");
             }
         }
         // Analytic tolerance reconciliation, not producer claims.
@@ -102,6 +105,9 @@ internal static class IndependentObliqueCylinderAudit
         var forTrim=new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,mesh.Positions.ToArray(),
             mesh.TriangleIndices.ToArray(),mesh.Normals.ToArray(),mapped);
         var coverage=IndependentTrimCoverage.VerifyAnalyticCylinder(forTrim,O,N,U,R,H,budget);
+        Check(coverage.Length==reviewed.Faces.Count&&coverage.Select((face,i)=>
+            Math.Abs(face.ExpectedArea-reviewed.Faces[i].AnalyticAreaMm2)<=1e-12*reviewed.Faces[i].AnalyticAreaMm2).All(x=>x),
+            "OBLIQUE_AUDIT_AREA");
         // Deterministic in-process evidence identity, not authentication,
         // transport schema, general shape equivalence or a product provenance tag.
         using var stream=new MemoryStream();

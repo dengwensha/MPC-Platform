@@ -57,7 +57,7 @@ public sealed class ObliqueCylinderProducerTests
             m.Positions.ToArray(),m.TriangleIndices.ToArray(),m.Normals.ToArray(),m.FaceIndices.ToArray());
         var profile=new ParametricMeshProfile(2,Chord,angleLimit);
         string content=StepMeshContentFingerprint.Compute(auditMesh);
-        var audit=IndependentObliqueCylinderAudit.Verify(independent,auditMesh,sourceByOrdinal,profile,content);
+        var audit=IndependentCylinderReferenceAudit.Verify(Hash,independent,auditMesh,sourceByOrdinal,profile,content);
         Near(budget,audit.Chord,1e-12);
         Assert.Equal(actual.Tolerance.BelowSelectedMachinableRadius,audit.BelowSelectedMinimum);
         Assert.Equal(4,audit.Coverage.Length);

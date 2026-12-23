@@ -144,14 +144,16 @@ internal static class ParametricCylinderPayloadAssertions
     internal static (double Radial,double Angle) Audit(DecodedParametricCylinder decoded,StepCanonicalGeometryPreview reference,bool reportTrim=false)
     {
         ParametricCylinderPayload.VerifyInspection(reference,decoded.Faces,decoded.Declaration.RequestedProfile,decoded.Inspection);
-        if(reference.Fingerprint==IndependentObliqueCylinderAudit.SourceHash)
+        var reviewed=ReviewedCylinderReferences.Find(reference.Fingerprint)
+            ??throw new InvalidDataException("OBLIQUE_AUDIT_REFERENCE");
+        if(reviewed.Producer=="oriented")
         {
             var profile=decoded.Declaration.RequestedProfile;
-            var audit=IndependentObliqueCylinderAudit.Verify(reference,decoded.Mesh,
+            var audit=IndependentCylinderReferenceAudit.Verify(reviewed.SourceSha256,reference,decoded.Mesh,
                 decoded.Faces.Select(f=>f.SourceFaceId).ToArray(),profile,decoded.MeshContentSha256);
             // Analytic 1-cos and stable sin-squared budgets may differ by roundoff.
             Require(Math.Abs(audit.Chord-decoded.Declaration.MaximumChordalDeviationMillimetres)<=1e-12);
-            Require(decoded.Inspection.Count(x=>x.ActualRadiusMillimetres==50&&
+            Require(decoded.Inspection.Count(x=>x.ActualRadiusMillimetres==reviewed.RadiusMm&&
                 x.BelowSelectedMachinableRadius==audit.BelowSelectedMinimum)==2&&
                 decoded.Inspection.Count(x=>x.ActualRadiusMillimetres is null&&!x.BelowSelectedMachinableRadius)==2);
             if(reportTrim)
@@ -194,6 +196,11 @@ internal static class ParametricCylinderPayloadAssertions
         }
         Require(curved==flat&&curved>0&&radial<=decoded.Declaration.MaximumChordalDeviationMillimetres);
         if(decoded.Declaration.RequestedProfile.MaximumFacetNormalDeviationRadians is double limit)Require(angle<=limit);
+        // Preserve all historical Z checks, diagnostics and reported metrics.
+        // Successful legacy payloads must ALSO satisfy the reviewed generic audit.
+        var qualified=IndependentCylinderReferenceAudit.Verify(reviewed.SourceSha256,reference,mesh,
+            decoded.Faces.Select(f=>f.SourceFaceId).ToArray(),decoded.Declaration.RequestedProfile,decoded.MeshContentSha256);
+        Require(Math.Abs(qualified.Chord-decoded.Declaration.MaximumChordalDeviationMillimetres)<=1e-12);
         return(radial,angle);
     }
 

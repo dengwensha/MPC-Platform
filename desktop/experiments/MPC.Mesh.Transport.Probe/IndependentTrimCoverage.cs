@@ -32,7 +32,7 @@ internal static class IndependentTrimCoverage
             var q=Local(p);double rr=Math.Sqrt(q.X*q.X+q.Y*q.Y);
             bool valid=Family switch
             {
-                Kind.Sphere=>Math.Abs(Length(q)-Radius)<=Eps&&Sign*q.Z>=-Eps,
+                Kind.Sphere=>Math.Abs(Length(q)-Radius)<=Eps&&Sign*Dot(q,U)>=-Eps,
                 Kind.Side=>Math.Abs(rr-Radius)<=Eps&&Dot(q,V)>=-Eps&&p.Z>=Low-Eps&&p.Z<=High+Eps,
                 _=>rr<=Radius+Eps&&Math.Abs(q.Z)<=Eps
             };
@@ -62,7 +62,7 @@ internal static class IndependentTrimCoverage
             bool circle=false;
             if(Family==Kind.Sphere)
             {
-                Check(Math.Abs(x.Z)<=Eps&&Math.Abs(y.Z)<=Eps,"V2_TRIM_BOUNDARY");circle=true;
+                Check(Math.Abs(Dot(x,U))<=Eps&&Math.Abs(Dot(y,U))<=Eps,"V2_TRIM_BOUNDARY");circle=true;
             }
             else if(Family==Kind.Cap)
             {
@@ -79,9 +79,20 @@ internal static class IndependentTrimCoverage
             {
                 // Both endpoints are on the same circle. The chord midpoint
                 // is the minimum radial distance along the segment.
-                double mx=(x.X+y.X)/2,my=(x.Y+y.Y)/2;
-                Check(Radius-Math.Sqrt(mx*mx+my*my)<=chord+Eps&&x.X*y.X+x.Y*y.Y> -Radius*Radius+Eps,
-                    "V2_TRIM_BOUNDARY_CHORD");
+                if(Family==Kind.Sphere)
+                {
+                    // Project to the independently known equator plane. Using
+                    // the axis projection avoids a world-Z chart assumption.
+                    x=Sub(x,Scale(U,Dot(x,U)));y=Sub(y,Scale(U,Dot(y,U)));
+                    Check(Radius-Length(Scale(Add(x,y),0.5))<=chord+Eps&&Dot(x,y)>-Radius*Radius+Eps,
+                        "V2_TRIM_BOUNDARY_CHORD");
+                }
+                else
+                {
+                    double mx=(x.X+y.X)/2,my=(x.Y+y.Y)/2;
+                    Check(Radius-Math.Sqrt(mx*mx+my*my)<=chord+Eps&&x.X*y.X+x.Y*y.Y> -Radius*Radius+Eps,
+                        "V2_TRIM_BOUNDARY_CHORD");
+                }
             }
         }
     }
@@ -94,25 +105,32 @@ internal static class IndependentTrimCoverage
         if(sphere)
         {
             Check(links.Count==2,"V2_TRIM_SCOPE");
+            MeshPoint? center=null,axis=null;double radius=0;
             foreach(var link in links)
             {
                 var face=reference.SourceFaces[link.SourceFaceId];
                 if(face.Surface is not Sphere3D surface)throw new InvalidDataException("V2_TRIM_SCOPE");
                 Check(face.Orientation==FaceOrientation.Forward&&face.InnerLoopUses.Count==0,"V2_TRIM_SCOPE");
+                if(center is null){center=Point(surface.Center);radius=surface.Radius;}
+                Check(center.Value==Point(surface.Center)&&radius==surface.Radius,"V2_TRIM_SCOPE");
                 var loop=face.OuterLoopUse;
                 Check(loop.Loop.EdgeUses.Count==2,"V2_TRIM_SCOPE");
                 int pole=0;
                 foreach(var use in loop.Loop.EdgeUses)
                 {
                     if(use.Edge.Curve is not Circle3D c)throw new InvalidDataException("V2_TRIM_SCOPE");
+                    var normal=new MeshPoint(c.Normal.X,c.Normal.Y,c.Normal.Z);
                     Check(Point(c.Center)==Point(surface.Center)&&c.Radius==surface.Radius&&
-                        Math.Abs(c.Normal.X)<=Eps&&Math.Abs(c.Normal.Y)<=Eps&&Math.Abs(Math.Abs(c.Normal.Z)-1)<=Eps,
-                        "V2_TRIM_SCOPE");
-                    int sign=Math.Sign(c.Normal.Z)*(use.Direction==EdgeUseDirection.Forward?1:-1)*
+                        Math.Abs(Length(normal)-1)<=Eps,"V2_TRIM_SCOPE");
+                    axis??=Direction(normal);
+                    var n=axis.Value;
+                    Check(Length(Cross(normal,n))<=Eps,"V2_TRIM_SCOPE");
+                    int sign=Math.Sign(Dot(normal,n))*(use.Direction==EdgeUseDirection.Forward?1:-1)*
                         (loop.Direction==LoopUseDirection.Forward?1:-1);
                     Check(pole==0||pole==sign,"V2_TRIM_SCOPE");pole=sign;
                 }
-                result[link.Ordinal]=new(Kind.Sphere,Point(surface.Center),surface.Radius,0,0,default,default,pole);
+                var equator=axis??throw new InvalidDataException("V2_TRIM_SCOPE");
+                result[link.Ordinal]=new(Kind.Sphere,Point(surface.Center),surface.Radius,0,0,equator,default,pole);
             }
             Check(result[0].Sign+result[1].Sign==0,"V2_TRIM_SCOPE");
         }
@@ -206,6 +224,24 @@ internal static class IndependentTrimCoverage
         return VerifyTrims(mesh,trims,chord,Local,f=>f.ToString(System.Globalization.CultureInfo.InvariantCulture),false);
     }
 
+    // Independent analytic two-hemisphere coverage, not full facet/chord
+    // supporting-surface qualification and not a STEP admission change.
+    // Axis is the reference equator normal; ordinals 0/1 are positive/negative.
+    internal static FaceCoverage[] VerifyAnalyticSphere(MeshSnapshot mesh,MeshPoint center,
+        MeshPoint axis,double radius,double chord)
+    {
+        Check(mesh.Unit==MeshLengthUnit.Millimetre&&mesh.Frame==MeshCoordinateFrame.RightHandedZUp&&
+            mesh.FaceIndices.Count==mesh.TriangleCount&&Bounded(center)&&
+            mesh.Positions.All(Bounded)&&double.IsFinite(radius)&&radius>Eps&&radius<=1e6&&
+            double.IsFinite(chord)&&chord>=0&&chord<radius,"V2_TRIM_SCOPE");
+        var n=Direction(axis);
+        Trim[] trims={
+            new(Kind.Sphere,center,radius,0,0,n,default,1),
+            new(Kind.Sphere,center,radius,0,0,n,default,-1)
+        };
+        return VerifyTrims(mesh,trims,chord,p=>p,f=>f.ToString(System.Globalization.CultureInfo.InvariantCulture),false);
+    }
+
     private static bool Bounded(MeshPoint p)=>Math.Abs(p.X)<=1e6&&Math.Abs(p.Y)<=1e6&&Math.Abs(p.Z)<=1e6;
     private static MeshPoint Direction(MeshPoint p)
     {
@@ -272,7 +308,8 @@ internal static class IndependentTrimCoverage
                 if(t.Family!=Kind.Side)
                 {
                     var a=t.Local(points[at]);var c=t.Local(points[next]);
-                    double step=Math.Atan2(t.Sign*Cross(a,c).Z,Dot(a,c));
+                    double orientedCross=t.Family==Kind.Sphere?Dot(Cross(a,c),t.U):Cross(a,c).Z;
+                    double step=Math.Atan2(t.Sign*orientedCross,Dot(a,c));
                     Check(step>0&&step<Math.PI,"V2_TRIM_BOUNDARY");turn+=step;
                 }
                 at=next;
@@ -292,6 +329,7 @@ internal static class IndependentTrimCoverage
     private static void Check(bool ok,string code){if(!ok)throw new InvalidDataException(code);}
     private static MeshPoint Point(Point3D p)=>new(p.X,p.Y,p.Z);
     private static MeshPoint Add(MeshPoint a,MeshPoint b)=>new(a.X+b.X,a.Y+b.Y,a.Z+b.Z);
+    private static MeshPoint Scale(MeshPoint a,double k)=>new(a.X*k,a.Y*k,a.Z*k);
     private static MeshPoint Sub(MeshPoint a,MeshPoint b)=>new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
     private static double Dot(MeshPoint a,MeshPoint b)=>a.X*b.X+a.Y*b.Y+a.Z*b.Z;
     private static MeshPoint Cross(MeshPoint a,MeshPoint b)=>new(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X);

@@ -22,7 +22,12 @@ namespace MPC.Viewer;
 // The application owns the effects manager and viewport. This window owns
 // their presentation and one reusable mesh slot, not the input geometry.
 internal sealed record ViewerLoadResult(MeshSnapshot? Mesh, string? SourceFingerprint, string? DiagnosticCode,
-    ParametricMeshProvenance? ParametricDeclaration = null);
+    ParametricMeshProvenance? ParametricDeclaration = null, ConicalViewerAdmission? ConicalAdmission = null);
+
+// In-process handoff of independently audited mesh instance. Not a wire
+// provenance or authentication claim. Only the probe supplies this path.
+internal sealed record ConicalViewerAdmission(MeshSnapshot Mesh, string SourceSha256,
+    ParametricMeshProfile Profile, string ContentSha256, string BindingSha256);
 
 internal sealed class ViewerWindow : Window
 {
@@ -54,6 +59,10 @@ internal sealed class ViewerWindow : Window
     {
         this.viewport = viewport;
         this.readStep = reader;
+        // CAD interaction: no residual orbit/pan/zoom motion after input release.
+        // Keep native gestures, the camera projection and all mesh paths unchanged.
+        viewport.IsInertiaEnabled = false;
+        viewport.InfiniteSpin = false;
         Title = "MPC Viewer — Prototype";
         Width = 1000;
         Height = 680;
@@ -121,13 +130,19 @@ internal sealed class ViewerWindow : Window
     }
 
     internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null,
-        ParametricMeshProvenance? parametricDeclaration = null)
+        ParametricMeshProvenance? parametricDeclaration = null, ConicalViewerAdmission? conicalAdmission = null)
     {
         Dispatcher.VerifyAccess();
         ClearMesh();
-        var geometry = parametricDeclaration is null
-            ? NeutralMeshAdapter.Convert(snapshot, out _)
-            : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
+        if (conicalAdmission is not null &&
+            (parametricDeclaration is not null || !ReferenceEquals(snapshot, conicalAdmission.Mesh) ||
+             sourceFingerprint != conicalAdmission.SourceSha256))
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        var geometry = conicalAdmission is not null
+            ? NeutralMeshAdapter.ConvertAuditedCone(snapshot, conicalAdmission.Profile, out _)
+            : parametricDeclaration is null
+                ? NeutralMeshAdapter.Convert(snapshot, out _)
+                : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
         FitCamera(snapshot.Bounds);
         model.Geometry = geometry;
         model.IsRendering = true;
@@ -180,7 +195,7 @@ internal sealed class ViewerWindow : Window
                 return;
             request.Token.ThrowIfCancellationRequested();
             if (result.Mesh is { } mesh && result.SourceFingerprint is { } fingerprint && result.DiagnosticCode is null)
-                ShowMesh(mesh, fingerprint, result.ParametricDeclaration);
+                ShowMesh(mesh, fingerprint, result.ParametricDeclaration, result.ConicalAdmission);
             else
                 Reject(result.DiagnosticCode ?? "VIEWER_UNEXPECTED");
         }
