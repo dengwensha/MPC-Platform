@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "162" -or $c.executed -ne "162" -or $c.passed -ne "162") { throw "Expected exactly 162 isolated mesh cases." }
+            if ($c.total -ne "171" -or $c.executed -ne "171" -or $c.passed -ne "171") { throw "Expected exactly 171 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -496,7 +496,16 @@ jobs:
                 Write-Host $record
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 162/162"
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-normal-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical normal certificate." }
+                $record = (Get-Content $report -Raw).Trim()
+                if ($record -cnotmatch "^CONICAL_NORMAL_CERTIFICATE_PASS semi_deg=$semi pose=$pose exact_min_dot=[0-9.Ee+-]+ certified_min_dot=[0-9.Ee+-]+ explicit_rad=[0-9.Ee+-]+ vertex_vector=[0-9.Ee+-]+ length_squared=[0-9.Ee+-]+ cells=[0-9]+ absent=1 tight_rejected=1$") { throw "Malformed conical normal certificate." }
+                Write-Host $record
+              }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 171/171"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

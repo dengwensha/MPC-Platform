@@ -4,7 +4,7 @@ namespace MPC.StepMesh.Probe.Tests;
 
 // Independent positive-nappe supporting-surface proof. No producer, STEP,
 // trim, admission or normal oracle. Only Certified authorizes a chord claim.
-internal static class IndependentConicalDeviationOracle
+internal static partial class IndependentConicalDeviationOracle
 {
     internal enum Outcome { Certified, Violation, Inconclusive }
     internal readonly record struct Result(Outcome Status,int Cells,double Lower,double Upper);
