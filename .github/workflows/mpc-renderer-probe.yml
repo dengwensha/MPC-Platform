@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "190" -or $c.executed -ne "190" -or $c.passed -ne "190") { throw "Expected exactly 190 isolated mesh cases." }
+            if ($c.total -ne "199" -or $c.executed -ne "199" -or $c.passed -ne "199") { throw "Expected exactly 199 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -542,7 +542,37 @@ jobs:
                 Write-Host $records[1+$role]
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 190/190"
+            $coneVariants = @(
+              @{semi=45; pose=1; sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'},
+              @{semi=5; pose=0; sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'},
+              @{semi=5; pose=1; sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'}
+            )
+            foreach ($variant in $coneVariants) {
+              $semi = $variant.semi; $pose = $variant.pose; $sha = $variant.sha
+              $report = Join-Path $evidence "conical-multipose-reference-$semi-$pose.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical variant reference." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_MULTIPOSE_REFERENCE_PASS semi_deg=$semi pose=$pose source_sha256=$sha faces=5 edges=9 vertices=6 r0_mm=[0-9.Ee+-]+ r1_mm=[0-9.Ee+-]+$") { throw "Malformed conical variant reference." }
+              Write-Host $record[0]
+              foreach ($explicit in @(0,1)) {
+                $report = Join-Path $evidence "conical-multipose-$semi-$pose-$explicit.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical variant producer evidence." }
+                $records = @(Get-Content $report)
+                if ($records.Count -ne 6) { throw "Expected variant summary and five trim records." }
+                $tight = if ($semi -eq 5 -and $explicit -eq 0) { 1 } else { 0 }
+                if (-not ($records[0] -cmatch "^CONICAL_MULTIPOSE_PRODUCER_PASS semi_deg=$semi pose=$pose explicit=$explicit source_sha256=$sha profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} segments=([1-9][0-9]*) triangles=([1-9][0-9]*) lower_mm=[0-9.Ee+-]+ upper_mm=[0-9.Ee+-]+ min_facet_dot=[0-9.Ee+-]+ tight_rejected=$tight$")) { throw "Malformed conical variant producer evidence." }
+                $segments = [int]$Matches[1]
+                if ($segments -gt 512 -or [int]$Matches[2] -ne 4*$segments+4) { throw "Invalid variant triangle count." }
+                $roles = @('#805','#801','#802','#803','#804')
+                Write-Host $records[0]
+                foreach ($role in 0..4) {
+                  $edges = if ($role -eq 0) { 2*$segments+2 } elseif ($role -le 2) { $segments+2 } else { 4 }
+                  if ($records[1+$role] -cnotmatch "^CONICAL_MULTIPOSE_TRIM_PASS role=$role source_face=$($roles[$role]) chart_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$edges$") { throw "Malformed conical variant trim record." }
+                  Write-Host $records[1+$role]
+                }
+              }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 199/199"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -700,6 +730,26 @@ jobs:
           if not cone_pin or cone_pin.group(1) != cone_sha or cone_sha in preview:
               raise SystemExit("Conical reference must bind to test only, not a Viewer admission pin.")
           print("CONICAL_TEST_REFERENCE_SOURCE_AUDIT_PASS " + cone_sha)
+          # A03-S04: three independently pinned test-only conical references.
+          cone_variants = [
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step", "917bebcf1c8a14ae2ffcf5ca47bb61e112308942", 5039, "71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937"),
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step", "6fadfd8122e0d60768a3830acb19a72d01506e5e", 4216, "00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0"),
+              ("desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step", "6b47c8ea167851ea0dc1b0616de0c65349202048", 5046, "504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B"),
+          ]
+          cone_variant_test = pathlib.Path("desktop/experiments/MPC.StepMesh.Probe.Tests/ConicalMultiPoseTests.cs").read_text(encoding="utf-8")
+          cone_variant_evidence = []
+          for variant, expected_blob, expected_size, expected_sha in cone_variants:
+              variant_id = git("rev-parse", "HEAD:" + variant).decode().strip()
+              variant_raw = git("cat-file", "blob", variant_id)
+              variant_attrs = git("check-attr", "text", "eol", "--", variant).decode().splitlines()
+              if variant_id != expected_blob or len(variant_raw) != expected_size or sha(variant_raw) != expected_sha or b"\r" in variant_raw:
+                  raise SystemExit("Conical variant raw identity changed: " + variant)
+              if variant_attrs != [variant + ": text: unset", variant + ": eol: unspecified"] or pathlib.Path(variant).read_bytes() != variant_raw:
+                  raise SystemExit("Conical variant checkout identity changed: " + variant)
+              if f'"{pathlib.Path(variant).name}","{expected_sha}",{expected_size}' not in cone_variant_test or expected_sha in preview:
+                  raise SystemExit("Conical variant must bind to test only: " + variant)
+              cone_variant_evidence.append({"path": variant, "git_blob_id": variant_id, "checkout_sha256": expected_sha})
+              print("CONICAL_VARIANT_SOURCE_AUDIT_PASS " + expected_sha)
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -731,7 +781,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder, sphere, oblique, cone) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere, oblique, cone) and path not in {v[0] for v in cone_variants} and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -747,9 +797,9 @@ jobs:
               }
               fixture_inventory.append(row)
               print("STEP_FIXTURE_FINGERPRINT " + json.dumps(row, sort_keys=True))
-          if len(fixture_inventory) != 21:
+          if len(fixture_inventory) != 24:
               raise SystemExit("Reviewed DR-N01 fixture scope changed; re-audit inventory.")
-          print("STEP_FIXTURE_INVENTORY_PASS 21/21")
+          print("STEP_FIXTURE_INVENTORY_PASS 24/24")
           references = subprocess.run(["git", "grep", "-il", "-e", "T001_PRISM", "-e", pin.group(1), "--", "*.cs", "*.json", "*.yml", "*.md"],
                                       capture_output=True, check=False)
           if references.returncode not in (0, 1):
@@ -781,6 +831,7 @@ jobs:
               "test_only_oblique_checkout_sha256": sha(pathlib.Path(oblique).read_bytes()),
               "test_only_cone_blob_id": cone_blob_id,
               "test_only_cone_checkout_sha256": sha(pathlib.Path(cone).read_bytes()),
+              "test_only_cone_variants": cone_variant_evidence,
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,
