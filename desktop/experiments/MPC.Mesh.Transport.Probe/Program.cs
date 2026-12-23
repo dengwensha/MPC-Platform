@@ -32,6 +32,7 @@ internal static partial class Program
         ManagedWorkerSmoke(args[0], args[1]);
         ParametricSphereWorkerSmoke(args[1],args[0]);
         if (args.Length == 3) ParametricManagedWorkerSmoke(args[2], args[0]);
+        ConicalWorkerAdmissionSmoke();
         Console.WriteLine("MESH_TRANSPORT_FORMAT_PROBE_PASS fixtures=2 encodings=2 comparisons=4");
         return 0;
     }

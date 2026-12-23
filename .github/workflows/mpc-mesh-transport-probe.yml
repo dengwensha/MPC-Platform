@@ -16,6 +16,8 @@ on:
       - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step'
+      - 'tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'
+      - '.gitattributes'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs'
       - '.github/workflows/mpc-mesh-transport-probe.yml'
 permissions:
@@ -127,6 +129,11 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_DIAGNOSTIC_PASS *' }).Count -ne 14) { throw 'Expected exact Worker diagnostic count' }
           foreach ($case in $diagnostics) {
             if (@($lines | Where-Object { $_ -eq "MESH_V2_WORKER_DIAGNOSTIC_PASS $case" }).Count -ne 1) { throw "Expected Worker diagnostic missing: $case" }
+          }
+          if (@($lines | Where-Object { $_ -clike 'MESH_V2_CONICAL_ADMISSION_REJECT_PASS *' }).Count -ne 2) { throw 'Expected two real conical admission refusals' }
+          foreach ($operation in @(2,3)) {
+            $record = "MESH_V2_CONICAL_ADMISSION_REJECT_PASS operation=$operation source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 exit=4 diagnostic=UnsupportedGeometry unpublished=1 terminal=1 readmission=1 cleanup=1"
+            if (@($lines | Where-Object { $_ -ceq $record }).Count -ne 1) { throw "Missing exact conical Worker refusal: $operation" }
           }
           if (@($lines | Where-Object { $_ -eq 'MESH_V2_WORKER_UNBOUND_PASS case=malformed-header' }).Count -ne 1) { throw 'Expected unbound request evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_WORKER_CASE_PASS *' }).Count -ne 8 -or @($lines | Where-Object { $_ -eq 'MESH_V2_SPHERE_WORKER_PASS success=2 failed=6 terminal=8 cleanup=8 readmission=8' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_SPHERE_WORKER_EVIDENCE case=(absent|explicit) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(99224|117648) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 2) { throw 'Expected isolated sphere Worker evidence missing' }
