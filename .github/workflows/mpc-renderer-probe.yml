@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "199" -or $c.executed -ne "199" -or $c.passed -ne "199") { throw "Expected exactly 199 isolated mesh cases." }
+            if ($c.total -ne "206" -or $c.executed -ne "206" -or $c.passed -ne "206") { throw "Expected exactly 206 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -572,7 +572,21 @@ jobs:
                 }
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 199/199"
+            $parentCases = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; explicit=0; relation='NoneBelow'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; explicit=1; relation='NoneBelow'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; explicit=0; relation='PartBelow'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; explicit=1; relation='PartBelow'}
+            )
+            foreach ($case in $parentCases) {
+              $sha = $case.sha; $explicit = $case.explicit; $relation = $case.relation
+              $report = Join-Path $evidence "conical-parent-$sha.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical parent audit." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_PARENT_AUDIT_PASS source_sha256=$sha explicit=$explicit profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} radius_min_mm=[0-9.Ee+-]+ radius_max_mm=[0-9.Ee+-]+ relation=$relation threshold_mm=0\.1 faces=5 higher_all_below=1$") { throw "Malformed conical parent audit." }
+              Write-Host $record[0]
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 206/206"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

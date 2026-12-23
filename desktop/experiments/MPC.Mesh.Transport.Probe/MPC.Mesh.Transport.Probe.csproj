@@ -10,6 +10,10 @@
     <ProjectReference Include="../MPC.Supervisor.Qualification/Library/B6P3.Library.csproj" />
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
+    <EmbeddedResource Include="ReviewedReferences/cones.v1.json" LogicalName="MPC.ReviewedConicalReferences.v1.json" />
+    <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentConicalDeviationOracle.cs" Link="IndependentConicalDeviationOracle.cs" />
+    <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentConicalNormalOracle.cs" Link="IndependentConicalNormalOracle.cs" />
+    <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentConicalTrimOracle.cs" Link="IndependentConicalTrimOracle.cs" />
     <EmbeddedResource Include="ReviewedReferences/cylinders.v1.json" LogicalName="MPC.ReviewedCylinderReferences.v1.json" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
     <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs" Link="IndependentGeometricDeviationOracle.cs" />
