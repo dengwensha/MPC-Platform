@@ -14,6 +14,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/MPC.Application/MPC.Application.csproj" />
+    <None Include="../../../tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step"
+          Link="TestData/RU-QuarterCone.step" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestData/T003_OBLIQUE_R50.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
           Link="TestData/Step/Golden/T001_PRISM.step" CopyToOutputDirectory="PreserveNewest" />

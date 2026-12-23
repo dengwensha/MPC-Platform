@@ -22,6 +22,7 @@ on:
       - 'tests/MPC.Application.Tests/MPC.Application.Tests.csproj'
       - '.github/workflows/mpc-renderer-probe.yml'
       - '.gitattributes'
+      - 'tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step'
       - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
@@ -356,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "182" -or $c.executed -ne "182" -or $c.passed -ne "182") { throw "Expected exactly 182 isolated mesh cases." }
+            if ($c.total -ne "186" -or $c.executed -ne "186" -or $c.passed -ne "186") { throw "Expected exactly 186 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -415,6 +416,11 @@ jobs:
                 Write-Host $matching[0]
               }
             }
+            $coneReport = Join-Path $evidence "conical-step-reference.txt"
+            if (-not (Test-Path $coneReport -PathType Leaf)) { throw "Missing conical STEP reference evidence" }
+            $measurement = (Get-Content $coneReport -Raw).Trim()
+            if ($measurement -cne "CONICAL_STEP_REFERENCE_PASS sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 root=#1000 faces=5 edges=9 vertices=6 r0_mm=1 r1_mm=2 h0_mm=1 h1_mm=2 semi_deg=45") { throw "Malformed conical STEP reference evidence" }
+            Write-Host $measurement
             $obliqueReport = Join-Path $evidence "oblique-step-reference.txt"
             if (-not (Test-Path $obliqueReport -PathType Leaf)) { throw "Missing oblique STEP reference evidence" }
             $measurement = (Get-Content $obliqueReport -Raw).Trim()
@@ -520,7 +526,7 @@ jobs:
                 }
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 182/182"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 186/186"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
