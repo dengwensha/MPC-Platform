@@ -1,0 +1,11 @@
+# Preserve the exact reviewed STEP fixture bytes; do not affect other fixtures.
+tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step -text
+tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step -text
+tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step -text
+tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step -text
+tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step -text
+desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step -text
+tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step -text
+desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step -text
+desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step -text
+desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step -text

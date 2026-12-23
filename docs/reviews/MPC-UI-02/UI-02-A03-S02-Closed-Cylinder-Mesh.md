@@ -1,0 +1,10 @@
+# MPC-UI-02-A03-S02 — Bounded closed cylinder mesh (headless)
+2026-12-20 | NEW BUILD | BUILD JUSTIFIED
+
+Start fb7ca643ae600214bddff8dd77f1cdc7c58bf102; CI merge e2686adc01e333c92ebf325ddd838d5f6f738758 zero file differences; runs 50636601730 / 50636601710 8/8 jobs, 37/37 mesh, 2298/2298 full regression, Release 0 warnings. All three S01 sampler tests passed. T003 remains legacy reject; four shared sampled half-circles available.
+
+## Scope
+Same guarded canonical import, headless explicit cylinder path. Exact Z-aligned right cylinder only: two planar caps, two semicylinder surfaces, four canonical semicircle edges, two axial straight lines, four shared vertices, no holes; match axes, radii, elevations, outward normals, directed edge incidence. Each canonical arc sampled once (0.01 mm prototype tolerance). Cap fan and side strips reuse exact sample positions; require exact corresponding XY at both heights, reject twist or near-match rather than heal. Face-local normals, immutable neutral mesh and complete source face binding. Triangle winding, directed exact coordinate edge pairing, Euler characteristic, independent closed polygon area and signed volume check before publishing. No general trim inference, no Core/Worker/Viewer or dependency change; no product claim.
+
+## Acceptance
+T003 r=50 mm, h=50 mm, 158 segments per ring: 638 face-local positions, 318 unique positions, 632 triangles, 4 faces, 948 undirected mesh edges. Polygon area 31410.751719 mm² vs analytic 31415.926536; volume 392595.586582 mm³ vs analytic 392699.081699. Relative errors each <0.1%; side centroid deviation <=0.01 mm and prior per-chord proof retained. 39/39 isolated cases including negative prism/inconsistent radius/empty/cancel, repeat stable content hash; existing Viewer still rejects T003. Full regression unchanged. CI pending. No local or physical execution; #175 draft, #156/main unchanged, no merge. Next: controlled Viewer integration with preserved unsupported-curve negative fixture and resource baseline.

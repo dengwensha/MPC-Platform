@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MpcLifecycleFaultProbe)' == 'true'">
+    <DefineConstants>$(DefineConstants);MPC_LIFECYCLE_FAULT_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MpcLifecycleFaultProbe)' != 'true'">
+    <Compile Remove="WorkerLifecycleFaultProbe.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
+    <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
+    <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshPayloadWriter.cs" Link="MeshPayloadWriter.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/BoundedMeshPayload.cs" Link="BoundedMeshPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshResultEnvelope.cs" Link="MeshResultEnvelope.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/MeshRequestStaging.cs" Link="MeshRequestStaging.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricMeshEnvelopes.cs" Link="ParametricMeshEnvelopes.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricCylinderPayload.cs" Link="ParametricCylinderPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ConicalMeshPayload.cs" Link="ConicalMeshPayload.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedConicalReferences.cs" Link="ReviewedConicalReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cones.v1.json" LogicalName="MPC.ReviewedConicalReferences.v1.json" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedCylinderReferences.cs" Link="ReviewedCylinderReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cylinders.v1.json" LogicalName="MPC.ReviewedCylinderReferences.v1.json" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricWorkerStaging.cs" Link="ParametricWorkerStaging.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ParametricFailureEnvelope.cs" Link="ParametricFailureEnvelope.cs" />
+  </ItemGroup>
+</Project>

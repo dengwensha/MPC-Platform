@@ -1,0 +1,8 @@
+# MPC-UI-02-A03-S03-FIX01 — Bounded smooth normal adapter compatibility
+2026-12-20 | FIX | Prototype only
+
+Start cf28c80fe21cc973e1c47298338ef888fb7caef7; tested merge 3fc6e85cab096170190d124bad4ee296243aea6e has zero file differences. Full validation 50641454015 success; renderer 50641454002 failure (7/8 jobs). Step mesh 40/40 passes. Viewer job 156262348538 reports STEP_ADAPTER_FLOAT_WINDING after T001/T101/T103 frames and at the first T003 load.
+
+Root cause: shared NeutralMeshAdapter requires identical vertex normals and dot >= 0.999999 for mm triangles, incompatible with T003 radial normals (158 ring segments; half-angle pi/158, expected dot ~0.999802). Retain original strict dot for identical normals; allow differing unit vertex normals only if EACH dot with geometric float triangle normal >= 0.9995 (~1.81 degrees). Preserve all buffers, original winding, unit-normal and position-precision checks. No geometry or tolerance change in the producer, no normal regeneration, no broad admission change.
+
+Independent adapter probe checks exact supplied smooth buffers and five negatives: tilted identical normals, reversed second normal, excessive third-normal slope, reversed indices, invalid unit normal. Existing 1+6 general mm controls and synthetic controls unchanged. CI requires one explicit smooth pass marker. Same 40 isolated mesh tests and full regression; existing Viewer T003 632-triangle real-frame and other acceptance, rejection, cleanup and resource gates unchanged. CI pending; no physical or local execution. #175 draft only; #156 and main unchanged; no merge. Sphere work deferred until both workflows pass.

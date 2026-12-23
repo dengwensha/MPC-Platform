@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/MPC.Application/MPC.Application.csproj" />
+    <None Include="../../../tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step"
+          Link="TestData/RU-QuarterCone.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/RU-QuarterCone-45-Oblique.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/RU-QuarterCone-5-Z.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/RU-QuarterCone-5-Oblique.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/T003_OBLIQUE_R50.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
+          Link="TestData/Step/Golden/T001_PRISM.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step"
+          Link="TestData/Step/Golden/T002_SPHERE.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step"
+          Link="TestData/Step/Golden/T003_CYLINDER.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T101_BASIC_POCKET.step"
+          Link="TestData/Step/Golden/T101_BASIC_POCKET.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step"
+          Link="TestData/Step/Golden/T103_MULTIPLE_ISLANDS.step" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MPC.PlanarFace.Probe/PlanarFaceTessellator.cs"
+          Link="SourceAudit/PlanarFaceTessellator.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MPC.PlanarFace.Probe/PlanarSolidTessellator.cs"
+          Link="SourceAudit/PlanarSolidTessellator.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MPC.StepMesh.Preview/StepMeshPreviewService.cs"
+          Link="SourceAudit/StepMeshPreviewService.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../MPC.StepMesh.Preview/MPC.StepMesh.Preview.csproj" />
+    <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
+    <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentTrimCoverage.cs" Link="IndependentTrimCoverage.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedConicalReferences.cs" Link="ReviewedConicalReferences.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentConicalReferenceAudit.cs" Link="IndependentConicalReferenceAudit.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cones.v1.json" LogicalName="MPC.ReviewedConicalReferences.v1.json" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedCylinderReferences.cs" Link="ReviewedCylinderReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cylinders.v1.json" LogicalName="MPC.ReviewedCylinderReferences.v1.json" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/IndependentObliqueCylinderAudit.cs" Link="IndependentObliqueCylinderAudit.cs" />
+  </ItemGroup>
+</Project>
