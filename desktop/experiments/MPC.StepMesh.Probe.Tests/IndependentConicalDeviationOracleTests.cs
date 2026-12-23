@@ -90,8 +90,9 @@ public sealed class IndependentConicalDeviationOracleTests
     {
         const double alpha=Math.PI/4;
         var (a,b,c)=Patch(alpha);
+        // Use the two distinct upper rim generators; apex,b,c are collinear.
         Assert.Equal("CONE_ORACLE_NAPPE",Assert.Throws<ArgumentException>(()=>
-            Oracle.Certify(default,b,c,default,Z,alpha,0.1)).Message);
+            Oracle.Certify(default,a,b,default,Z,alpha,0.1)).Message);
         Assert.Equal("CONE_ORACLE_NAPPE",Assert.Throws<ArgumentException>(()=>
             Oracle.Certify(a,b,c,default,Scale(Z,-1),alpha,0.1)).Message);
         Assert.Equal("CONE_ORACLE_NAPPE",Assert.Throws<ArgumentException>(()=>
