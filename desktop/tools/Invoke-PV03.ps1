@@ -1,17 +1,28 @@
 # Internal prototype only; no install or local repository modification.
-param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ExpectedCandidate)
+param(
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ExpectedCandidate,
+    [switch]$VerifyOnly
+)
 $ErrorActionPreference = 'Stop'
 $package = $PSScriptRoot
 $m = Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw | ConvertFrom-Json
 if ($m.schema -ne 1 -or $m.candidate_sha -cne $ExpectedCandidate) { throw 'Candidate identity mismatch' }
 $files = @(Get-ChildItem -LiteralPath $package -File -Recurse -Force | Where-Object { $_.FullName -ne (Join-Path $package 'manifest.json') })
 if ($files.Count -ne @($m.files).Count) { throw 'Package file count mismatch' }
-$seen = @{}
+# Match ASCII paths case-sensitively and independently of Windows culture.
+# Ordinal case-insensitive duplicate detection follows Windows file semantics.
+$seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($f in $m.files) {
-    if ($f.path -notmatch '^[A-Za-z0-9_./-]+$' -or $f.path -match '(^|/)\.\.(/|$)' -or $f.path.StartsWith('/') -or $seen.ContainsKey($f.path)) { throw 'Invalid manifest path' }
-    $seen[$f.path] = $true
+    if ($f.path -isnot [string] -or
+        -not ([regex]::IsMatch($f.path, '\A[A-Za-z0-9_./-]+\z', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) -or
+        $f.path -cmatch '(^|/)\.\.?(/|$)' -or $f.path.StartsWith('/') -or
+        $f.path.EndsWith('/') -or $f.path.Contains('//') -or -not ($seen.Add($f.path))) { throw 'Invalid manifest path' }
     $path = Join-Path $package $f.path
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $f.sha256) { throw "Hash mismatch: $($f.path)" }
+}
+if ($VerifyOnly) {
+    "PV03_MANIFEST_VERIFY_PASS culture=$([System.Globalization.CultureInfo]::CurrentCulture.Name) files=$($files.Count) candidate=$ExpectedCandidate"
+    return
 }
 $ev = Join-Path (Split-Path -Parent $package) ("MPC-PV03-Evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
 New-Item -ItemType Directory -Path $ev | Out-Null

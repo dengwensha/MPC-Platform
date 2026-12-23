@@ -1569,6 +1569,15 @@ jobs:
           [ordered]@{ schema=1; purpose='PV03 internal hardware validation only'; checkout_sha=$checkout; candidate_sha="${{ github.event.pull_request.head.sha }}"; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; files=$files } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding utf8
           git diff --check
           if ($LASTEXITCODE -ne 0 -or (git status --porcelain)) { throw 'PV03 package changed worktree' }
+          # Re-run the real packaged verifier in Windows PowerShell 5.1.
+          # Disposable negative copy; neither the upload nor repository is mutated.
+          $cultureLog = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pv03-culture.log'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File '../../desktop/tools/Test-PV03Package.ps1' -Package $package -ExpectedCandidate "${{ github.event.pull_request.head.sha }}" | Tee-Object -FilePath $cultureLog
+          if ($LASTEXITCODE -ne 0) { throw 'PV03 culture verification failed' }
+          $cultureLines = @(Get-Content -LiteralPath $cultureLog)
+          if (@($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_VERIFY_PASS *' }).Count -ne 2 -or
+              @($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_REJECTION_PASS *' }).Count -ne 7 -or
+              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127') { throw 'PV03 culture evidence missing' }
           "PV03_PACKAGE_READY fixtures=5 files=$($files.Count) checkout=$checkout"
       - name: Upload internal PV03 hardware package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
