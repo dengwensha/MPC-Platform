@@ -82,9 +82,9 @@ internal static partial class Program
             {
                 if(cleanup)
                 {
-                    foreach(string name in new[]{ParametricWorkerStaging.HeaderName,ParametricWorkerStaging.SourceName,
+                    foreach(string fileName in new[]{ParametricWorkerStaging.HeaderName,ParametricWorkerStaging.SourceName,
                         ParametricWorkerStaging.ResultName,ParametricWorkerStaging.PayloadName,ParametricFailureEnvelope.FileName})
-                        File.Delete(Path.Combine(dir,name));
+                        File.Delete(Path.Combine(dir,fileName));
                     Directory.Delete(dir);Require(!Directory.Exists(dir),"CONE_WORKER_CLEANUP");
                 }
             }
