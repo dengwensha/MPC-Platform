@@ -110,7 +110,7 @@ public sealed class ConicalMultiPoseTests
             Assert.Empty(face.InnerLoopUses);Assert.Equal(LoopUseDirection.Forward,face.OuterLoopUse.Direction);
             var uses=face.OuterLoopUse.Loop.EdgeUses.Select(e=>(Vertex(e.StartVertex.Position),Vertex(e.EndVertex.Position))).ToArray();
             Assert.Equal(loops[role].Length,uses.Length);
-            Assert.True(Enumerable.Range(0,uses.Length).Any(shift=>Loop(loops[role]).SequenceEqual(uses.Skip(shift).Concat(uses.Take(shift)))));
+            Assert.Contains(Enumerable.Range(0,uses.Length),shift=>Loop(loops[role]).SequenceEqual(uses.Skip(shift).Concat(uses.Take(shift))));
             directed.AddRange(uses);
         }
         var groups=directed.GroupBy(x=>Key(x.Item1,x.Item2)).ToArray();Assert.Equal(9,groups.Length);

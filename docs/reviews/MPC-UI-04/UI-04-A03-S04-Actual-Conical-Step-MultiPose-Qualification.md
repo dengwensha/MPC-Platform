@@ -49,3 +49,18 @@ all prior checks preserved. No change to producer or Worker/Viewer
 admission, transport contract, canonical mapper, main, or foundation.
 #182 frozen; #156 draft. Exact-head CI pending; no local .NET or physical
 test. Product HOLD; PV03 mandatory before torus.
+
+## S04-FIX01 — xUnit analyzer compliance
+
+Reviewed head b3793c68b72974dfca9056ae1b3e090601abc065.
+Renderer 51337071919: step-mesh 158598582281 and source audits
+158598582633 (Windows), 158598582836 (Ubuntu) failed at xUnit2012,
+ConicalMultiPoseTests.cs:113. Both source audits had already emitted
+all three variant hashes and STEP_FIXTURE_INVENTORY_PASS 24/24.
+Mesh Transport 51337071741 succeeded. Full 51337071752 was still running
+when checked. Replace Assert.True(Range.Any(predicate)) with the
+equivalent Assert.Contains(Range,predicate) for directed cyclic loop
+matching. Preserve the identical predicate, all fixture bytes,
+strict analyzers, test count 199, and every proof acceptance condition.
+No new mesh test result was available from the failed build.
+FIX01 exact-head CI pending; no local .NET build/physical test.
