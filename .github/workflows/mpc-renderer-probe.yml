@@ -1511,6 +1511,71 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }
+      - name: Qualify PV03 manual entry and prepare internal hardware package
+        run: |
+          $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path
+          $integration = (Resolve-Path 'MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows').Path
+          $package = Join-Path $env:RUNNER_TEMP 'mpc-pv03-physical-validation'
+          if (Test-Path $package) { throw 'PV03 package directory is not fresh' }
+          $cases = @(
+            @{ Label='oblique-absent'; File='MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step'; Triangles=632; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1' },
+            @{ Label='cone-45-z'; File='../../tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'; Triangles=36; Content='4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4' },
+            @{ Label='cone-45-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.step'; Triangles=76; Content='8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA' },
+            @{ Label='cone-5-z'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step'; Triangles=24; Content='C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47' },
+            @{ Label='cone-5-oblique'; File='MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step'; Triangles=96; Content='9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A' }
+          )
+          $null = New-Item -ItemType Directory -Path $package
+          $null = New-Item -ItemType Directory -Path (Join-Path $package 'fixtures'),(Join-Path $package 'worker'),(Join-Path $package 'integration')
+          Get-ChildItem -LiteralPath $integration -Force | Copy-Item -Destination (Join-Path $package 'integration') -Recurse
+          Get-ChildItem -LiteralPath (Split-Path -Parent $worker) -Force | Copy-Item -Destination (Join-Path $package 'worker') -Recurse
+          Copy-Item -LiteralPath '../../desktop/tools/Invoke-PV03.ps1' -Destination $package
+          foreach ($case in $cases) {
+            $source = (Resolve-Path $case.File).Path
+            $target = Join-Path (Join-Path $package 'fixtures') (Split-Path -Leaf $source)
+            Copy-Item -LiteralPath $source -Destination $target
+            $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $hash) { throw 'PV03 fixture copy mismatch' }
+            $negative = Join-Path $env:RUNNER_TEMP "pv03-$($case.Label)-unreviewed.step"
+            [IO.File]::WriteAllBytes($negative, [byte[]]([IO.File]::ReadAllBytes($source) + [byte]10))
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-pv03-$($case.Label).log"
+            dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') (Join-Path $package 'worker/MPC.Mesh.Worker.Probe.exe') $target $negative $case.Label --physical-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "PV03 manual entry runtime failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $log)
+            if (@($records | Where-Object { $_ -cmatch "^VIEWER_PV03_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a)$" }).Count -ne 1 -or
+                $records -notcontains "VIEWER_PV03_CLOSE_PASS case=$($case.Label) calls=1 cleanup=1 outstanding=0") { throw 'PV03 manual entry evidence missing' }
+          }
+          $scriptTokens = $null
+          $scriptErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $package 'Invoke-PV03.ps1'), [ref]$scriptTokens, [ref]$scriptErrors)
+          if ($scriptErrors.Count -ne 0) { throw 'PV03 owner script parse failed' }
+          @'
+          MPC PV03 - INTERNAL PROTOTYPE / not an installer or product release
+          Windows x64 and installed .NET 10 Desktop Runtime only. No SDK, SOLIDWORKS, elevation, installation or repo checkout.
+          Download from this exact trusted CI run, verify artifact digest, extract to a fresh folder.
+          In PowerShell from that folder execute:
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-PV03.ps1 -ExpectedCandidate <exact PR head SHA>
+          The process-scoped execution-policy option does not alter system policy. Only use after validating trusted package origin.
+          Each automatic run verifies hardware mode; each manual run opens one fixture and waits for you to close the window.
+          Save a screenshot for each case in the printed evidence folder. Check orbit/pan/zoom, visible shape and no unexpected clipping.
+          Record visual PASS/FAIL per fixture, driver, GPU and any error. If multiple GPUs, note active device in Task Manager.
+          Close each window to continue. Keep original logs and manifest. Do not change driver/machine settings to obtain PASS.
+          No physical result is claimed by CI's auto-close test. No external distribution or product approval.
+          '@ | Set-Content -LiteralPath (Join-Path $package 'README.txt') -Encoding utf8
+          $checkout = (git rev-parse HEAD).Trim()
+          $files = @(Get-ChildItem -LiteralPath $package -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+            @{ path = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\','/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          })
+          [ordered]@{ schema=1; purpose='PV03 internal hardware validation only'; checkout_sha=$checkout; candidate_sha="${{ github.event.pull_request.head.sha }}"; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; files=$files } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding utf8
+          git diff --check
+          if ($LASTEXITCODE -ne 0 -or (git status --porcelain)) { throw 'PV03 package changed worktree' }
+          "PV03_PACKAGE_READY fixtures=5 files=$($files.Count) checkout=$checkout"
+      - name: Upload internal PV03 hardware package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-pv03-physical-validation-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mpc-pv03-physical-validation/
+          if-no-files-found: error
+          retention-days: 7
       - name: Preserve integration evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

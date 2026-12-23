@@ -34,7 +34,10 @@ internal static class IntegrationProgram
         if (label is not ("legacy" or "oblique-absent" or "oblique-explicit" or "oblique-below" or "cone-45-z" or "cone-45-oblique" or "cone-5-z" or "cone-5-oblique"))
             return 2;
         if (args.Length >= 4 && label == "legacy") return 2;
-        string? faultExecutable = args.Length == 5 ? args[4] : null;
+        bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
+        bool autoClosePhysical = physical && args[4] == "--physical-ci";
+        if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
+        string? faultExecutable = args.Length == 5 && !physical ? args[4] : null;
         if (faultExecutable is not null && label != "oblique-absent") return 2;
         if (faultExecutable is not null)
         {
@@ -72,6 +75,18 @@ internal static class IntegrationProgram
         var window = ViewerWindow.WithWorkerReader(viewport, probe.Read);
         bool completed = false, closed = false, failed = false;
         window.Closed += (_, _) => closed = true;
+        viewport.RenderExceptionOccurred += (_, e) =>
+        {
+            if (e.Exception is OutOfMemoryException or StackOverflowException) return;
+            e.Handled = true;
+            _ = window.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                failed = true;
+                window.StopForRenderFailure();
+                Console.Error.WriteLine("VIEWER_V2_RENDER_FAILED");
+                if (!window.IsClosing) window.Close();
+            }));
+        };
         window.Loaded += async (_, _) =>
         {
             try
@@ -79,7 +94,11 @@ internal static class IntegrationProgram
                 await WaitUntil(() => viewport.RenderHost?.Device is not null &&
                     viewport.RenderHost?.RenderStatistics?.NumTriangles == 0);
                 window.ViewModel.UpdateState(ViewerState.Ready);
-                await probe.Run(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles, () => closed);
+                Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
+                if (physical)
+                    await probe.RunPhysical(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles);
+                else
+                    await probe.Run(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles, () => closed);
                 completed = true;
             }
             catch (Exception error)
@@ -89,11 +108,16 @@ internal static class IntegrationProgram
             }
             finally
             {
-                if (!window.IsClosing) window.Close();
+                if ((!physical || autoClosePhysical || failed) && !window.IsClosing) window.Close();
             }
         };
         app.Run(window);
         if (!completed || failed || !closed) return 1;
+        if (physical)
+        {
+            probe.VerifyPhysicalClosed(window);
+            return 0;
+        }
         probe.VerifyClosed(window);
         Console.WriteLine($"VIEWER_V2_WORKER_INTEGRATION_PASS producers={(faultExecutable is null && !cone ? 6 : 7)} stale=2 rejected={(faultExecutable is null && !cone ? 2 : 3)} visible=1 close_drain=1");
         return 0;
@@ -327,6 +351,28 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         token.ThrowIfCancellationRequested();
         return new(decoded.Mesh, expected.SourceSha256, null, ConicalAdmission:
             new(decoded.Mesh, audit.SourceSha256, profile, audit.ContentSha256, audit.BindingSha256));
+    }
+
+    // Same real Worker reader, audit and publication gate; leave the window
+    // open for owner orbit/pan/zoom and screenshots. CI exercises initial frame
+    // and automatic close through the identical path, not physical hardware.
+    internal async Task RunPhysical(ViewerWindow window, Func<int?> triangles)
+    {
+        uiThread = Environment.CurrentManagedThreadId;
+        string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        await window.LoadStepAsync(cylinder);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible, "PHYSICAL_PUBLICATION_" + window.LastDiagnosticCode);
+        await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
+        IntegrationProgram.Require(window.IsMeshVisible && window.LastSourceFingerprint == hash && lastAuditedContent is not null, "PHYSICAL_FRAME");
+        Console.WriteLine($"VIEWER_PV03_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding ?? "n/a"}");
+    }
+
+    internal void VerifyPhysicalClosed(ViewerWindow window)
+    {
+        int n = Volatile.Read(ref calls);
+        IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 && n >= 1 &&
+            Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref cleanupCount) == n, "PHYSICAL_CLOSE");
+        Console.WriteLine($"VIEWER_PV03_CLOSE_PASS case={label} calls={n} cleanup={n} outstanding=0");
     }
 
     internal async Task Run(ViewerWindow window, Func<int?> triangles, Func<bool> closed)
