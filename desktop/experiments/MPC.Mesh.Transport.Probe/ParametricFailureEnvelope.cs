@@ -31,7 +31,7 @@ internal static class ParametricFailureEnvelope
 
     public static byte[] Encode(ParametricDiagnosticBinding binding,ParametricDiagnosticCode code)
     {
-        Check((binding.Operation is 2 or 3)&&binding.Id!=Guid.Empty&&binding.RequestDigest.Length==32,"V2_DIAG_BINDING");
+        Check((binding.Operation is 2 or 3 or 4)&&binding.Id!=Guid.Empty&&binding.RequestDigest.Length==32,"V2_DIAG_BINDING");
         Check(code!=ParametricDiagnosticCode.DenseLimit||binding.Operation==3,"V2_DIAG_CODE");
         int exit=ExitFor(code);
         byte[] bytes=new byte[Size];

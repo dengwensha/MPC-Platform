@@ -17,6 +17,8 @@ on:
       - 'tests/MPC.Tests/TestData/Step/Golden/T003_CYLINDER.step'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/T003_OBLIQUE_R50.step'
       - 'tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step'
+      - 'desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-*.step'
+      - 'desktop/experiments/MPC.StepMesh.Probe.Tests/IndependentConical*Oracle.cs'
       - '.gitattributes'
       - 'desktop/experiments/MPC.StepMesh.Probe.Tests/IndependentGeometricDeviationOracle.cs'
       - '.github/workflows/mpc-mesh-transport-probe.yml'
@@ -129,6 +131,10 @@ jobs:
           if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_DIAGNOSTIC_PASS *' }).Count -ne 14) { throw 'Expected exact Worker diagnostic count' }
           foreach ($case in $diagnostics) {
             if (@($lines | Where-Object { $_ -eq "MESH_V2_WORKER_DIAGNOSTIC_PASS $case" }).Count -ne 1) { throw "Expected Worker diagnostic missing: $case" }
+          }
+          if (@($lines | Where-Object { $_ -clike 'MESH_CONE_WORKER_AUDIT_PASS *' }).Count -ne 4 -or @($lines | Where-Object { $_ -clike 'MESH_CONE_WORKER_REFUSAL_PASS *' }).Count -ne 3 -or $lines -notcontains 'MESH_CONE_WORKER_TRANSPORT_PASS success=4 refused=3 terminal=7 cleanup=7 readmission=7') { throw 'Conical operation 4 evidence missing' }
+          foreach ($hash in @('56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2','71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937','00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0','504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B')) {
+            if (@($lines | Where-Object { $_ -cmatch "^MESH_CONE_WORKER_AUDIT_PASS source_sha256=$hash profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} min_mm=[0-9.Ee+-]+ max_mm=[0-9.Ee+-]+ relation=(NoneBelow|PartBelow) faces=5 rehashed_wrong_geometry=1 truncated=1 trailing=1$" }).Count -ne 1) { throw "Missing exact conical audit: $hash" }
           }
           if (@($lines | Where-Object { $_ -clike 'MESH_V2_CONICAL_ADMISSION_REJECT_PASS *' }).Count -ne 2) { throw 'Expected two real conical admission refusals' }
           foreach ($operation in @(2,3)) {

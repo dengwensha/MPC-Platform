@@ -27,6 +27,10 @@ internal sealed class ExpectedParametricMeshRequest
         int maxPayloadBytes,ParametricMeshProfile profile)
         => CreateCore(id,source,maxPayloadBytes,profile,3);
 
+    public static ExpectedParametricMeshRequest CreateCone(Guid id,ReadOnlySpan<byte> source,
+        int maxPayloadBytes,ParametricMeshProfile profile)
+        => CreateCore(id,source,maxPayloadBytes,profile,4);
+
     private static ExpectedParametricMeshRequest CreateCore(Guid id,ReadOnlySpan<byte> source,
         int maxPayloadBytes,ParametricMeshProfile profile,int operation)
     {

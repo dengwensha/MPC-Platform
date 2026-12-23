@@ -2,7 +2,8 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using MPC.Mesh.Contract;
 
-// Reviewed parent-side reference data only. This is not a Worker admission list.
+// Reviewed exact-source registry shared by operation 4 admission and independent parent audit.
+// The parent independently recomputes geometry; registry membership alone is not proof.
 internal static class ReviewedConicalReferences
 {
     internal const string ResourceName="MPC.ReviewedConicalReferences.v1.json";

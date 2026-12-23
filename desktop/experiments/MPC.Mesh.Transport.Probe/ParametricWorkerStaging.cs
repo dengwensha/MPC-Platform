@@ -13,33 +13,43 @@ internal static class ParametricWorkerStaging
     public const string PayloadName="mesh-v2.bin";
     public const string Mode="--probe-parametric-cylinder";
     public const string SphereMode="--probe-parametric-sphere";
+    public const string ConeMode="--probe-parametric-cone";
 
     public static ExpectedParametricMeshRequest Stage(string dir,byte[] source,Guid id,int max,ParametricMeshProfile profile)
-        => StageCore(dir,source,id,max,profile,false);
+        => StageCore(dir,source,id,max,profile,2);
 
     public static ExpectedParametricMeshRequest StageSphere(string dir,byte[] source,Guid id,int max,ParametricMeshProfile profile)
-        => StageCore(dir,source,id,max,profile,true);
+        => StageCore(dir,source,id,max,profile,3);
+
+    public static ExpectedParametricMeshRequest StageCone(string dir,byte[] source,Guid id,int max,ParametricMeshProfile profile)
+        => StageCore(dir,source,id,max,profile,4);
 
     private static ExpectedParametricMeshRequest StageCore(string dir,byte[] source,Guid id,int max,
-        ParametricMeshProfile profile,bool sphere)
+        ParametricMeshProfile profile,int operation)
     {
-        var expected=sphere?ExpectedParametricMeshRequest.CreateSphere(id,source,max,profile):
-            ExpectedParametricMeshRequest.Create(id,source,max,profile);
+        var expected=CreateExpected(id,source,max,profile,operation);
         WriteNew(dir,SourceName,source);WriteNew(dir,HeaderName,ParametricMeshEnvelopes.EncodeRequest(expected));
         return expected;
     }
 
-    public static VerifiedParametricSource Read(string dir)=>ReadCore(dir,false,out _);
-    public static VerifiedParametricSource ReadSphere(string dir)=>ReadCore(dir,true,out _);
+    public static VerifiedParametricSource Read(string dir)=>ReadCore(dir,2,out _);
+    public static VerifiedParametricSource ReadSphere(string dir)=>ReadCore(dir,3,out _);
     public static VerifiedParametricSource ReadDiagnosed(string dir,bool sphere,out ParametricDiagnosticBinding? binding)
-        =>ReadCore(dir,sphere,out binding);
+        =>ReadCore(dir,sphere?3:2,out binding);
+    public static VerifiedParametricSource ReadConeDiagnosed(string dir,out ParametricDiagnosticBinding? binding)
+        =>ReadCore(dir,4,out binding);
 
-    private static VerifiedParametricSource ReadCore(string dir,bool sphere,out ParametricDiagnosticBinding? binding)
+    private static ExpectedParametricMeshRequest CreateExpected(Guid id,byte[] source,int cap,ParametricMeshProfile profile,int operation)
+        =>operation switch {2=>ExpectedParametricMeshRequest.Create(id,source,cap,profile),
+            3=>ExpectedParametricMeshRequest.CreateSphere(id,source,cap,profile),
+            4=>ExpectedParametricMeshRequest.CreateCone(id,source,cap,profile),_=>throw new InvalidDataException("V2_STAGE_VERSION")};
+
+    private static VerifiedParametricSource ReadCore(string dir,int operation,out ParametricDiagnosticBinding? binding)
     {
         binding=null;
         byte[] h=ReadBounded(dir,HeaderName,105);
         Check(h.Length is 97 or 105,"V2_STAGE_HEADER");
-        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&(Int(h,8) is 2 or 3),"V2_STAGE_VERSION");
+        Check(Int(h,0)==0x3251504D&&Int(h,4)==2&&(Int(h,8) is 2 or 3 or 4),"V2_STAGE_VERSION");
         Guid id=new(h.AsSpan(12,16));int size=Int(h,60),cap=Int(h,64),n=Int(h,68);
         Check(id!=Guid.Empty&&size is >0 and <=MeshResultEnvelope.MaxSourceBytes&&
             cap is >0 and <=BoundedMeshPayload.MaxBytes&&n is 25 or 33&&h.Length==72+n,"V2_STAGE_LIMITS");
@@ -49,11 +59,10 @@ internal static class ParametricWorkerStaging
         // Bind the exact structurally valid canonical header before reading source.
         // Only the parent's independently retained request can qualify this digest.
         binding=new(Int(h,8),id,SHA256.HashData(h));
-        Check(binding.Operation==(sphere?3:2),"V2_STAGE_VERSION");
+        Check(binding.Operation==operation,"V2_STAGE_VERSION");
         byte[] source=ReadBounded(dir,SourceName,size);
         Check(source.Length==size,"V2_STAGE_SOURCE_SIZE");
-        var reconstructed=sphere?ExpectedParametricMeshRequest.CreateSphere(id,source,cap,profile):
-            ExpectedParametricMeshRequest.Create(id,source,cap,profile);
+        var reconstructed=CreateExpected(id,source,cap,profile,operation);
         // Re-use exact header/source comparison. Only the parent-owned
         // independent expectation can authorize the eventual result.
         using var header=new MemoryStream(h,false);
