@@ -669,6 +669,21 @@ jobs:
           if oblique_sha in preview:
               raise SystemExit("Off-axis reference must not become a Viewer admission pin.")
           print("OBLIQUE_TEST_REFERENCE_SOURCE_AUDIT_PASS " + oblique_sha)
+          # A03-V02: exact conical reference only; no product/Viewer admission.
+          cone = "tests/MPC.Application.Tests/TestData/Step/RU-QuarterCone.step"
+          cone_blob_id = git("rev-parse", "HEAD:" + cone).decode().strip()
+          cone_blob = git("cat-file", "blob", cone_blob_id)
+          cone_sha = "56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2"
+          if cone_blob_id != "06191758ce6f8cf2bff50f3471b901917595aa5d" or len(cone_blob) != 4005 or sha(cone_blob) != cone_sha or b"\r" in cone_blob:
+              raise SystemExit("Independent conical STEP reference bytes changed.")
+          cone_attrs = git("check-attr", "text", "eol", "--", cone).decode().splitlines()
+          if cone_attrs != [cone + ": text: unset", cone + ": eol: unspecified"] or pathlib.Path(cone).read_bytes() != cone_blob:
+              raise SystemExit("Conical reference checkout must preserve exact bytes.")
+          cone_reference = pathlib.Path("desktop/experiments/MPC.StepMesh.Probe.Tests/ConicalStepReferenceTests.cs").read_text(encoding="utf-8")
+          cone_pin = re.search(r'private const string Hash="([0-9A-F]{64})";', cone_reference)
+          if not cone_pin or cone_pin.group(1) != cone_sha or cone_sha in preview:
+              raise SystemExit("Conical reference must bind to test only, not a Viewer admission pin.")
+          print("CONICAL_TEST_REFERENCE_SOURCE_AUDIT_PASS " + cone_sha)
           fixture_paths = [p for p in git("ls-files", "-z").decode("utf-8").split("\0")
                            if p.lower().endswith((".step", ".stp"))]
           # DR-N01: inventory exact raw Git bytes separately from actual checkout bytes.
@@ -700,7 +715,7 @@ jobs:
           fixture_inventory = []
           for path in sorted(fixture_paths):
               attrs_for_path = git("check-attr", "text", "eol", "--", path).decode().splitlines()
-              if path not in (fixture, pocket, islands, cylinder, sphere, oblique) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
+              if path not in (fixture, pocket, islands, cylinder, sphere, oblique, cone) and attrs_for_path != [path + ": text: unspecified", path + ": eol: unspecified"]:
                   raise SystemExit(f"Unexpected policy change for other STEP fixture: {attrs_for_path}")
               raw_id = git("rev-parse", "HEAD:" + path).decode().strip()
               raw = git("cat-file", "blob", raw_id)
@@ -748,6 +763,8 @@ jobs:
               "reviewed_sphere_checkout_sha256": sha(pathlib.Path(sphere).read_bytes()),
               "test_only_oblique_blob_id": oblique_blob_id,
               "test_only_oblique_checkout_sha256": sha(pathlib.Path(oblique).read_bytes()),
+              "test_only_cone_blob_id": cone_blob_id,
+              "test_only_cone_checkout_sha256": sha(pathlib.Path(cone).read_bytes()),
               "core_autocrlf": config.stdout.decode().strip() or "unset",
               "attributes": attrs,
               "tracked_step_paths": fixture_paths,

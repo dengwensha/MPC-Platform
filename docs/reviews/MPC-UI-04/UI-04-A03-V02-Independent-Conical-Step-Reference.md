@@ -37,3 +37,19 @@ remain separate follow-up gates. One analytic STEP fixture is not
 general conical STEP support; 5-degree analytic mesh is not a STEP
 reference yet. Exact-head CI for V02 pending; no local .NET or physical
 test performed. PV03 remains mandatory before torus. Product HOLD.
+
+## V02-FIX01 — source fingerprint audit reconciliation
+
+Reviewed failing head: 61dc4f153b6ef1c6ed6fcadfd1fdd16a34c0fe06.
+Renderer run 51324567771: step-mesh job 158556044840 passed 186/186
+and exact CONICAL_STEP_REFERENCE_PASS. Full 51324567740 and Mesh
+Transport 51324567651 succeeded. Both source-fingerprint-audit jobs
+(158556045040 Windows, 158556045121 Ubuntu) rejected the new exact-path
+-text policy as an unexpected other-fixture attribute; renderer was
+skipped. Root cause: V02 omitted the corresponding inventory audit entry.
+Extend the reviewed test-only source audit with exact cone Git blob,
+4005 bytes, SHA-256, LF-only, checkout equality, attributes, test pin
+and no Viewer pin; record identity in the cross-platform artifact.
+Only explicitly checked cone path joins existing reviewed paths.
+Keep 21/21 inventory, all other attribute checks and 186/186 cases.
+No geometry/test/fixture/production mutation. FIX01 exact-head CI pending.
