@@ -96,7 +96,13 @@ internal static class IntegrationProgram
                 window.ViewModel.UpdateState(ViewerState.Ready);
                 Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
                 if (physical)
+                {
                     await probe.RunPhysical(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles);
+                    if (autoClosePhysical)
+                        await VerifyCameraForces(viewport);
+                    else
+                        ObservePhysicalPan(viewport);
+                }
                 else
                     await probe.Run(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles, () => closed);
                 completed = true;
@@ -121,6 +127,69 @@ internal static class IntegrationProgram
         probe.VerifyClosed(window);
         Console.WriteLine($"VIEWER_V2_WORKER_INTEGRATION_PASS producers={(faultExecutable is null && !cone ? 6 : 7)} stale=2 rejected={(faultExecutable is null && !cone ? 2 : 3)} visible=1 close_drain=1");
         return 0;
+    }
+
+    // Exercise the actual loaded Helix viewport. This covers camera-force
+    // separation and winding-neutral translation, not native mouse routing.
+    private static async Task VerifyCameraForces(Viewport3DX viewport)
+    {
+        Require(!viewport.IsInertiaEnabled && !viewport.InfiniteSpin, "CAMERA_INERTIA_POLICY");
+        var camera = viewport.Camera as PerspectiveCamera
+            ?? throw new InvalidOperationException("VIEWER_CAMERA_TYPE");
+        var initial = camera.LookDirection;
+        viewport.AddRotateForce(20, 12);
+        await WaitUntil(() => OrientationChanged(camera.LookDirection, initial));
+        var beforePosition = camera.Position;
+        var beforeLook = camera.LookDirection;
+        var beforeUp = camera.UpDirection;
+        viewport.AddPanForce(20, -15);
+        await WaitUntil(() => (camera.Position - beforePosition).Length > 1e-6);
+        // Sample over multiple dispatcher/render updates after rotation then pan.
+        for (int i = 0; i < 6; i++)
+        {
+            await Task.Delay(50);
+            Require(!OrientationChanged(camera.LookDirection, beforeLook) &&
+                !OrientationChanged(camera.UpDirection, beforeUp), "CAMERA_PAN_ORIENTATION");
+        }
+        var distance = camera.LookDirection.Length;
+        viewport.AddZoomForce(0.2);
+        await WaitUntil(() => Math.Abs(camera.LookDirection.Length - distance) > 1e-6);
+        Console.WriteLine("VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6");
+    }
+
+    private static bool OrientationChanged(Vector3D current, Vector3D baseline)
+        => (current - baseline).Length > 1e-6 * Math.Max(1, baseline.Length);
+
+    // Owner-only diagnostic, no gesture interception. Capture pre-gesture
+    // orientation and report the released state after WPF input routing.
+    private static void ObservePhysicalPan(Viewport3DX viewport)
+    {
+        if (viewport.Camera is not PerspectiveCamera camera) return;
+        (Point3D Position, Vector3D Look, Vector3D Up)? start = null;
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseDownEvent,
+            new System.Windows.Input.MouseButtonEventHandler((_, e) =>
+            {
+                if (e.ChangedButton == System.Windows.Input.MouseButton.Right &&
+                    System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift)
+                    start = (camera.Position, camera.LookDirection, camera.UpDirection);
+                else start = null;
+            }), true);
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseUpEvent,
+            new System.Windows.Input.MouseButtonEventHandler((_, e) =>
+            {
+                if (e.ChangedButton != System.Windows.Input.MouseButton.Right || start is not { } before) return;
+                start = null;
+                _ = viewport.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    double translation = (camera.Position - before.Position).Length;
+                    double look = (camera.LookDirection - before.Look).Length;
+                    double up = (camera.UpDirection - before.Up).Length;
+                    bool moved = translation > 1e-6;
+                    bool stable = !OrientationChanged(camera.LookDirection, before.Look) &&
+                        !OrientationChanged(camera.UpDirection, before.Up);
+                    Console.WriteLine(FormattableString.Invariant($"VIEWER_PV03_PAN_OBSERVED translation={translation:R} look_delta={look:R} up_delta={up:R} moved={(moved ? 1 : 0)} stable={(stable ? 1 : 0)}"));
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            }), true);
     }
 
     private static bool HasGeometryFaultType(string executable)

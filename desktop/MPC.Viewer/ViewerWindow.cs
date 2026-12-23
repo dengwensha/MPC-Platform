@@ -59,6 +59,10 @@ internal sealed class ViewerWindow : Window
     {
         this.viewport = viewport;
         this.readStep = reader;
+        // CAD interaction: no residual orbit/pan/zoom motion after input release.
+        // Keep native gestures, the camera projection and all mesh paths unchanged.
+        viewport.IsInertiaEnabled = false;
+        viewport.InfiniteSpin = false;
         Title = "MPC Viewer — Prototype";
         Width = 1000;
         Height = 680;

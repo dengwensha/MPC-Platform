@@ -1543,6 +1543,7 @@ jobs:
             $records = @(Get-Content -LiteralPath $log)
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_PV03_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a)$" }).Count -ne 1 -or
                 $records -notcontains "VIEWER_PV03_CLOSE_PASS case=$($case.Label) calls=1 cleanup=1 outstanding=0") { throw 'PV03 manual entry evidence missing' }
+            if (@($records | Where-Object { $_ -ceq 'VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6' }).Count -ne 1) { throw 'PV03 camera force evidence missing' }
           }
           $scriptTokens = $null
           $scriptErrors = $null
