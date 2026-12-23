@@ -38,6 +38,22 @@ internal static class NeutralMeshAdapter
             declaration.RequestedProfile.MaximumFacetNormalDeviationRadians);
     }
 
+    // Only for independently audited operation-4 cone publication. An absent
+    // angular budget is not an implicit smoothness threshold. Retain positive
+    // winding and strict planar checks, plus original/rounded explicit angles.
+    internal static MeshGeometry3D ConvertAuditedCone(MeshSnapshot snapshot, ParametricMeshProfile profile,
+        out double maxError)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(profile);
+        if (snapshot.Provenance is not null)
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        if (snapshot.Unit != MeshLengthUnit.Millimetre || snapshot.Normals.Count != snapshot.Positions.Count)
+            throw new InvalidOperationException("MESH_ADAPTER_UNSUPPORTED_INPUT");
+        return ConvertMillimetre(snapshot, MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal,
+            out maxError, profile.MaximumFacetNormalDeviationRadians, auditedCone: true);
+    }
+
     private static MeshGeometry3D ConvertSynthetic(MeshSnapshot snapshot)
     {
         if (snapshot.Unit != MeshLengthUnit.UnitlessSynthetic || snapshot.Normals.Count != 0)
@@ -80,7 +96,7 @@ internal static class NeutralMeshAdapter
 
     // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
     private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, MeshNormalPolicy normalPolicy,
-        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError, double? explicitAngle = null)
+        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError, double? explicitAngle = null, bool auditedCone = false)
     {
         // This prototype accepts curved smooth profiles only when explicitly declared.
         // Planar-only profiles cannot opt into a relaxed winding threshold.
@@ -125,13 +141,27 @@ internal static class NeutralMeshAdapter
             // Legacy and angle-absent v2 retain the existing conservative admission gate.
             // An explicit v2 angle may govern only non-flat facets; caps keep the old
             // strict dot check AND must satisfy the explicit limit.
-            if (explicitAngle is null || declaredFlat || renderedFlat)
+            if ((!auditedCone && explicitAngle is null) || declaredFlat || renderedFlat)
             {
                 float minDot = declaredFlat || renderedFlat ? 0.999999f : 0.9995f;
                 if (!(Vector3.Dot(geometric, normals[a]) >= minDot) ||
                     !(Vector3.Dot(geometric, normals[b]) >= minDot) ||
                     !(Vector3.Dot(geometric, normals[c]) >= minDot))
                     throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+            }
+            if (auditedCone)
+            {
+                // The source audit has already measured actual cone normals.
+                // Float conversion must not reverse any source/rounded winding.
+                var sourceCross = FacetCross(snapshot.Positions[a], snapshot.Positions[b], snapshot.Positions[c]);
+                var renderCross = FacetCross(ToPoint(positions[a]), ToPoint(positions[b]), ToPoint(positions[c]));
+                for (int k = i; k < i + 3; k++)
+                {
+                    int index = indices[k];
+                    if (!PositiveDot(sourceCross, snapshot.Normals[index]) ||
+                        !PositiveDot(renderCross, ToPoint(normals[index])))
+                        throw new InvalidOperationException("STEP_ADAPTER_FLOAT_WINDING");
+                }
             }
             if (explicitAngle is double limit)
             {
@@ -161,6 +191,12 @@ internal static class NeutralMeshAdapter
 
     // atan2 is well conditioned at small angles and checks orientation without
     // relying on a float dot product rounding to 1. Both vectors need not be unit.
+    private static bool PositiveDot(MeshPoint facet, MeshPoint normal)
+    {
+        double dot = facet.X*normal.X + facet.Y*normal.Y + facet.Z*normal.Z;
+        return double.IsFinite(dot) && dot > 0;
+    }
+
     private static bool WithinAngle(MeshPoint facet, MeshPoint normal, double limit)
     {
         double dot = facet.X*normal.X + facet.Y*normal.Y + facet.Z*normal.Z;
