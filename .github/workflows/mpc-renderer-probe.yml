@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "154" -or $c.executed -ne "154" -or $c.passed -ne "154") { throw "Expected exactly 154 isolated mesh cases." }
+            if ($c.total -ne "162" -or $c.executed -ne "162" -or $c.passed -ne "162") { throw "Expected exactly 162 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -487,7 +487,16 @@ jobs:
                 Write-Host $record
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 154/154"
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-oracle-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical oracle evidence." }
+                $record = (Get-Content $report -Raw).Trim()
+                if ($record -cnotmatch "^CONICAL_WHOLE_TRIANGLE_PASS semi_deg=$semi pose=$pose analytic_sag_mm=[0-9.Ee+-]+ budget_mm=[0-9.Ee+-]+ lower_mm=[0-9.Ee+-]+ upper_mm=[0-9.Ee+-]+ cells=[0-9]+ interior_rejected=1$") { throw "Malformed conical oracle evidence." }
+                Write-Host $record
+              }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 162/162"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
