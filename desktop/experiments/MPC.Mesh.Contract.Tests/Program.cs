@@ -21,7 +21,7 @@ internal static class Program
         new(revision ?? Revision, unit, frame, points ?? CubePoints(), indices ?? CubeIndices(),
             normals ?? Array.Empty<MeshPoint>(), faces ?? Array.Empty<int>());
 
-    private const int ExpectedCaseCount = 45;
+    private const int ExpectedCaseCount = 55;
 
     private static int Main(string[] args)
     {
@@ -93,7 +93,17 @@ internal static class Program
             ("VC01 MetricMismatch", VerificationResultCases.MetricMismatch),
             ("VC01 RequiredNumericEvidence", VerificationResultCases.RequiredNumericEvidence),
             ("VC01 WindingNotAngle", VerificationResultCases.WindingNotAngle),
-            ("VC01 DiscreteEvidence", VerificationResultCases.DiscreteEvidence)
+            ("VC01 DiscreteEvidence", VerificationResultCases.DiscreteEvidence),
+            ("VC01 PlaneAndCylinder", VerificationFaceCases.PlaneAndCylinder),
+            ("VC01 SphereAndCone", VerificationFaceCases.SphereAndCone),
+            ("VC01 InvalidFrame", VerificationFaceCases.InvalidFrame),
+            ("VC01 InvalidSupportParameters", VerificationFaceCases.InvalidSupportParameters),
+            ("VC01 SourceIdentityAndSense", VerificationFaceCases.SourceIdentityAndSense),
+            ("VC01 InvalidStepIdentifiers", VerificationFaceCases.InvalidStepIdentifiers),
+            ("VC01 MixedFaceSelection", VerificationFaceCases.MixedFaceSelection),
+            ("VC01 RejectWrongAssociation", VerificationFaceCases.RejectWrongAssociation),
+            ("VC01 RejectIncompleteMesh", VerificationFaceCases.RejectIncompleteMesh),
+            ("VC01 OracleSeamAndProfile", VerificationFaceCases.OracleSeamAndProfile)
         ];
 
         // Negative control exercises the same case-count gate as normal execution.
