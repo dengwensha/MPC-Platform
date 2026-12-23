@@ -21,7 +21,7 @@ internal static class Program
         new(revision ?? Revision, unit, frame, points ?? CubePoints(), indices ?? CubeIndices(),
             normals ?? Array.Empty<MeshPoint>(), faces ?? Array.Empty<int>());
 
-    private const int ExpectedCaseCount = 35;
+    private const int ExpectedCaseCount = 45;
 
     private static int Main(string[] args)
     {
@@ -83,7 +83,17 @@ internal static class Program
             ("bounded chordal requires positive finite deviation", VerifyChordalRejections),
             ("tagged mesh requires millimetres", () => Reject("MESH_PROVENANCE_UNIT", () => Tagged(Provenance(), scale: MeshLengthUnit.UnitlessSynthetic))),
             ("tagged mesh requires explicit normals", () => Reject("MESH_PROVENANCE_NORMALS", () => Tagged(Provenance(), normals: []))),
-            ("explicit tagged overload rejects null", () => Reject("MESH_PROVENANCE_REQUIRED", () => Tagged(null!)))
+            ("explicit tagged overload rejects null", () => Reject("MESH_PROVENANCE_REQUIRED", () => Tagged(null!))),
+            ("VC01 CertifiedComplete", VerificationResultCases.CertifiedComplete),
+            ("VC01 InconclusiveDefault", VerificationResultCases.InconclusiveDefault),
+            ("VC01 ViolationDominates", VerificationResultCases.ViolationDominates),
+            ("VC01 MissingOrDuplicate", VerificationResultCases.MissingOrDuplicate),
+            ("VC01 UnknownValues", VerificationResultCases.UnknownValues),
+            ("VC01 InvalidEnclosure", VerificationResultCases.InvalidEnclosure),
+            ("VC01 MetricMismatch", VerificationResultCases.MetricMismatch),
+            ("VC01 RequiredNumericEvidence", VerificationResultCases.RequiredNumericEvidence),
+            ("VC01 WindingNotAngle", VerificationResultCases.WindingNotAngle),
+            ("VC01 DiscreteEvidence", VerificationResultCases.DiscreteEvidence)
         ];
 
         // Negative control exercises the same case-count gate as normal execution.
