@@ -10,11 +10,11 @@ public sealed class ObliqueCylinderAuditMutationTests
     private sealed record CaseData(StepCanonicalGeometryPreview Reference,MeshSnapshot Mesh,
         string[] SourceIds,ParametricMeshProfile Profile)
     {
-        internal IndependentObliqueCylinderAudit.Evidence Audit(MeshSnapshot? mesh=null,string[]? ids=null,
-            ParametricMeshProfile? profile=null,string? claimed=null,StepCanonicalGeometryPreview? reference=null)
+        internal IndependentCylinderReferenceAudit.Evidence Audit(MeshSnapshot? mesh=null,string[]? ids=null,
+            ParametricMeshProfile? profile=null,string? claimed=null,StepCanonicalGeometryPreview? reference=null,string? expectedSource=null)
         {
             var m=mesh??Mesh;
-            return IndependentObliqueCylinderAudit.Verify(reference??Reference,m,ids??SourceIds,profile??Profile,
+            return IndependentCylinderReferenceAudit.Verify(expectedSource??Reference.Fingerprint,reference??Reference,m,ids??SourceIds,profile??Profile,
                 claimed??StepMeshContentFingerprint.Compute(m));
         }
         internal MeshSnapshot Changed(MeshPoint[]? p=null,int[]? ix=null,MeshPoint[]? n=null,int[]? f=null)=>
@@ -28,17 +28,21 @@ public sealed class ObliqueCylinderAuditMutationTests
         var g=StepCanonicalGeometryPreviewService.ImportCaptured(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,path)));
         Assert.True(g.Succeeded,g.DiagnosticCode);return Assert.IsType<StepCanonicalGeometryPreview>(g.Geometry);
     }
-    private static CaseData Create()
+    private static CaseData Create(bool oblique=true,bool explicitAngle=false)
     {
-        string path=Path.Combine("TestData","T003_OBLIQUE_R50.step");
+        string path=oblique?Path.Combine("TestData","T003_OBLIQUE_R50.step"):
+            Path.Combine("TestData","Step","Golden","T003_CYLINDER.step");
         var producer=Import(path);
-        var result=CanonicalCylinderSolidTessellator.CreateOrientedParametric(
-            producer.Assembly.Solid,Guid.NewGuid(),new(2,0.01),default).Result;
+        var profile=new ParametricMeshProfile(2,0.01,explicitAngle?Math.PI/360:null);
+        var tolerance=new ParametricGeometryTolerance(profile);
+        var result=oblique?
+            CanonicalCylinderSolidTessellator.CreateOrientedParametric(producer.Assembly.Solid,Guid.NewGuid(),tolerance,default).Result:
+            CanonicalCylinderSolidTessellator.CreateParametric(producer.Assembly.Solid,Guid.NewGuid(),tolerance,default).Result;
         var raw=result.Mesh;
         var ids=result.CanonicalFaceIds.Select(id=>producer.SourceFaces.Single(x=>x.Value.Id==id).Key).ToArray();
         var mesh=new MeshSnapshot(raw.Revision,MeshLengthUnit.Millimetre,raw.Frame,
             raw.Positions.ToArray(),raw.TriangleIndices.ToArray(),raw.Normals.ToArray(),raw.FaceIndices.ToArray());
-        return new(Import(path),mesh,ids,new(2,0.01));
+        return new(Import(path),mesh,ids,profile);
     }
     private static void Reject(string code,Action action)=>
         Assert.Equal(code,Assert.Throws<InvalidDataException>(action).Message);
@@ -96,5 +100,24 @@ public sealed class ObliqueCylinderAuditMutationTests
         Reject("OBLIQUE_AUDIT_RADIAL",()=>c.Audit(profile:new(2,0.001)));
         var other=Import(Path.Combine("TestData","Step","Golden","T003_CYLINDER.step"));
         Reject("OBLIQUE_AUDIT_REFERENCE",()=>c.Audit(reference:other));
+        Reject("OBLIQUE_AUDIT_REFERENCE",()=>c.Audit(expectedSource:new string('0',64)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LegacyCylinderAlsoPassesManifestDrivenAudit(bool explicitAngle)
+    {
+        var c=Create(oblique:false,explicitAngle:explicitAngle);
+        var audit=c.Audit();
+        Assert.Equal(explicitAngle?1448:632,c.Mesh.TriangleCount);
+        Assert.Equal(c.Reference.Fingerprint,audit.SourceSha256);
+        Assert.Equal(c.Profile.ProfileSha256,audit.ProfileSha256);
+        Assert.Equal(StepMeshContentFingerprint.Compute(c.Mesh),audit.ContentSha256);
+        Assert.Equal(4,audit.Coverage.Length);
+        Assert.All(audit.Coverage,face=>Assert.InRange(Math.Abs(face.ExpectedArea-2500*Math.PI),0,1e-8));
+        Assert.InRange(audit.Radial,0,audit.Chord);
+        Assert.InRange(audit.Plane,0,1e-8);
+        Assert.False(audit.BelowSelectedMinimum);
     }
 }

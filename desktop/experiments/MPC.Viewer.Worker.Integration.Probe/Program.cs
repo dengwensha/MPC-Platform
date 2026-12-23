@@ -3,6 +3,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Security.Cryptography;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Windows.Media;
 using B6P3.Library;
 using HelixToolkit;
@@ -26,12 +28,19 @@ internal static class IntegrationProgram
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length is not (3 or 4) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
+        if (args.Length is not (3 or 4 or 5) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return 2;
-        string label = args.Length == 4 ? args[3] : "legacy";
+        string label = args.Length >= 4 ? args[3] : "legacy";
         if (label is not ("legacy" or "oblique-absent" or "oblique-explicit" or "oblique-below"))
             return 2;
-        if (args.Length == 4 && label == "legacy") return 2;
+        if (args.Length >= 4 && label == "legacy") return 2;
+        string? faultExecutable = args.Length == 5 ? args[4] : null;
+        if (faultExecutable is not null && label != "oblique-absent") return 2;
+        if (faultExecutable is not null)
+        {
+            Require(!HasGeometryFaultType(args[0]) && HasGeometryFaultType(faultExecutable), "GEOMETRY_FAULT_BUILD_ISOLATION");
+            Console.WriteLine("VIEWER_V2_GEOMETRY_FAULT_ISOLATION_PASS normal_type=0 test_type=1");
+        }
         var profile = new ParametricMeshProfile(label == "oblique-below" ? 60 : 2, 0.01,
             label == "oblique-explicit" ? Math.PI / 360 : null);
         int expectedTriangles = label == "oblique-explicit" ? 1448 : 632;
@@ -50,7 +59,7 @@ internal static class IntegrationProgram
             EnableSwapChainRendering = false,
             ShowViewCube = false, ShowCoordinateSystem = false, ShowTriangleCountInfo = true
         };
-        var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles);
+        var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles, faultExecutable);
         var window = ViewerWindow.WithWorkerReader(viewport, probe.Read);
         bool completed = false, closed = false, failed = false;
         window.Closed += (_, _) => closed = true;
@@ -77,8 +86,16 @@ internal static class IntegrationProgram
         app.Run(window);
         if (!completed || failed || !closed) return 1;
         probe.VerifyClosed(window);
-        Console.WriteLine("VIEWER_V2_WORKER_INTEGRATION_PASS producers=6 stale=2 rejected=2 visible=1 close_drain=1");
+        Console.WriteLine($"VIEWER_V2_WORKER_INTEGRATION_PASS producers={(faultExecutable is null ? 6 : 7)} stale=2 rejected={(faultExecutable is null ? 2 : 3)} visible=1 close_drain=1");
         return 0;
+    }
+
+    private static bool HasGeometryFaultType(string executable)
+    {
+        using var file = File.OpenRead(Path.ChangeExtension(executable, ".dll"));
+        using var pe = new PEReader(file);
+        var md = pe.GetMetadataReader();
+        return md.TypeDefinitions.Any(h => md.GetString(md.GetTypeDefinition(h).Name) == "WorkerGeometryFaultProbe");
     }
 
     internal static async Task WaitUntil(Func<bool> condition)
@@ -94,7 +111,7 @@ internal static class IntegrationProgram
 }
 
 internal sealed class WorkerPublicationSmoke(string executable, string cylinder, string rejectedSource,
-    string label, ParametricMeshProfile profile, int expectedTriangles)
+    string label, ParametricMeshProfile profile, int expectedTriangles, string? faultExecutable)
 {
     private sealed class Hold
     {
@@ -104,7 +121,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     }
 
     private Hold? nextHold;
-    private int calls, concurrent, previews, corruptNext, closeNext, cleanupCount;
+    private int calls, concurrent, previews, corruptNext, geometryFaultNext, closeNext, cleanupCount;
     private int uiThread, closePid;
     private readonly TaskCompletionSource<bool> rootContained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkerObservation? closeObservation;
@@ -121,7 +138,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             var hold = Interlocked.Exchange(ref nextHold, null);
             bool corrupt = Interlocked.Exchange(ref corruptNext, 0) == 1;
             bool closing = Interlocked.Exchange(ref closeNext, 0) == 1;
-            var result = RunWorker(path, token, corrupt, closing);
+            bool geometryFault = Interlocked.Exchange(ref geometryFaultNext, 0) == 1;
+            var result = RunWorker(path, token, corrupt, closing, geometryFault);
             if (hold is not null)
             {
                 IntegrationProgram.Require(result.Mesh is not null, "HELD_RESULT");
@@ -135,7 +153,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         finally { Interlocked.Decrement(ref concurrent); }
     }
 
-    private ViewerLoadResult RunWorker(string path, CancellationToken token, bool corrupt, bool closing)
+    private ViewerLoadResult RunWorker(string path, CancellationToken token, bool corrupt, bool closing, bool geometryFault)
     {
         token.ThrowIfCancellationRequested();
         byte[] source;
@@ -154,8 +172,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             var expected = ParametricWorkerStaging.Stage(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile);
             IntegrationProgram.Require(!dir.Contains('"') && !dir.EndsWith('\\'), "STAGING_ARGUMENT");
             cleanup = false;
-            var observed = WorkerLifecycle.Run(global::Program.AdmissionKey, executable,
-                "\"" + dir + "\" " + ParametricWorkerStaging.Mode,
+            var observed = WorkerLifecycle.Run(global::Program.AdmissionKey,
+                geometryFault ? faultExecutable ?? throw new InvalidOperationException("FAULT_WORKER_REQUIRED") : executable,
+                "\"" + dir + "\" " + (geometryFault ? "--probe-parametric-wrong-radius" : ParametricWorkerStaging.Mode),
                 TimeSpan.FromSeconds(30), token, captureResources: true,
                 beforeResumeForProbe: closing ? id =>
                 {
@@ -214,8 +233,26 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
             IntegrationProgram.Require(decoded.Declaration.MaximumChordalDeviationMillimetres == plan.LocalChordBudgetMillimetres, "CHORD_PLAN");
             bool oblique = label != "legacy";
-            IntegrationProgram.Require(!oblique || reference.Fingerprint == IndependentObliqueCylinderAudit.SourceHash,
+            IntegrationProgram.Require(!oblique || ReviewedCylinderReferences.Find(reference.Fingerprint)?.Producer == "oriented",
                 "OBLIQUE_REFERENCE");
+            if (geometryFault)
+            {
+                // Exit zero, exact envelope, content digest, face map, declared
+                // profile and independent inspection must pass before audit.
+                IntegrationProgram.Require(observed.ExitCode == 0 && oblique &&
+                    decoded.Mesh.TriangleCount == expectedTriangles &&
+                    lastAuditedContent is not null && decoded.MeshContentSha256 != lastAuditedContent,
+                    "GEOMETRY_FAULT_CONTROL");
+                ParametricCylinderPayload.VerifyInspection(reference, decoded.Faces, profile, decoded.Inspection);
+                try { _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference); }
+                catch (InvalidDataException error) when (error.Message == "OBLIQUE_AUDIT_RADIAL")
+                {
+                    string payloadHash = Convert.ToHexString(SHA256.HashData(opaque.Bytes));
+                    Console.WriteLine($"VIEWER_V2_GEOMETRY_AUDIT_REJECT_PASS source_sha256={expected.SourceSha256} profile_sha256={profile.ProfileSha256} payload_sha256={payloadHash} content_sha256={decoded.MeshContentSha256} worker_exit=0 transport_valid=1 inspection_valid=1 code=OBLIQUE_AUDIT_RADIAL");
+                    return new(null, null, "VIEWER_WORKER_GEOMETRY_INVALID");
+                }
+                throw new InvalidOperationException("VIEWER_V2_GEOMETRY_FAULT_NOT_REJECTED");
+            }
             _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference, reportTrim: oblique);
             IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "AUDITED_TRIANGLES");
             lastAuditedContent = decoded.MeshContentSha256;
@@ -242,7 +279,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         uiThread = Environment.CurrentManagedThreadId;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
         if (label != "legacy")
-            IntegrationProgram.Require(hash == IndependentObliqueCylinderAudit.SourceHash, "OBLIQUE_SOURCE");
+            IntegrationProgram.Require(ReviewedCylinderReferences.Find(hash)?.Producer == "oriented", "OBLIQUE_SOURCE");
         window.ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ViewerViewModel.State) && window.ViewModel.State == ViewerState.PreviewVisible)
@@ -296,6 +333,18 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             window.LastSourceFingerprint is null && window.OutstandingLoads == 0, "CORRUPT_PUBLICATION");
         Console.WriteLine("VIEWER_V2_CORRUPT_REJECT_PASS visible=0");
 
+        if (faultExecutable is not null)
+        {
+            Interlocked.Exchange(ref geometryFaultNext, 1);
+            await window.LoadStepAsync(cylinder);
+            await IntegrationProgram.WaitUntil(() => triangles() == 0);
+            IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
+                window.LastDiagnosticCode == "VIEWER_WORKER_GEOMETRY_INVALID" && previews == 1 &&
+                !window.IsMeshVisible && window.LastSourceFingerprint is null && window.OutstandingLoads == 0,
+                "GEOMETRY_FAULT_PUBLICATION");
+            Console.WriteLine("VIEWER_V2_GEOMETRY_PUBLICATION_REJECT_PASS visible=0 triangles=0 published=0");
+        }
+
         Interlocked.Exchange(ref closeNext, 1);
         pendingClose = window.LoadStepAsync(cylinder);
         await rootContained.Task.WaitAsync(TimeSpan.FromSeconds(40));
@@ -307,13 +356,14 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
 
     internal void VerifyClosed(ViewerWindow window)
     {
+        int expectedCalls = faultExecutable is null ? 6 : 7;
         IntegrationProgram.Require(pendingClose is { IsCompletedSuccessfully: true } &&
             closeObservation is { Outcome: WorkerOutcome.Cancelled, Pid: var pid, ActiveBeforeStop: >= 1 } && pid == closePid &&
             window.IsClosing && window.OutstandingLoads == 0 && window.ViewModel.State == ViewerState.Closing &&
-            Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref calls) == 6 &&
-            Volatile.Read(ref cleanupCount) == 6 && previews == 1 && window.LastSourceFingerprint is null,
+            Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref calls) == expectedCalls &&
+            Volatile.Read(ref cleanupCount) == expectedCalls && previews == 1 && window.LastSourceFingerprint is null,
             "CLOSE_DRAIN");
-        Console.WriteLine("VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging=6 outstanding=0");
+        Console.WriteLine($"VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging={expectedCalls} outstanding=0");
     }
 
     private Hold Arm()

@@ -154,8 +154,7 @@ internal static class ParametricEvidenceBundle
         bool sphere=expected.Operation==3;
         Check(expected.Operation is 2 or 3,"V2_EVIDENCE_OPERATION");
         Check(sphere?reference.Fingerprint==StepMeshPreviewService.ReviewedSphereSourceFingerprint:
-            reference.Fingerprint==StepMeshPreviewService.ReviewedCylinderSourceFingerprint||
-            reference.Fingerprint==IndependentObliqueCylinderAudit.SourceHash,"V2_EVIDENCE_SOURCE");
+            ReviewedCylinderReferences.Find(reference.Fingerprint) is not null,"V2_EVIDENCE_SOURCE");
         using var header=new MemoryStream(bundle.Result,false);
         using var payload=new MemoryStream(bundle.Payload,false);
         // Replay of successful bytes only: terminal/current flags are not historical claims.

@@ -18,6 +18,10 @@ internal static class WorkerProgram
                 return ParametricWorkerProgram.Run(directory);
             if (args.Length == 2 && args[1] == ParametricWorkerStaging.SphereMode)
                 return ParametricWorkerProgram.RunSphere(directory);
+#if MPC_LIFECYCLE_FAULT_PROBE
+            if (args.Length == 2 && args[1] == WorkerGeometryFaultProbe.Mode)
+                return ParametricWorkerProgram.Run(directory, incorrectGeometry: true);
+#endif
             var input = MeshRequestStaging.Read(directory);
 #if MPC_LIFECYCLE_FAULT_PROBE
             if (args.Length == 2 && WorkerLifecycleFaultProbe.IsMode(args[1]))

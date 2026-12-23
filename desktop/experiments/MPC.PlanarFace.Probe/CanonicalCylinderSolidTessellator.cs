@@ -26,7 +26,8 @@ internal static class CanonicalCylinderSolidTessellator
     }
 
     // Explicit opt-in for the independently qualified off-axis prototype.
-    // No Viewer/Worker or legacy API selects this path.
+    // The opt-in operation-2 Worker selects this path only through the embedded reviewed registry.
+    // The normal in-process Viewer and legacy API do not select it.
     internal static (SolidMeshResult Result,CircularSectionTolerance Tolerance) CreateOrientedParametric(
         Solid solid,Guid revision,ParametricGeometryTolerance profile,CancellationToken token)
     {

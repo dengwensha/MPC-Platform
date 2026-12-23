@@ -114,6 +114,7 @@ jobs:
             'operation=2 case=segment-cap code=SegmentLimit exit=3',
             'operation=2 case=unsupported code=UnsupportedGeometry exit=4',
             'operation=2 case=unsupported-oblique-unreviewed code=UnsupportedGeometry exit=4',
+            'operation=2 case=unsupported-external-manifest code=UnsupportedGeometry exit=4',
             'operation=2 case=oblique-payload-cap code=PayloadLimit exit=3',
             'operation=2 case=oblique-segment-cap code=SegmentLimit exit=3',
             'operation=3 case=corrupt code=InvalidSource exit=2',
@@ -123,13 +124,26 @@ jobs:
             'operation=3 case=unsupported code=UnsupportedGeometry exit=4',
             'operation=3 case=wrong-mode code=ModeMismatch exit=2'
           )
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_DIAGNOSTIC_PASS *' }).Count -ne 13) { throw 'Expected exact Worker diagnostic count' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_DIAGNOSTIC_PASS *' }).Count -ne 14) { throw 'Expected exact Worker diagnostic count' }
           foreach ($case in $diagnostics) {
             if (@($lines | Where-Object { $_ -eq "MESH_V2_WORKER_DIAGNOSTIC_PASS $case" }).Count -ne 1) { throw "Expected Worker diagnostic missing: $case" }
           }
           if (@($lines | Where-Object { $_ -eq 'MESH_V2_WORKER_UNBOUND_PASS case=malformed-header' }).Count -ne 1) { throw 'Expected unbound request evidence missing' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_SPHERE_WORKER_CASE_PASS *' }).Count -ne 8 -or @($lines | Where-Object { $_ -eq 'MESH_V2_SPHERE_WORKER_PASS success=2 failed=6 terminal=8 cleanup=8 readmission=8' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_SPHERE_WORKER_EVIDENCE case=(absent|explicit) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(99224|117648) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 2) { throw 'Expected isolated sphere Worker evidence missing' }
-          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_CASE_PASS *' }).Count -ne 14 -or @($lines | Where-Object { $_ -eq 'MESH_V2_MANAGED_WORKER_PASS success=6 failed=8 terminal=14 cleanup=14 readmission=14' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_WORKER_EVIDENCE case=(absent|explicit|below|oblique-absent|oblique-explicit|oblique-below) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 6) { throw 'Expected isolated v2 Worker evidence missing' }
+          if (@($lines | Where-Object { $_ -like 'MESH_V2_WORKER_CASE_PASS *' }).Count -ne 15 -or @($lines | Where-Object { $_ -eq 'MESH_V2_MANAGED_WORKER_PASS success=6 failed=9 terminal=15 cleanup=15 readmission=15' }).Count -ne 1 -or @($lines | Where-Object { $_ -match '^MESH_V2_WORKER_EVIDENCE case=(absent|explicit|below|oblique-absent|oblique-explicit|oblique-below) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=[0-9A-F]{64} profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} revision=[0-9a-f]{32} triangles=(632|1448) bytes=[0-9]+ radial_mm=[0-9.Ee+-]+ facet_rad=[0-9.Ee+-]+ elapsed_ms=[0-9]+ resident_peak=[0-9]+ process_commit_peak=[0-9]+ job_commit_peak=[0-9]+ commit_limit=536870912$' }).Count -ne 6) { throw 'Expected isolated v2 Worker evidence missing' }
+          if (@($lines | Where-Object { $_ -cmatch '^MESH_V2_EXTERNAL_MANIFEST_REJECT_PASS source_sha256=[0-9A-F]{64} valid_sidecar=1 unpublished=1$' }).Count -ne 1 -or $lines -notcontains 'MESH_V2_WORKER_CASE_PASS case=unsupported-external-manifest exit=4 triangles=0 terminal=1 readmission=1') { throw 'Expected external manifest refusal evidence missing' }
+          # Pin actual S01 Worker source/content identity for both admitted references.
+          $reviewedContent = @(
+            @{ Case='absent'; Source='A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65'; Content='1CEBBFD56073EAB3652B86D30808DEB0EFDB5271AD6B47AAC49CD7E4D351C714' },
+            @{ Case='below'; Source='A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65'; Content='1CEBBFD56073EAB3652B86D30808DEB0EFDB5271AD6B47AAC49CD7E4D351C714' },
+            @{ Case='explicit'; Source='A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65'; Content='C5585661825C05548B27BCFACDDDD7830BC2A9E2BA585FD7258F2DF1001AA87A' },
+            @{ Case='oblique-absent'; Source='B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1' },
+            @{ Case='oblique-below'; Source='B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'; Content='9748D8FA3FBEB2E6D6D1C652397C4F80C44C58AE71E6A75371C3564772F720A1' },
+            @{ Case='oblique-explicit'; Source='B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'; Content='685BA97D8B07CEACBAB329C3B36965F509E56777D7DF6B80C0F4BD700F5D57C5' }
+          )
+          foreach ($case in $reviewedContent) {
+            if (@($lines | Where-Object { $_ -cmatch "^MESH_V2_WORKER_EVIDENCE case=$($case.Case) request=[0-9a-f]{32} request_sha256=[0-9A-F]{64} source_sha256=$($case.Source) profile_sha256=[0-9A-F]{64} payload_sha256=[0-9A-F]{64} content_sha256=$($case.Content) " }).Count -ne 1) { throw "Reviewed Worker content identity changed: $($case.Case)" }
+          }
           if (@($lines | Where-Object { $_ -eq 'MESH_V2_RADIUS_INSPECTION_PASS threshold_mm=60 actual_mm=50 below=2 planar_na=2 unchanged=1' }).Count -ne 1) { throw 'Expected independent minimum radius evidence missing' }
           if (@($lines | Where-Object { $_ -eq 'MESH_V2_OBLIQUE_RADIUS_INSPECTION_PASS threshold_mm=60 actual_mm=50 below=2 planar_na=2 unchanged=1' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'MESH_V2_OBLIQUE_AUDIT_PASS *' }).Count -ne 3 -or @($lines | Where-Object { $_ -like 'MESH_V2_OBLIQUE_TRIM_PASS *' }).Count -ne 12) { throw 'Missing independently audited Worker oblique evidence' }
           if (@($lines | Where-Object { $_ -like 'MESH_V2_EVIDENCE_REJECTION_PASS *' }).Count -ne 60) { throw 'Expected evidence rejection cases missing' }

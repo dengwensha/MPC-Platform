@@ -35,6 +35,8 @@
     <ProjectReference Include="../MPC.Mesh.Contract/MPC.Mesh.Contract.csproj" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/IndependentTrimCoverage.cs" Link="IndependentTrimCoverage.cs" />
+    <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedCylinderReferences.cs" Link="ReviewedCylinderReferences.cs" />
+    <EmbeddedResource Include="../MPC.Mesh.Transport.Probe/ReviewedReferences/cylinders.v1.json" LogicalName="MPC.ReviewedCylinderReferences.v1.json" />
     <Compile Include="../MPC.Mesh.Transport.Probe/IndependentObliqueCylinderAudit.cs" Link="IndependentObliqueCylinderAudit.cs" />
   </ItemGroup>
 </Project>
