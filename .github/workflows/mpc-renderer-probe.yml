@@ -356,7 +356,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "171" -or $c.executed -ne "171" -or $c.passed -ne "171") { throw "Expected exactly 171 isolated mesh cases." }
+            if ($c.total -ne "182" -or $c.executed -ne "182" -or $c.passed -ne "182") { throw "Expected exactly 182 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -505,7 +505,22 @@ jobs:
                 Write-Host $record
               }
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 171/171"
+            foreach ($semi in @(45,5)) {
+              foreach ($pose in @(0,1)) {
+                $report = Join-Path $evidence "conical-trim-$semi-$pose.txt"
+                if (-not (Test-Path $report -PathType Leaf)) { throw "Missing conical trim certificate." }
+                $records = @(Get-Content $report)
+                $segments = if (($semi -eq 45 -and $pose -eq 0) -or ($semi -eq 5 -and $pose -eq 1)) { 4 } else { 8 }
+                if ($records.Count -ne 5) { throw "Expected five conical trim face records." }
+                foreach ($face in 0..4) {
+                  $edges = if ($face -eq 0) { 2*$segments+2 } elseif ($face -le 2) { $segments+2 } else { 4 }
+                  $matched = @($records | Where-Object { $_ -cmatch "^CONICAL_TRIM_CERTIFICATE_PASS semi_deg=$semi pose=$pose segments=$segments face=$face chart_mm2=[0-9.Ee+-]+ analytic_mm2=[0-9.Ee+-]+ boundary_edges=$edges$" })
+                  if ($matched.Count -ne 1) { throw "Malformed conical trim face certificate." }
+                  Write-Host $matched[0]
+                }
+              }
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 182/182"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
