@@ -21,6 +21,7 @@
     <None Update="TestData/RU-QuarterCone-5-Oblique.step" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestData/T003_OBLIQUE_R50.step" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestData/VC01-reference-support.v2.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/VC01-reference-trim.v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T001_PRISM.step"
           Link="TestData/Step/Golden/T001_PRISM.step" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/MPC.Tests/TestData/Step/Golden/T002_SPHERE.step"

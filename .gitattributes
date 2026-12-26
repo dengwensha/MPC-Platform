@@ -10,3 +10,4 @@ desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-45-Oblique.
 desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Z.step -text
 desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/RU-QuarterCone-5-Oblique.step -text
 desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/VC01-reference-support.v2.json -text
+desktop/experiments/MPC.StepMesh.Probe.Tests/TestData/VC01-reference-trim.v1.json -text
