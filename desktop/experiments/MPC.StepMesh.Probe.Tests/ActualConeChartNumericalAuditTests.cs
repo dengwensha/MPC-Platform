@@ -4,7 +4,7 @@ using MPC.Mesh.Contract;
 using MPC.PlanarFace.Probe;
 using MPC.StepMesh.Evidence;
 using Xunit.Abstractions;
-using Audit=ActualConeChartNumericalAudit;
+using Audit=global::MPC.StepMesh.Probe.Tests.ActualConeChartNumericalAudit;
 using Legacy=IndependentConicalReferenceAudit;
 
 namespace MPC.StepMesh.Probe.Tests;
