@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "290" -or $c.executed -ne "290" -or $c.passed -ne "290") { throw "Expected exactly 290 isolated mesh cases." }
+            if ($c.total -ne "301" -or $c.executed -ne "301" -or $c.passed -ne "301") { throw "Expected exactly 301 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -685,7 +685,18 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_SOURCE_MESH_SCOPE_PASS sources=4 continuous_charts=4 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 290/290"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-source-boundary-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing source boundary topology certificate." }
+              $record = @(Get-Content $report)
+              $welded = [int](3 * $case.triangles / 2)
+              $segments = [int]($case.triangles / 2 + 5)
+              $wanted = "VC01_SOURCE_BOUNDARY_TOPOLOGY_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) vertices=$($case.vertices) welded_edges=$welded face_disks=5 shared_chains=9 corners=6 vertex_links=$($case.vertices) boundary_segments=$segments new_trim=INCONCLUSIVE"
+              if ($record.Count -ne 1 -or $record[0] -cne $wanted) { throw "Wrong source boundary topology certificate (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_BOUNDARY_TOPOLOGY_SCOPE_PASS sources=4 topology_certified=4 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 301/301"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

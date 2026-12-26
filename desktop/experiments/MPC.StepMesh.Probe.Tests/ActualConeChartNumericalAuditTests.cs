@@ -8,6 +8,7 @@ using Audit=global::MPC.StepMesh.Probe.Tests.ActualConeChartNumericalAudit;
 using Legacy=IndependentConicalReferenceAudit;
 using Source=global::MPC.StepMesh.Probe.Tests.IndependentSourceConeEnclosure;
 using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorrespondence;
+using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundaryTopology;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -178,5 +179,127 @@ public sealed class ActualConeChartNumericalAuditTests
         Assert.NotEqual(StepMeshContentFingerprint.Compute(mesh),changed);
         var error=Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,bad,ids,changed)).Message;
         Assert.Contains(error,new[]{"SOURCE_MESH_CONE_BOUND","SOURCE_MESH_PLANE_BOUND","SOURCE_MESH_LINE_BOUND","SOURCE_MESH_RING_BOUND","SOURCE_MESH_CORNER_BOUND"});
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,20,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,40,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,14,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,50,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasManifestDirectedBoundaryChains(string sha,bool angle,int triangles,int vertices,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var metric=Correspondence.Inspect(bytes,sha,mesh,ids,content);
+        var e=BoundaryTopology.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(metric.Corners,e.Corners);Assert.Equal(metric.BoundaryPairs,e.Chains);
+        Assert.Equal(vertices,e.Vertices);Assert.Equal(triangles,e.Triangles);
+        Assert.Equal(3*triangles/2,e.Edges);Assert.Equal(5,e.FaceDisks);Assert.Equal(9,e.Chains);Assert.Equal(6,e.Corners);
+        Assert.Equal(vertices,e.VertexLinks);Assert.InRange(e.BoundarySegments,9,e.Edges);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_SOURCE_BOUNDARY_TOPOLOGY_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={e.Triangles} vertices={e.Vertices} welded_edges={e.Edges} face_disks={e.FaceDisks} shared_chains={e.Chains} corners={e.Corners} vertex_links={e.VertexLinks} boundary_segments={e.BoundarySegments} new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-source-boundary-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    private static MeshSnapshot TopologyCandidate(MeshSnapshot original,int[] indices,int[] faces)=>
+        new(original.Revision,original.Unit,original.Frame,original.Positions.ToArray(),indices,original.Normals.ToArray(),faces);
+
+    [Fact]
+    public void SourceBoundaryTopologySurvivesTriangleReorderingAndCyclicIndexRotation()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.O45,true);
+        int[] order=Enumerable.Range(0,mesh.TriangleCount).Reverse().ToArray();
+        var changed=TopologyCandidate(mesh,order.SelectMany(t=>new[]{mesh.TriangleIndices[3*t+1],mesh.TriangleIndices[3*t+2],mesh.TriangleIndices[3*t]}).ToArray(),
+            order.Select(t=>mesh.FaceIndices[t]).ToArray());
+        var a=BoundaryTopology.Inspect(Manifest(),bytes,Audit.O45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b=BoundaryTopology.Inspect(Manifest(),bytes,Audit.O45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a,b);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsGloballyReversedButClosedShell()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        for(int t=0;t<mesh.TriangleCount;t++)(ix[3*t+1],ix[3*t+2])=(ix[3*t+2],ix[3*t+1]);
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_CHAIN_DIRECTION",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsLocallyReversedTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();(ix[1],ix[2])=(ix[2],ix[1]);
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_WINDING",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsMissingTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var changed=TopologyCandidate(mesh,mesh.TriangleIndices.Skip(3).ToArray(),mesh.FaceIndices.Skip(1).ToArray());
+        Assert.Contains(Assert.Throws<InvalidDataException>(()=>BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,
+            StepMeshContentFingerprint.Compute(changed))).Message,new[]{"SOURCE_TOPOLOGY_UNUSED_VERTEX","SOURCE_TOPOLOGY_WINDING"});
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsDuplicateTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var changed=TopologyCandidate(mesh,mesh.TriangleIndices.Concat(mesh.TriangleIndices.Take(3)).ToArray(),mesh.FaceIndices.Append(mesh.FaceIndices[0]).ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_TRIANGLE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsUnboundManifestSourceContentAndFaceMap()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var manifest=Manifest();string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("SOURCE_TOPOLOGY_SOURCE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest.Append((byte)10).ToArray(),bytes,Audit.Z45,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_TOPOLOGY_SOURCE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z5,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_TOPOLOGY_CONTENT",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z45,mesh,ids,new string('0',64))).Message);
+        ids[0]=ids[1];
+        Assert.Equal("SOURCE_TOPOLOGY_FACE_MAP",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z45,mesh,ids,content)).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologySurvivesAnInteriorSideDiagonalFlip()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        var directed=new Dictionary<(int,int),(int Triangle,int Opposite)>();
+        var choices=new List<(int A,int B,int C,int D,int First,int Second)>();
+        for(int t=0;t<mesh.TriangleCount;t++)
+        {
+            if(ids[mesh.FaceIndices[t]]!="#805")continue;
+            for(int k=0;k<3;k++)
+            {
+                int a=ix[3*t+k],b=ix[3*t+(k+1)%3],c=ix[3*t+(k+2)%3];
+                if(directed.TryGetValue((b,a),out var other)&&other.Opposite!=c)
+                    choices.Add((a,b,c,other.Opposite,t,other.Triangle));
+                directed.Add((a,b),(t,c));
+            }
+        }
+        var flip=choices.First(f=>!directed.ContainsKey((f.C,f.D))&&!directed.ContainsKey((f.D,f.C)));
+        // Opposite half-edges (a,b,c)/(b,a,d) become (c,a,d)/(c,d,b).
+        ix[3*flip.First]=flip.C;ix[3*flip.First+1]=flip.A;ix[3*flip.First+2]=flip.D;
+        ix[3*flip.Second]=flip.C;ix[3*flip.Second+1]=flip.D;ix[3*flip.Second+2]=flip.B;
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        var a0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a0,b0); // combinatorial scope only; no metric acceptance for mutated mesh
     }
 }
