@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "274" -or $c.executed -ne "274" -or $c.passed -ne "274") { throw "Expected exactly 274 isolated mesh cases." }
+            if ($c.total -ne "282" -or $c.executed -ne "282" -or $c.passed -ne "282") { throw "Expected exactly 282 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -655,7 +655,21 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_ACTUAL_CHART_SCOPE_AUDIT_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 274/274"
+            $sourceEnclosures = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 q_bits=128 frame=0 apex=6544079664249160952399 height=6544079664249160952399 rings=6544079664249160826613 centers=0 slope=6544079664249160826547 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937 q_bits=128 frame=3024732150408342063828 apex=464848855055927930663086 height=924695331142719101656481 rings=896949606440704751855059 centers=377713427282241694932094 slope=20155374341086698831089 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0 q_bits=128 frame=0 apex=25908605515601882138505 height=25908605515601882138505 rings=905579802696637910718 centers=0 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B q_bits=128 frame=3024732150408342063828 apex=436059327365382320407484 height=881511039606900686345053 rings=80294511811632628590171 centers=377713427282241694932094 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'}
+            )
+            foreach ($case in $sourceEnclosures) {
+              $report = Join-Path $evidence "vc01-source-enclosure-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing certified source enclosure." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong certified source enclosure (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_ENCLOSURE_SCOPE_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 282/282"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
