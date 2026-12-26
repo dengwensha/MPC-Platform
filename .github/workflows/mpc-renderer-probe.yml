@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "206" -or $c.executed -ne "206" -or $c.passed -ne "206") { throw "Expected exactly 206 isolated mesh cases." }
+            if ($c.total -ne "216" -or $c.executed -ne "216" -or $c.passed -ne "216") { throw "Expected exactly 216 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -586,7 +586,26 @@ jobs:
               if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_PARENT_AUDIT_PASS source_sha256=$sha explicit=$explicit profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} radius_min_mm=[0-9.Ee+-]+ radius_max_mm=[0-9.Ee+-]+ relation=$relation threshold_mm=0\.1 faces=5 higher_all_below=1$") { throw "Malformed conical parent audit." }
               Write-Host $record[0]
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 206/206"
+            $vc01Cases = @(
+              @{sha='A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65'; bytes=9270; root='#98'; faces=4},
+              @{sha='B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'; bytes=9136; root='#98'; faces=4},
+              @{sha='AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193'; bytes=5798; root='#2'; faces=2},
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; bytes=4005; root='#1000'; faces=5},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; bytes=5039; root='#1000'; faces=5},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; bytes=4216; root='#1000'; faces=5},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; bytes=5046; root='#1000'; faces=5}
+            )
+            foreach ($case in $vc01Cases) {
+              $sha = $case.sha
+              $report = Join-Path $evidence "vc01-reference-$sha.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing VC01 reference evidence." }
+              $record = @(Get-Content $report)
+              $wanted = "VC01_SUPPORT_REFERENCE_PASS source_sha256=$sha bytes=$($case.bytes) root=$($case.root) faces=$($case.faces) manifest_sha256=71F893A8DBC325CAC82206D0184B028B67BD472DABCA7AC9D7FA47C22566BF22"
+              if ($record.Count -ne 1 -or $record[0] -cne $wanted) { throw "Wrong VC01 reference evidence." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SUPPORT_MANIFEST_PASS sources=7 faces=30"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 216/216"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
