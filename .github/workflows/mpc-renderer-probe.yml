@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "266" -or $c.executed -ne "266" -or $c.passed -ne "266") { throw "Expected exactly 266 isolated mesh cases." }
+            if ($c.total -ne "274" -or $c.executed -ne "274" -or $c.passed -ne "274") { throw "Expected exactly 274 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -640,7 +640,22 @@ jobs:
               if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong independent cone slice evidence." }
               Write-Host $record[0]
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 266/266"
+            $actualChartCases = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; profile='F3DE29E651A35EE6E4E669392DE4223B564FB1B27BD9AAFC6A43AB6CA159B033'; content='4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4'; triangles=36; vertices=20; side=18; rounded='0'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; profile='ECAEE633394E7225D8BDB565B2DA7F59618C9E3E986AC0BD63C6930B24F55940'; content='8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA'; triangles=76; vertices=40; side=38; rounded='[1-9][0-9]*'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; profile='F2DA0C53D671221EDBAE80B46A9B8AEAD346278FE5227243AD6FDFA1BE864B38'; content='C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47'; triangles=24; vertices=14; side=12; rounded='0'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; profile='E38539AA2F3CB3304A5562A36D55A701B037E72010A58DDE1D650EE34A8404A5'; content='9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A'; triangles=96; vertices=50; side=48; rounded='[1-9][0-9]*'}
+            )
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-actual-chart-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing actual chart correspondence audit." }
+              $record = @(Get-Content $report)
+              $pattern = "^VC01_ACTUAL_CHART_AUDIT_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) vertices=$($case.vertices) side_vertices=$($case.side) ring_vertices=$($case.side) rounded=$($case.rounded) side_off_exact=[1-9][0-9]* plane_off_exact=[0-9]+ ring_off_exact=[1-9][0-9]* outside_exact=[0-9]+ arithmetic_bound_mm=1e-12 nominal_bound_mm=1e-10 legacy=PASS new_trim=INCONCLUSIVE$"
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch $pattern) { throw "Wrong actual chart correspondence audit (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_ACTUAL_CHART_SCOPE_AUDIT_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 274/274"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
