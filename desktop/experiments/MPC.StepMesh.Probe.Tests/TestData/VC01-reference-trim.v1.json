@@ -1,0 +1,1578 @@
+{
+  "schemaVersion": 1,
+  "supportManifestSha256": "71F893A8DBC325CAC82206D0184B028B67BD472DABCA7AC9D7FA47C22566BF22",
+  "sources": [
+    {
+      "file": "RU-QuarterCone.step",
+      "sourceSha256": "56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2",
+      "sourceBytes": 4005,
+      "root": "#1000",
+      "shell": "#999",
+      "vertices": [
+        {
+          "id": "#7",
+          "point": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "#8",
+          "point": [
+            1,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "#9",
+          "point": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "id": "#10",
+          "point": [
+            0,
+            0,
+            2
+          ]
+        },
+        {
+          "id": "#11",
+          "point": [
+            2,
+            0,
+            2
+          ]
+        },
+        {
+          "id": "#12",
+          "point": [
+            0,
+            2,
+            2
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "#26",
+          "start": "#7",
+          "end": "#8",
+          "curveId": "#25",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#27",
+          "start": "#8",
+          "end": "#9",
+          "curveId": "#21",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": [
+            1,
+            0,
+            0
+          ],
+          "radius": 1,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#31",
+          "start": "#9",
+          "end": "#7",
+          "curveId": "#30",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#35",
+          "start": "#7",
+          "end": "#10",
+          "curveId": "#34",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#39",
+          "start": "#10",
+          "end": "#11",
+          "curveId": "#38",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#40",
+          "start": "#11",
+          "end": "#12",
+          "curveId": "#22",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": [
+            1,
+            0,
+            0
+          ],
+          "radius": 2,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#44",
+          "start": "#12",
+          "end": "#10",
+          "curveId": "#43",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            2,
+            2
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#48",
+          "start": "#8",
+          "end": "#11",
+          "curveId": "#47",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            1,
+            0,
+            1
+          ],
+          "direction": [
+            0.7071067811865475,
+            0,
+            0.7071067811865475
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#52",
+          "start": "#9",
+          "end": "#12",
+          "curveId": "#51",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            1,
+            1
+          ],
+          "direction": [
+            0,
+            0.7071067811865475,
+            0.7071067811865475
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        }
+      ],
+      "faces": [
+        {
+          "id": "#801",
+          "boundId": "#65",
+          "loopId": "#64",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#61",
+              "edgeId": "#31",
+              "forward": false
+            },
+            {
+              "id": "#62",
+              "edgeId": "#27",
+              "forward": false
+            },
+            {
+              "id": "#63",
+              "edgeId": "#26",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#802",
+          "boundId": "#70",
+          "loopId": "#69",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#66",
+              "edgeId": "#39",
+              "forward": true
+            },
+            {
+              "id": "#67",
+              "edgeId": "#40",
+              "forward": true
+            },
+            {
+              "id": "#68",
+              "edgeId": "#44",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#803",
+          "boundId": "#76",
+          "loopId": "#75",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#71",
+              "edgeId": "#26",
+              "forward": true
+            },
+            {
+              "id": "#72",
+              "edgeId": "#48",
+              "forward": true
+            },
+            {
+              "id": "#73",
+              "edgeId": "#39",
+              "forward": false
+            },
+            {
+              "id": "#74",
+              "edgeId": "#35",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#804",
+          "boundId": "#82",
+          "loopId": "#81",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#77",
+              "edgeId": "#35",
+              "forward": true
+            },
+            {
+              "id": "#78",
+              "edgeId": "#44",
+              "forward": false
+            },
+            {
+              "id": "#79",
+              "edgeId": "#52",
+              "forward": false
+            },
+            {
+              "id": "#80",
+              "edgeId": "#31",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#805",
+          "boundId": "#88",
+          "loopId": "#87",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#83",
+              "edgeId": "#27",
+              "forward": true
+            },
+            {
+              "id": "#84",
+              "edgeId": "#52",
+              "forward": true
+            },
+            {
+              "id": "#85",
+              "edgeId": "#40",
+              "forward": false
+            },
+            {
+              "id": "#86",
+              "edgeId": "#48",
+              "forward": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-45-Oblique.step",
+      "sourceSha256": "71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937",
+      "sourceBytes": 5039,
+      "root": "#1000",
+      "shell": "#999",
+      "vertices": [
+        {
+          "id": "#7",
+          "point": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ]
+        },
+        {
+          "id": "#8",
+          "point": [
+            11.333333333333332,
+            -6.666666666666666,
+            20.333333333333336
+          ]
+        },
+        {
+          "id": "#9",
+          "point": [
+            11.333333333333332,
+            -5.666666666666667,
+            19.333333333333336
+          ]
+        },
+        {
+          "id": "#10",
+          "point": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ]
+        },
+        {
+          "id": "#11",
+          "point": [
+            11.666666666666666,
+            -6.333333333333333,
+            21.666666666666664
+          ]
+        },
+        {
+          "id": "#12",
+          "point": [
+            11.666666666666666,
+            -4.333333333333334,
+            19.666666666666664
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "#26",
+          "start": "#7",
+          "end": "#8",
+          "curveId": "#25",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#27",
+          "start": "#8",
+          "end": "#9",
+          "curveId": "#21",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "radius": 0.9999999999999999,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#31",
+          "start": "#9",
+          "end": "#7",
+          "curveId": "#30",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            11.333333333333332,
+            -5.666666666666667,
+            19.333333333333336
+          ],
+          "direction": [
+            -0.6666666666666666,
+            -0.6666666666666666,
+            0.3333333333333333
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#35",
+          "start": "#7",
+          "end": "#10",
+          "curveId": "#34",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#39",
+          "start": "#10",
+          "end": "#11",
+          "curveId": "#38",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ],
+          "direction": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#40",
+          "start": "#11",
+          "end": "#12",
+          "curveId": "#22",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "radius": 1.9999999999999998,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#44",
+          "start": "#12",
+          "end": "#10",
+          "curveId": "#43",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            11.666666666666666,
+            -4.333333333333334,
+            19.666666666666664
+          ],
+          "direction": [
+            -0.6666666666666666,
+            -0.6666666666666666,
+            0.3333333333333333
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#48",
+          "start": "#8",
+          "end": "#11",
+          "curveId": "#47",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            11.333333333333332,
+            -6.666666666666666,
+            20.333333333333336
+          ],
+          "direction": [
+            0.23570226039551578,
+            0.23570226039551587,
+            0.9428090415820634
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#52",
+          "start": "#9",
+          "end": "#12",
+          "curveId": "#51",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            11.333333333333332,
+            -5.666666666666667,
+            19.333333333333336
+          ],
+          "direction": [
+            0.23570226039551578,
+            0.9428090415820634,
+            0.23570226039551587
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        }
+      ],
+      "faces": [
+        {
+          "id": "#801",
+          "boundId": "#65",
+          "loopId": "#64",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#61",
+              "edgeId": "#31",
+              "forward": false
+            },
+            {
+              "id": "#62",
+              "edgeId": "#27",
+              "forward": false
+            },
+            {
+              "id": "#63",
+              "edgeId": "#26",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#802",
+          "boundId": "#70",
+          "loopId": "#69",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#66",
+              "edgeId": "#39",
+              "forward": true
+            },
+            {
+              "id": "#67",
+              "edgeId": "#40",
+              "forward": true
+            },
+            {
+              "id": "#68",
+              "edgeId": "#44",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#803",
+          "boundId": "#76",
+          "loopId": "#75",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#71",
+              "edgeId": "#26",
+              "forward": true
+            },
+            {
+              "id": "#72",
+              "edgeId": "#48",
+              "forward": true
+            },
+            {
+              "id": "#73",
+              "edgeId": "#39",
+              "forward": false
+            },
+            {
+              "id": "#74",
+              "edgeId": "#35",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#804",
+          "boundId": "#82",
+          "loopId": "#81",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#77",
+              "edgeId": "#35",
+              "forward": true
+            },
+            {
+              "id": "#78",
+              "edgeId": "#44",
+              "forward": false
+            },
+            {
+              "id": "#79",
+              "edgeId": "#52",
+              "forward": false
+            },
+            {
+              "id": "#80",
+              "edgeId": "#31",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#805",
+          "boundId": "#88",
+          "loopId": "#87",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#83",
+              "edgeId": "#27",
+              "forward": true
+            },
+            {
+              "id": "#84",
+              "edgeId": "#52",
+              "forward": true
+            },
+            {
+              "id": "#85",
+              "edgeId": "#40",
+              "forward": false
+            },
+            {
+              "id": "#86",
+              "edgeId": "#48",
+              "forward": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-5-Z.step",
+      "sourceSha256": "00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0",
+      "sourceBytes": 4216,
+      "root": "#1000",
+      "shell": "#999",
+      "vertices": [
+        {
+          "id": "#7",
+          "point": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "#8",
+          "point": [
+            0.08748866352592401,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "#9",
+          "point": [
+            0,
+            0.08748866352592401,
+            1
+          ]
+        },
+        {
+          "id": "#10",
+          "point": [
+            0,
+            0,
+            2
+          ]
+        },
+        {
+          "id": "#11",
+          "point": [
+            0.17497732705184801,
+            0,
+            2
+          ]
+        },
+        {
+          "id": "#12",
+          "point": [
+            0,
+            0.17497732705184801,
+            2
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "#26",
+          "start": "#7",
+          "end": "#8",
+          "curveId": "#25",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#27",
+          "start": "#8",
+          "end": "#9",
+          "curveId": "#21",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": [
+            1,
+            0,
+            0
+          ],
+          "radius": 0.08748866352592401,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#31",
+          "start": "#9",
+          "end": "#7",
+          "curveId": "#30",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0.08748866352592401,
+            1
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#35",
+          "start": "#7",
+          "end": "#10",
+          "curveId": "#34",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            1
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#39",
+          "start": "#10",
+          "end": "#11",
+          "curveId": "#38",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#40",
+          "start": "#11",
+          "end": "#12",
+          "curveId": "#22",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0,
+            2
+          ],
+          "direction": [
+            0,
+            0,
+            1
+          ],
+          "referenceDirection": [
+            1,
+            0,
+            0
+          ],
+          "radius": 0.17497732705184801,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#44",
+          "start": "#12",
+          "end": "#10",
+          "curveId": "#43",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0.17497732705184801,
+            2
+          ],
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#48",
+          "start": "#8",
+          "end": "#11",
+          "curveId": "#47",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0.08748866352592401,
+            0,
+            1
+          ],
+          "direction": [
+            0.08715574274765817,
+            0,
+            0.9961946980917455
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#52",
+          "start": "#9",
+          "end": "#12",
+          "curveId": "#51",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            0,
+            0.08748866352592401,
+            1
+          ],
+          "direction": [
+            0,
+            0.08715574274765817,
+            0.9961946980917455
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        }
+      ],
+      "faces": [
+        {
+          "id": "#801",
+          "boundId": "#65",
+          "loopId": "#64",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#61",
+              "edgeId": "#31",
+              "forward": false
+            },
+            {
+              "id": "#62",
+              "edgeId": "#27",
+              "forward": false
+            },
+            {
+              "id": "#63",
+              "edgeId": "#26",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#802",
+          "boundId": "#70",
+          "loopId": "#69",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#66",
+              "edgeId": "#39",
+              "forward": true
+            },
+            {
+              "id": "#67",
+              "edgeId": "#40",
+              "forward": true
+            },
+            {
+              "id": "#68",
+              "edgeId": "#44",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#803",
+          "boundId": "#76",
+          "loopId": "#75",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#71",
+              "edgeId": "#26",
+              "forward": true
+            },
+            {
+              "id": "#72",
+              "edgeId": "#48",
+              "forward": true
+            },
+            {
+              "id": "#73",
+              "edgeId": "#39",
+              "forward": false
+            },
+            {
+              "id": "#74",
+              "edgeId": "#35",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#804",
+          "boundId": "#82",
+          "loopId": "#81",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#77",
+              "edgeId": "#35",
+              "forward": true
+            },
+            {
+              "id": "#78",
+              "edgeId": "#44",
+              "forward": false
+            },
+            {
+              "id": "#79",
+              "edgeId": "#52",
+              "forward": false
+            },
+            {
+              "id": "#80",
+              "edgeId": "#31",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#805",
+          "boundId": "#88",
+          "loopId": "#87",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#83",
+              "edgeId": "#27",
+              "forward": true
+            },
+            {
+              "id": "#84",
+              "edgeId": "#52",
+              "forward": true
+            },
+            {
+              "id": "#85",
+              "edgeId": "#40",
+              "forward": false
+            },
+            {
+              "id": "#86",
+              "edgeId": "#48",
+              "forward": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-5-Oblique.step",
+      "sourceSha256": "504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B",
+      "sourceBytes": 5046,
+      "root": "#1000",
+      "shell": "#999",
+      "vertices": [
+        {
+          "id": "#7",
+          "point": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ]
+        },
+        {
+          "id": "#8",
+          "point": [
+            10.724992442350615,
+            -6.3624962211753076,
+            19.72499244235062
+          ]
+        },
+        {
+          "id": "#9",
+          "point": [
+            10.724992442350615,
+            -6.275007557649384,
+            19.637503778824694
+          ]
+        },
+        {
+          "id": "#10",
+          "point": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ]
+        },
+        {
+          "id": "#11",
+          "point": [
+            10.449984884701232,
+            -5.724992442350616,
+            20.44998488470123
+          ]
+        },
+        {
+          "id": "#12",
+          "point": [
+            10.449984884701232,
+            -5.550015115298768,
+            20.27500755764938
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "#26",
+          "start": "#7",
+          "end": "#8",
+          "curveId": "#25",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#27",
+          "start": "#8",
+          "end": "#9",
+          "curveId": "#21",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "radius": 0.08748866352592401,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#31",
+          "start": "#9",
+          "end": "#7",
+          "curveId": "#30",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.724992442350615,
+            -6.275007557649384,
+            19.637503778824694
+          ],
+          "direction": [
+            -0.6666666666666666,
+            -0.6666666666666666,
+            0.3333333333333333
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#35",
+          "start": "#7",
+          "end": "#10",
+          "curveId": "#34",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.666666666666666,
+            -6.333333333333333,
+            19.666666666666668
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#39",
+          "start": "#10",
+          "end": "#11",
+          "curveId": "#38",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ],
+          "direction": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#40",
+          "start": "#11",
+          "end": "#12",
+          "curveId": "#22",
+          "kind": "CIRCLE",
+          "curveSameSense": true,
+          "origin": [
+            10.333333333333334,
+            -5.666666666666667,
+            20.333333333333332
+          ],
+          "direction": [
+            -0.3333333333333333,
+            0.6666666666666666,
+            0.6666666666666666
+          ],
+          "referenceDirection": [
+            0.6666666666666666,
+            -0.3333333333333333,
+            0.6666666666666666
+          ],
+          "radius": 0.17497732705184801,
+          "sweepRadians": 1.5707963267948966
+        },
+        {
+          "id": "#44",
+          "start": "#12",
+          "end": "#10",
+          "curveId": "#43",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.449984884701232,
+            -5.550015115298768,
+            20.27500755764938
+          ],
+          "direction": [
+            -0.6666666666666666,
+            -0.6666666666666666,
+            0.3333333333333333
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#48",
+          "start": "#8",
+          "end": "#11",
+          "curveId": "#47",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.724992442350615,
+            -6.3624962211753076,
+            19.72499244235062
+          ],
+          "direction": [
+            -0.2739610708654764,
+            0.6350778844786109,
+            0.722233627226269
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        },
+        {
+          "id": "#52",
+          "start": "#9",
+          "end": "#12",
+          "curveId": "#51",
+          "kind": "LINE",
+          "curveSameSense": true,
+          "origin": [
+            10.724992442350615,
+            -6.275007557649384,
+            19.637503778824694
+          ],
+          "direction": [
+            -0.2739610708654764,
+            0.722233627226269,
+            0.6350778844786109
+          ],
+          "referenceDirection": null,
+          "radius": null,
+          "sweepRadians": null
+        }
+      ],
+      "faces": [
+        {
+          "id": "#801",
+          "boundId": "#65",
+          "loopId": "#64",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#61",
+              "edgeId": "#31",
+              "forward": false
+            },
+            {
+              "id": "#62",
+              "edgeId": "#27",
+              "forward": false
+            },
+            {
+              "id": "#63",
+              "edgeId": "#26",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#802",
+          "boundId": "#70",
+          "loopId": "#69",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#66",
+              "edgeId": "#39",
+              "forward": true
+            },
+            {
+              "id": "#67",
+              "edgeId": "#40",
+              "forward": true
+            },
+            {
+              "id": "#68",
+              "edgeId": "#44",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#803",
+          "boundId": "#76",
+          "loopId": "#75",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#71",
+              "edgeId": "#26",
+              "forward": true
+            },
+            {
+              "id": "#72",
+              "edgeId": "#48",
+              "forward": true
+            },
+            {
+              "id": "#73",
+              "edgeId": "#39",
+              "forward": false
+            },
+            {
+              "id": "#74",
+              "edgeId": "#35",
+              "forward": false
+            }
+          ]
+        },
+        {
+          "id": "#804",
+          "boundId": "#82",
+          "loopId": "#81",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#77",
+              "edgeId": "#35",
+              "forward": true
+            },
+            {
+              "id": "#78",
+              "edgeId": "#44",
+              "forward": false
+            },
+            {
+              "id": "#79",
+              "edgeId": "#52",
+              "forward": false
+            },
+            {
+              "id": "#80",
+              "edgeId": "#31",
+              "forward": true
+            }
+          ]
+        },
+        {
+          "id": "#805",
+          "boundId": "#88",
+          "loopId": "#87",
+          "forward": true,
+          "boundForward": true,
+          "uses": [
+            {
+              "id": "#83",
+              "edgeId": "#27",
+              "forward": true
+            },
+            {
+              "id": "#84",
+              "edgeId": "#52",
+              "forward": true
+            },
+            {
+              "id": "#85",
+              "edgeId": "#40",
+              "forward": false
+            },
+            {
+              "id": "#86",
+              "edgeId": "#48",
+              "forward": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,494 @@
+using System.Numerics;
+using MPC.Application.Step;
+using MPC.Mesh.Contract;
+using MPC.PlanarFace.Probe;
+using MPC.StepMesh.Evidence;
+using Xunit.Abstractions;
+using Audit=global::MPC.StepMesh.Probe.Tests.ActualConeChartNumericalAudit;
+using Legacy=IndependentConicalReferenceAudit;
+using Source=global::MPC.StepMesh.Probe.Tests.IndependentSourceConeEnclosure;
+using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorrespondence;
+using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundaryTopology;
+using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
+using FaceCoverage=global::MPC.StepMesh.Probe.Tests.IndependentProjectedFaceCoverage;
+
+namespace MPC.StepMesh.Probe.Tests;
+
+public sealed class ActualConeChartNumericalAuditTests
+{
+    private readonly ITestOutputHelper output;
+    public ActualConeChartNumericalAuditTests(ITestOutputHelper output)=>this.output=output;
+    private static byte[] Manifest()=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","VC01-reference-trim.v1.json"));
+    private static (byte[] Captured,MeshSnapshot Mesh,string[] Ids,ParametricMeshProfile Profile) Produce(string hash,bool explicitAngle)
+    {
+        var r=Assert.IsType<ReviewedConicalReferences.Reference>(ReviewedConicalReferences.Find(hash));
+        byte[] bytes=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData",r.File));
+        var g=StepCanonicalGeometryPreviewService.ImportCaptured(bytes).Geometry??throw new InvalidOperationException("CHART_TEST_IMPORT");
+        bool small=hash==Audit.Z5||hash==Audit.O5;
+        var profile=new ParametricMeshProfile(.1,small ? 0.005 : 0.025,explicitAngle ? (small ? 8 : 10)*Math.PI/180 : null);
+        var made=CanonicalConicalSolidTessellator.Create(g.Assembly.Solid,Guid.NewGuid(),profile,default);
+        string[] ids=made.CanonicalFaceIds.Select(id=>g.SourceFaces.Single(x=>x.Value.Id==id).Key).ToArray();
+        var raw=made.Mesh;
+        var mesh=new MeshSnapshot(raw.Revision,MeshLengthUnit.Millimetre,raw.Frame,raw.Positions.ToArray(),
+            raw.TriangleIndices.ToArray(),raw.Normals.ToArray(),raw.FaceIndices.ToArray());
+        return (bytes,mesh,ids,profile);
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,20,18,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,40,38,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,14,12,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,50,48,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasBoundedButNonexactNominalCorrespondence(string sha,bool explicitAngle,
+        int triangles,int vertices,int side,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,explicitAngle);
+        string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal(expectedContent,content);Assert.Equal(triangles,mesh.TriangleCount);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(content,legacy.ContentSha256);
+        Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(5,legacy.Coverage.Length);
+        var e=Audit.Inspect(Manifest(),bytes,sha,mesh,ids,profile,content);
+        Assert.Equal(VerificationOutcome.Inconclusive,e.Outcome);
+        Assert.Equal("CONE_CORRESPONDENCE_PENDING",e.Code);
+        Assert.Equal(vertices,e.Vertices);Assert.Equal(side,e.SideVertices);Assert.Equal(side,e.RingVertices);
+        Assert.InRange(e.SideOffNominal,1,side);Assert.InRange(e.RingOffNominal,1,side);
+        if(sha==Audit.Z45||sha==Audit.Z5)Assert.Equal(0,e.RoundedVertices);
+        else Assert.InRange(e.RoundedVertices,1,vertices);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh)); // no mutation
+        string record=FormattableString.Invariant($"VC01_ACTUAL_CHART_AUDIT_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={triangles} vertices={vertices} side_vertices={side} ring_vertices={e.RingVertices} rounded={e.RoundedVertices} side_off_exact={e.SideOffNominal} plane_off_exact={e.PlaneOffNominal} ring_off_exact={e.RingOffNominal} outside_exact={e.OutsideNominal} arithmetic_bound_mm=1e-12 nominal_bound_mm=1e-10 legacy=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-actual-chart-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void RationalFrameKnownPointAndNonDyadicProjection()
+    {
+        var frame=new Audit.Frame(true);
+        BigInteger q=BigInteger.One<<1074;
+        var p=frame.Project(new(13,-8,21));
+        Assert.Equal(3,p.Denominator);Assert.Equal(9*q,p.X);Assert.Equal(BigInteger.Zero,p.Y);
+        Assert.Equal(BigInteger.Zero,p.H);Assert.False(p.Rounded);
+        // unit X translation from apex maps to (2/3,2/3,-1/3).
+        var u=frame.Project(new(12,-7,19));
+        Assert.Equal(2*q,u.X);Assert.Equal(2*q,u.Y);Assert.Equal(-q,u.H);Assert.True(u.Rounded);
+    }
+
+    [Fact]
+    public void ExactSideAndBoundedNonexactSideAreDistinguished()
+    {
+        var frame=new Audit.Frame(false);
+        var on=frame.Project(new(1,0,1));
+        var near=frame.Project(new(1.00000000001,0,1));
+        var far=frame.Project(new(1.01,0,1));
+        Assert.True(Audit.SideWithin(on,1,0));
+        Assert.False(Audit.SideWithin(near,1,0));Assert.True(Audit.SideWithin(near,1,Audit.NominalCeiling));
+        Assert.False(Audit.SideWithin(far,1,Audit.NominalCeiling));
+    }
+
+    [Fact]
+    public void WrongFrameDirectionRejectsDiagnosticReconciliation()
+    {
+        var frame=new Audit.Frame(true);
+        frame.Direction(new(-1d/3,2d/3,2d/3),2);
+        Assert.Equal("CONE_CORRESPONDENCE_DIRECTION",
+            Assert.Throws<InvalidDataException>(()=>frame.Direction(new(0,0,1),2)).Message);
+    }
+
+    [Fact]
+    public void WrongManifestSourceContentAndFaceIdentityRejectBeforeReconciliation()
+    {
+        var (bytes,mesh,ids,profile)=Produce(Audit.Z45,false);
+        byte[] m=Manifest();string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("CONE_CORRESPONDENCE_MANIFEST",Assert.Throws<InvalidDataException>(()=>
+            Audit.Inspect(m.Append((byte)10).ToArray(),bytes,Audit.Z45,mesh,ids,profile,content)).Message);
+        Assert.Equal("CONE_CORRESPONDENCE_SOURCE",Assert.Throws<InvalidDataException>(()=>
+            Audit.Inspect(m,bytes.Append((byte)10).ToArray(),Audit.Z45,mesh,ids,profile,content)).Message);
+        Assert.Equal("CONE_CORRESPONDENCE_CONTENT",Assert.Throws<InvalidDataException>(()=>
+            Audit.Inspect(m,bytes,Audit.Z45,mesh,ids,profile,new string('0',64))).Message);
+        ids[0]=ids[1];
+        Assert.Equal("CONE_CORRESPONDENCE_FACE_MAP",Assert.Throws<InvalidDataException>(()=>
+            Audit.Inspect(m,bytes,Audit.Z45,mesh,ids,profile,content)).Message);
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,20,18,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,40,38,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,14,12,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,50,48,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasUniformChartAndBoundaryVertexEnclosures(string sha,bool angle,int triangles,int vertices,int sides,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);
+        Assert.Equal(content,legacy.ContentSha256);
+        var e=Correspondence.Inspect(bytes,sha,mesh,ids,content);
+        Assert.Equal(vertices,e.Vertices);Assert.Equal(triangles,e.Triangles);Assert.Equal(sides,e.SideVertices);
+        Assert.Equal(9,e.BoundaryPairs);Assert.Equal(6,e.Corners);
+        foreach(var bound in new[]{e.ChartBound,e.ConeBound,e.PlaneBound,e.LineBound,e.RingBound,e.CornerBound})
+            Assert.InRange(bound,BigInteger.Zero,Correspondence.Bound);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_SOURCE_MESH_CORRESPONDENCE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 triangles={triangles} vertices={vertices} side_vertices={sides} boundary_pairs={e.BoundaryPairs} corners={e.Corners} chart={e.ChartBound} cone={e.ConeBound} planes={e.PlaneBound} lines={e.LineBound} rings={e.RingBound} corner={e.CornerBound} bound_scaled={Correspondence.Bound} continuous_chart=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-source-mesh-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void SourceMeshExactBinaryAndSquareIncludeZeroAndRejectNonfinite()
+    {
+        var x=Correspondence.Binary(0.1);
+        Assert.Equal(IndependentPlanarTrimOracle.Exact(0.1)*Source.I.Q/(BigInteger.One<<1074),x.Lo);
+        Assert.Equal(x.Lo,x.Hi);
+        var y=Correspondence.Square(new Source.I(-Source.I.Q,2*Source.I.Q));
+        Assert.Equal(BigInteger.Zero,y.Lo);Assert.Equal(4*Source.I.Q,y.Hi);
+        Assert.Throws<InvalidDataException>(()=>Correspondence.Binary(double.NaN));
+    }
+
+    [Fact]
+    public void SourceMeshPointResidualsSeparateOnSupportFromDisplacement()
+    {
+        var on=Correspondence.World(new MeshPoint(1,0,1));
+        var off=Correspondence.World(new MeshPoint(1.01,0,1));
+        Assert.Equal(BigInteger.Zero,Correspondence.ConeResidual(on,Source.I.N(1)));
+        Assert.True(Correspondence.ConeResidual(off,Source.I.N(1))>Correspondence.Bound);
+        var origin=Correspondence.World(new MeshPoint(0,0,0));
+        var direction=Correspondence.World(new MeshPoint(1,0,0));
+        Assert.Equal(BigInteger.Zero,Correspondence.LineResidual(direction,origin,direction));
+        Assert.True(Correspondence.LineResidual(on,origin,direction)>Correspondence.Bound);
+    }
+
+    [Fact]
+    public void SourceMeshCorrespondenceRejectsWrongHashContentAndFaceIdentity()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("SOURCE_HASH",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z5,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_MESH_CONTENT",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,mesh,ids,new string('0',64))).Message);
+        ids[0]=ids[1];
+        Assert.Equal("SOURCE_MESH_FACE_MAP",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,mesh,ids,content)).Message);
+    }
+
+    [Fact]
+    public void SourceMeshCorrespondenceRejectsTranslatedMeshEvenWithRecomputedContent()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var translated=mesh.Positions.Select(p=>new MeshPoint(p.X+0.01,p.Y,p.Z)).ToArray();
+        var bad=new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,translated,mesh.TriangleIndices.ToArray(),mesh.Normals.ToArray(),mesh.FaceIndices.ToArray());
+        string changed=StepMeshContentFingerprint.Compute(bad);
+        Assert.NotEqual(StepMeshContentFingerprint.Compute(mesh),changed);
+        var error=Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,bad,ids,changed)).Message;
+        Assert.Contains(error,new[]{"SOURCE_MESH_CONE_BOUND","SOURCE_MESH_PLANE_BOUND","SOURCE_MESH_LINE_BOUND","SOURCE_MESH_RING_BOUND","SOURCE_MESH_CORNER_BOUND"});
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,20,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,40,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,14,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,50,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasManifestDirectedBoundaryChains(string sha,bool angle,int triangles,int vertices,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var metric=Correspondence.Inspect(bytes,sha,mesh,ids,content);
+        var e=BoundaryTopology.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(metric.Corners,e.Corners);Assert.Equal(metric.BoundaryPairs,e.Chains);
+        Assert.Equal(vertices,e.Vertices);Assert.Equal(triangles,e.Triangles);
+        Assert.Equal(3*triangles/2,e.Edges);Assert.Equal(5,e.FaceDisks);Assert.Equal(9,e.Chains);Assert.Equal(6,e.Corners);
+        Assert.Equal(vertices,e.VertexLinks);Assert.InRange(e.BoundarySegments,9,e.Edges);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_SOURCE_BOUNDARY_TOPOLOGY_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={e.Triangles} vertices={e.Vertices} welded_edges={e.Edges} face_disks={e.FaceDisks} shared_chains={e.Chains} corners={e.Corners} vertex_links={e.VertexLinks} boundary_segments={e.BoundarySegments} new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-source-boundary-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    private static MeshSnapshot TopologyCandidate(MeshSnapshot original,int[] indices,int[] faces)=>
+        new(original.Revision,original.Unit,original.Frame,original.Positions.ToArray(),indices,original.Normals.ToArray(),faces);
+
+    [Fact]
+    public void SourceBoundaryTopologySurvivesTriangleReorderingAndCyclicIndexRotation()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.O45,true);
+        int[] order=Enumerable.Range(0,mesh.TriangleCount).Reverse().ToArray();
+        var changed=TopologyCandidate(mesh,order.SelectMany(t=>new[]{mesh.TriangleIndices[3*t+1],mesh.TriangleIndices[3*t+2],mesh.TriangleIndices[3*t]}).ToArray(),
+            order.Select(t=>mesh.FaceIndices[t]).ToArray());
+        var a=BoundaryTopology.Inspect(Manifest(),bytes,Audit.O45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b=BoundaryTopology.Inspect(Manifest(),bytes,Audit.O45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a,b);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsGloballyReversedButClosedShell()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        for(int t=0;t<mesh.TriangleCount;t++)(ix[3*t+1],ix[3*t+2])=(ix[3*t+2],ix[3*t+1]);
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_CHAIN_DIRECTION",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsLocallyReversedTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();(ix[1],ix[2])=(ix[2],ix[1]);
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_WINDING",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsMissingTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var changed=TopologyCandidate(mesh,mesh.TriangleIndices.Skip(3).ToArray(),mesh.FaceIndices.Skip(1).ToArray());
+        Assert.Contains(Assert.Throws<InvalidDataException>(()=>BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,
+            StepMeshContentFingerprint.Compute(changed))).Message,new[]{"SOURCE_TOPOLOGY_UNUSED_VERTEX","SOURCE_TOPOLOGY_WINDING"});
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsDuplicateTriangle()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var changed=TopologyCandidate(mesh,mesh.TriangleIndices.Concat(mesh.TriangleIndices.Take(3)).ToArray(),mesh.FaceIndices.Append(mesh.FaceIndices[0]).ToArray());
+        Assert.Equal("SOURCE_TOPOLOGY_TRIANGLE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed))).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologyRejectsUnboundManifestSourceContentAndFaceMap()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var manifest=Manifest();string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("SOURCE_TOPOLOGY_SOURCE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest.Append((byte)10).ToArray(),bytes,Audit.Z45,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_TOPOLOGY_SOURCE",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z5,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_TOPOLOGY_CONTENT",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z45,mesh,ids,new string('0',64))).Message);
+        ids[0]=ids[1];
+        Assert.Equal("SOURCE_TOPOLOGY_FACE_MAP",Assert.Throws<InvalidDataException>(()=>
+            BoundaryTopology.Inspect(manifest,bytes,Audit.Z45,mesh,ids,content)).Message);
+    }
+
+    [Fact]
+    public void SourceBoundaryTopologySurvivesAnInteriorSideDiagonalFlip()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        var directed=new Dictionary<(int,int),(int Triangle,int Opposite)>();
+        var choices=new List<(int A,int B,int C,int D,int First,int Second)>();
+        for(int t=0;t<mesh.TriangleCount;t++)
+        {
+            if(ids[mesh.FaceIndices[t]]!="#805")continue;
+            for(int k=0;k<3;k++)
+            {
+                int a=ix[3*t+k],b=ix[3*t+(k+1)%3],c=ix[3*t+(k+2)%3];
+                if(directed.TryGetValue((b,a),out var other)&&other.Opposite!=c)
+                    choices.Add((a,b,c,other.Opposite,t,other.Triangle));
+                directed.Add((a,b),(t,c));
+            }
+        }
+        var flip=choices.First(f=>!directed.ContainsKey((f.C,f.D))&&!directed.ContainsKey((f.D,f.C)));
+        // Opposite half-edges (a,b,c)/(b,a,d) become (c,a,d)/(c,d,b).
+        ix[3*flip.First]=flip.C;ix[3*flip.First+1]=flip.A;ix[3*flip.First+2]=flip.D;
+        ix[3*flip.Second]=flip.C;ix[3*flip.Second+1]=flip.D;ix[3*flip.Second+2]=flip.B;
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        var a0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a0,b0); // combinatorial scope only; no metric acceptance for mutated mesh
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,23,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,43,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,17,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,53,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasCertifiedFiniteProjectedEdgeDomains(string sha,bool angle,int segments,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var e=FiniteDomain.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(7,e.Lines);Assert.Equal(2,e.Arcs);Assert.Equal(segments,e.Segments);
+        foreach(var err in new[]{e.LineEndpointError,e.ArcEndpointError,e.SourceArcEndpointError})
+            Assert.InRange(err,BigInteger.Zero,Correspondence.Bound);
+        Assert.True(e.MinLineStep>0&&e.MinArcStep>0);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_FINITE_EDGE_DOMAIN_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 line_edges={e.Lines} arc_edges={e.Arcs} segments={e.Segments} line_endpoint={e.LineEndpointError} arc_endpoint={e.ArcEndpointError} source_arc_phase={e.SourceArcEndpointError} min_line_step={e.MinLineStep} min_arc_step={e.MinArcStep} bound_scaled={Correspondence.Bound} projected_domain=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-finite-edge-domain-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceAcceptsNonuniformStrictSamples()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        var r=FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(1,4),Source.I.Ratio(3,4),one},one);
+        Assert.Equal(BigInteger.Zero,r.EndpointError);Assert.Equal(Source.I.Q/4,r.MinStep);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsBacktrackingAndOvershootDespiteMatchingEndpoints()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(3,4),Source.I.Ratio(1,4),one},one)).Message);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(5,4),one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsStrictButWrongEndpoints()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal("FINITE_EDGE_ENDPOINT_BOUND",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{Source.I.Ratio(1,4),Source.I.Ratio(3,4)},one)).Message);
+        Assert.Equal("FINITE_EDGE_SOURCE_SPAN",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(one,z,new[]{z,one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsUnprovedIntervalOrientation()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);BigInteger h=Source.I.Q/2;
+        var a=new Source.I(h-2,h+2);var b=new Source.I(h+1,h+3);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,a,b,one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeArcParameterIsRayInvariantAndRejectsInvalidChart()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal(z,FiniteDomain.ArcParameter(one,z));Assert.Equal(one,FiniteDomain.ArcParameter(z,one));
+        Assert.Equal(Source.I.Ratio(1,4),FiniteDomain.ArcParameter(Source.I.N(3),one));
+        Assert.Equal(Source.I.Ratio(1,4),FiniteDomain.ArcParameter(Source.I.N(6),Source.I.N(2)));
+        Assert.Equal("FINITE_EDGE_ARC_CHART",Assert.Throws<InvalidDataException>(()=>FiniteDomain.ArcParameter(one,Source.I.N(-1))).Message);
+        Assert.Equal("FINITE_EDGE_ARC_CHART",Assert.Throws<InvalidDataException>(()=>FiniteDomain.ArcParameter(Source.I.N(-1),z)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeArcEndpointErrorIsLengthBoundNotAnAngleTolerance()
+    {
+        var scale=Source.I.N(4);
+        Assert.Equal(Source.I.Q/2,FiniteDomain.LengthError(Source.I.Ratio(1,8),scale));
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        var p=Source.I.Decimal("0.000000000001");
+        var r=FiniteDomain.Trace(z,one,new[]{p,Source.I.Ratio(1,2),one-p},scale);
+        Assert.InRange(r.EndpointError,BigInteger.One,Correspondence.Bound);
+        Assert.Throws<InvalidDataException>(()=>FiniteDomain.LengthError(p,z));
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,46,209,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,86,1009,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,34,86,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,106,1634,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshContinuouslyCoversItsOwnProjectedFacePolygons(string sha,bool angle,int triangles,int boundary,int pairs,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var e=FaceCoverage.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(5,e.Faces);Assert.Equal(triangles,e.Triangles);Assert.Equal(boundary,e.BoundarySegments);
+        Assert.Equal(boundary,e.AdjacentChecks);Assert.Equal(pairs,e.DisjointChecks);Assert.True(e.MinDet>0);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_PROJECTED_FACE_COVERAGE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 faces={e.Faces} triangles={e.Triangles} boundary_segments={e.BoundarySegments} adjacent={e.AdjacentChecks} disjoint={e.DisjointChecks} min_det={e.MinDet} own_polygon_coverage=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-projected-face-coverage-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    private static FaceCoverage.P P2(int x,int y)=>new(Source.I.N(x),Source.I.N(y));
+
+    [Fact]
+    public void ProjectedBoundaryAllowsConcavityAndCollinearForwardSubdivision()
+    {
+        var e=FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(1,0),P2(2,0),P2(2,2),P2(1,1),P2(0,2)});
+        Assert.Equal(6,e.Adjacent);Assert.Equal(9,e.Disjoint);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsBowTieIntersection()
+    {
+        Assert.Equal("FACE_CHART_BOUNDARY_INTERSECTION",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,2),P2(0,2),P2(2,0)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsAdjacentRetracing()
+    {
+        Assert.Equal("FACE_CHART_ADJACENT",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,0),P2(1,0),P2(1,1),P2(0,1)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsNonadjacentTouch()
+    {
+        Assert.Equal("FACE_CHART_BOUNDARY_INTERSECTION",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,0),P2(2,2),P2(1,0),P2(0,2)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryDoesNotTreatUnresolvedIntervalsAsSeparation()
+    {
+        Assert.True(FaceCoverage.Separated(P2(0,0),P2(1,0),P2(2,0),P2(3,0)));
+        Assert.False(FaceCoverage.Separated(P2(0,0),P2(2,0),P2(1,0),P2(3,0)));
+        var uncertain=new Source.I(-1,1);
+        Assert.False(FaceCoverage.Separated(P2(0,0),P2(2,0),new FaceCoverage.P(Source.I.N(0),uncertain),
+            new FaceCoverage.P(Source.I.N(2),uncertain)));
+    }
+
+    [Fact]
+    public void ProjectedOrientationRequiresStrictLowerDeterminantAndSourceChartDirection()
+    {
+        var a=P2(0,0);var b=P2(1,0);var c=P2(0,1);
+        Assert.Equal(Source.I.Q,FaceCoverage.Orient(a,b,c).Lo);
+        Assert.True(FaceCoverage.Orient(a,c,b).Hi<0);
+        Assert.Equal(BigInteger.Zero,FaceCoverage.Orient(a,b,P2(2,0)).Lo);
+        var uncertain=new FaceCoverage.P(Source.I.N(2),new Source.I(-1,1));
+        Assert.True(FaceCoverage.Orient(a,b,uncertain).Lo<=0&&FaceCoverage.Orient(a,b,uncertain).Hi>=0);
+        Source.V L(int x,int y,int h)=>new(Source.I.N(x),Source.I.N(y),Source.I.N(h));
+        Assert.True(FaceCoverage.Orient(FaceCoverage.Project("#805",L(1,0,1)),
+            FaceCoverage.Project("#805",L(0,1,1)),FaceCoverage.Project("#805",L(0,2,2))).Lo>0);
+    }
+
+    [Fact]
+    public void ProjectedCoverageSurvivesAnInteriorSideDiagonalFlip()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        var directed=new Dictionary<(int,int),(int Triangle,int Opposite)>();
+        var choices=new List<(int A,int B,int C,int D,int First,int Second)>();
+        for(int t=0;t<mesh.TriangleCount;t++)
+        {
+            if(ids[mesh.FaceIndices[t]]!="#805")continue;
+            for(int k=0;k<3;k++)
+            {
+                int a=ix[3*t+k],b=ix[3*t+(k+1)%3],c=ix[3*t+(k+2)%3];
+                if(directed.TryGetValue((b,a),out var other)&&other.Opposite!=c)
+                    choices.Add((a,b,c,other.Opposite,t,other.Triangle));
+                directed.Add((a,b),(t,c));
+            }
+        }
+        var flip=choices.First(f=>!directed.ContainsKey((f.C,f.D))&&!directed.ContainsKey((f.D,f.C)));
+        ix[3*flip.First]=flip.C;ix[3*flip.First+1]=flip.A;ix[3*flip.First+2]=flip.D;
+        ix[3*flip.Second]=flip.C;ix[3*flip.Second+1]=flip.D;ix[3*flip.Second+2]=flip.B;
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        var a0=FaceCoverage.Inspect(Manifest(),bytes,Audit.Z45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b0=FaceCoverage.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a0 with {MinDet=b0.MinDet},b0);
+        Assert.True(a0.MinDet>0&&b0.MinDet>0);
+        // No assertion of changed mesh's physical analytic deviation budget.
+    }
+}

@@ -1,0 +1,9 @@
+# MPC-UI-VC01-A03-S01 — Common Reference Manifest Schema & Strict Reader [NEW BUILD]
+
+Date: 2026-12-26 Europe/Istanbul. Start / reviewed S02 8a2b66eb4e3ea76d77286974e77e75d1a48d8012 (#183 draft). Exact-head Renderer 51425960774, Mesh Transport 51425960707, Full 51425960726 PASS; checked merge tree 9cb31204244707448b413202863d3203ee72764f identical. CI logs confirm 55/55 contract, negative count, BCL dependency gate, 206/206 isolated mesh, 2298/2298 regression (+3 targeted). S02 CLOSED. Foundation #156 remains draft CL08 6c465954; main unchanged.
+
+DR11-N01 and DR11a-N01..N03: cylinder and cone v1 registries differ, sphere hard-coded. S02 support types lack common strict on-disk registry. BUILD JUSTIFIED for additive candidate schema 2 and reader only. Source SHA/byte count/root and per-face ID, sense and analytic support; four families. Strict fields, type/finite values, unique source and face IDs, independent trusted manifest SHA pin before parse, owned views. MatchCapturedSource recomputes actual bytes hash and checks size. Limits 64 KiB manifest, 64 sources, 256 faces/source, 1024 total and existing 1 MiB source cap; prototype guards, not product budgets. No untrusted sidecar trust; reference match is not geometry proof.
+
+Support-only: no trim, topology, independent reimport, geometry admission or product authorization. Separate version required for trim extension. Real manifests, oracle, Worker, Viewer, payload, src, legacy gates and hashes unchanged; all DR11a residuals remain open in live paths. Ten synthetic contract cases 55→65, counter negative 65/64, isolated mesh 206 unchanged. CI pending; no merge authorized, product HOLD.
+
+Next A03-S02: independently qualify seven actual references (2 cylinder, 4 cone, 1 sphere), pinned support registry and equivalence, before migration. Senior Review code-map governance preserved.

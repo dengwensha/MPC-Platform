@@ -1,0 +1,564 @@
+{
+  "schemaVersion": 2,
+  "sources": [
+    {
+      "sourceSha256": "A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65",
+      "sourceBytes": 9270,
+      "root": "#98",
+      "faces": [
+        {
+          "id": "#89",
+          "sense": "forward",
+          "surface": {
+            "family": "cylinder",
+            "origin": [
+              0.0,
+              0.0,
+              50.0
+            ],
+            "direction": [
+              -0.0,
+              -0.0,
+              -1.0
+            ],
+            "radiusMm": 50.0
+          }
+        },
+        {
+          "id": "#101",
+          "sense": "forward",
+          "surface": {
+            "family": "cylinder",
+            "origin": [
+              0.0,
+              0.0,
+              50.0
+            ],
+            "direction": [
+              -0.0,
+              -0.0,
+              -1.0
+            ],
+            "radiusMm": 50.0
+          }
+        },
+        {
+          "id": "#55",
+          "sense": "reversed",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "id": "#10",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              50.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05",
+      "sourceBytes": 9136,
+      "root": "#98",
+      "faces": [
+        {
+          "id": "#89",
+          "sense": "forward",
+          "surface": {
+            "family": "cylinder",
+            "origin": [
+              44.333333333333336,
+              26.333333333333336,
+              35.66666666666667
+            ],
+            "direction": [
+              -0.6666666666666666,
+              -0.6666666666666666,
+              -0.3333333333333333
+            ],
+            "radiusMm": 50.0
+          }
+        },
+        {
+          "id": "#101",
+          "sense": "forward",
+          "surface": {
+            "family": "cylinder",
+            "origin": [
+              44.333333333333336,
+              26.333333333333336,
+              35.66666666666667
+            ],
+            "direction": [
+              -0.6666666666666666,
+              -0.6666666666666666,
+              -0.3333333333333333
+            ],
+            "radiusMm": 50.0
+          }
+        },
+        {
+          "id": "#55",
+          "sense": "reversed",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              11.0,
+              -7.0,
+              19.0
+            ],
+            "direction": [
+              0.6666666666666666,
+              0.6666666666666666,
+              0.3333333333333333
+            ]
+          }
+        },
+        {
+          "id": "#10",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              44.333333333333336,
+              26.333333333333336,
+              35.66666666666667
+            ],
+            "direction": [
+              0.6666666666666666,
+              0.6666666666666666,
+              0.3333333333333333
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193",
+      "sourceBytes": 5798,
+      "root": "#2",
+      "faces": [
+        {
+          "id": "#44",
+          "sense": "forward",
+          "surface": {
+            "family": "sphere",
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "radiusMm": 50.0
+          }
+        },
+        {
+          "id": "#34",
+          "sense": "forward",
+          "surface": {
+            "family": "sphere",
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "radiusMm": 50.0
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2",
+      "sourceBytes": 4005,
+      "root": "#1000",
+      "faces": [
+        {
+          "id": "#805",
+          "sense": "forward",
+          "surface": {
+            "family": "cone",
+            "origin": [
+              0.0,
+              0.0,
+              -2.220446049250313e-16
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "semiAngleRadians": 0.7853981633974483
+          }
+        },
+        {
+          "id": "#801",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          }
+        },
+        {
+          "id": "#802",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              2.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "id": "#803",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              0.0,
+              -1.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "#804",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              -1.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937",
+      "sourceBytes": 5039,
+      "root": "#1000",
+      "faces": [
+        {
+          "id": "#805",
+          "sense": "forward",
+          "surface": {
+            "family": "cone",
+            "origin": [
+              11.0,
+              -7.0,
+              19.0
+            ],
+            "direction": [
+              -0.3333333333333333,
+              0.6666666666666666,
+              0.6666666666666666
+            ],
+            "semiAngleRadians": 0.7853981633974483
+          }
+        },
+        {
+          "id": "#801",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              0.3333333333333333,
+              -0.6666666666666666,
+              -0.6666666666666666
+            ]
+          }
+        },
+        {
+          "id": "#802",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.333333333333334,
+              -5.666666666666667,
+              20.333333333333332
+            ],
+            "direction": [
+              -0.3333333333333333,
+              0.6666666666666666,
+              0.6666666666666666
+            ]
+          }
+        },
+        {
+          "id": "#803",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              -0.6666666666666666,
+              -0.6666666666666666,
+              0.3333333333333333
+            ]
+          }
+        },
+        {
+          "id": "#804",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              -0.6666666666666666,
+              0.3333333333333333,
+              -0.6666666666666666
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0",
+      "sourceBytes": 4216,
+      "root": "#1000",
+      "faces": [
+        {
+          "id": "#805",
+          "sense": "forward",
+          "surface": {
+            "family": "cone",
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "semiAngleRadians": 0.08726646259971647
+          }
+        },
+        {
+          "id": "#801",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          }
+        },
+        {
+          "id": "#802",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              2.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "id": "#803",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              0.0,
+              -1.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "#804",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "direction": [
+              -1.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sourceSha256": "504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B",
+      "sourceBytes": 5046,
+      "root": "#1000",
+      "faces": [
+        {
+          "id": "#805",
+          "sense": "forward",
+          "surface": {
+            "family": "cone",
+            "origin": [
+              11.0,
+              -7.0,
+              19.0
+            ],
+            "direction": [
+              -0.3333333333333333,
+              0.6666666666666666,
+              0.6666666666666666
+            ],
+            "semiAngleRadians": 0.08726646259971647
+          }
+        },
+        {
+          "id": "#801",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              0.3333333333333333,
+              -0.6666666666666666,
+              -0.6666666666666666
+            ]
+          }
+        },
+        {
+          "id": "#802",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.333333333333334,
+              -5.666666666666667,
+              20.333333333333332
+            ],
+            "direction": [
+              -0.3333333333333333,
+              0.6666666666666666,
+              0.6666666666666666
+            ]
+          }
+        },
+        {
+          "id": "#803",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              -0.6666666666666666,
+              -0.6666666666666666,
+              0.3333333333333333
+            ]
+          }
+        },
+        {
+          "id": "#804",
+          "sense": "forward",
+          "surface": {
+            "family": "plane",
+            "origin": [
+              10.666666666666666,
+              -6.333333333333333,
+              19.666666666666668
+            ],
+            "direction": [
+              -0.6666666666666666,
+              0.3333333333333333,
+              -0.6666666666666666
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

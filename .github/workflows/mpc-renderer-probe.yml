@@ -201,7 +201,7 @@ jobs:
           dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
           dotnet build "$project" -c Release --no-restore --warnaserror
           dotnet run --project "$project" -c Release --no-build --no-restore | tee "$RUNNER_TEMP/mesh-contract.log"
-          test "$(grep -Fxc 'MESH_CONTRACT PASS 35/35' "$RUNNER_TEMP/mesh-contract.log")" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT PASS 65/65' "$RUNNER_TEMP/mesh-contract.log")" = 1
           negative="$RUNNER_TEMP/mesh-missing-case.log"
           if dotnet run --project "$project" -c Release --no-build --no-restore -- --verify-missing-case > "$negative" 2>&1; then
             cat "$negative"
@@ -212,7 +212,7 @@ jobs:
           fi
           cat "$negative"
           test "$status" = 1
-          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=35 actual=34' "$negative")" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=65 actual=64' "$negative")" = 1
           if grep -Fq 'MESH_CONTRACT PASS' "$negative"; then exit 1; fi
           echo "MESH_CASE_COUNT_NEGATIVE_CONTROL_PASS"
           git diff --exit-code
@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "206" -or $c.executed -ne "206" -or $c.passed -ne "206") { throw "Expected exactly 206 isolated mesh cases." }
+            if ($c.total -ne "322" -or $c.executed -ne "322" -or $c.passed -ne "322") { throw "Expected exactly 322 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -586,7 +586,154 @@ jobs:
               if ($record.Count -ne 1 -or $record[0] -cnotmatch "^CONICAL_PARENT_AUDIT_PASS source_sha256=$sha explicit=$explicit profile_sha256=[0-9A-F]{64} content_sha256=[0-9A-F]{64} binding_sha256=[0-9A-F]{64} radius_min_mm=[0-9.Ee+-]+ radius_max_mm=[0-9.Ee+-]+ relation=$relation threshold_mm=0\.1 faces=5 higher_all_below=1$") { throw "Malformed conical parent audit." }
               Write-Host $record[0]
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 206/206"
+            $vc01Cases = @(
+              @{sha='A78EBDD2613C4E9D7897B0FAA60061D0B8212BC685CE4480D9963C267E3D4E65'; bytes=9270; root='#98'; faces=4},
+              @{sha='B36C53660B5BEAFC2BFEF4331984EB602C033066F735E8D9A67B02224287AB05'; bytes=9136; root='#98'; faces=4},
+              @{sha='AB1155D291C0C0284B76F80077471C44DB33DD3A593034DD036041A0525C0193'; bytes=5798; root='#2'; faces=2},
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; bytes=4005; root='#1000'; faces=5},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; bytes=5039; root='#1000'; faces=5},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; bytes=4216; root='#1000'; faces=5},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; bytes=5046; root='#1000'; faces=5}
+            )
+            foreach ($case in $vc01Cases) {
+              $sha = $case.sha
+              $report = Join-Path $evidence "vc01-reference-$sha.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing VC01 reference evidence." }
+              $record = @(Get-Content $report)
+              $wanted = "VC01_SUPPORT_REFERENCE_PASS source_sha256=$sha bytes=$($case.bytes) root=$($case.root) faces=$($case.faces) manifest_sha256=71F893A8DBC325CAC82206D0184B028B67BD472DABCA7AC9D7FA47C22566BF22"
+              if ($record.Count -ne 1 -or $record[0] -cne $wanted) { throw "Wrong VC01 reference evidence." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SUPPORT_MANIFEST_PASS sources=7 faces=30"
+            $trimCases = @($vc01Cases | Where-Object { $_.root -ceq '#1000' })
+            if ($trimCases.Count -ne 4) { throw "Expected four VC01 trim reference sources." }
+            foreach ($case in $trimCases) {
+              $sha = $case.sha
+              $report = Join-Path $evidence "vc01-trim-$sha.txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing VC01 trim reference evidence." }
+              $record = @(Get-Content $report)
+              $wanted = "VC01_TRIM_REFERENCE_PASS source_sha256=$sha bytes=$($case.bytes) root=$($case.root) faces=5 edges=9 vertices=6 uses=18 arcs=2 manifest_sha256=381199306E4992972DB2A4DF42A1FB61458D76EA622F2741DAF5E741B35B5184"
+              if ($record.Count -ne 1 -or $record[0] -cne $wanted) { throw "Wrong VC01 trim reference evidence." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_TRIM_MANIFEST_PASS sources=4 faces=20 edges=36 vertices=24 uses=72 arcs=8"
+            $planarCases = @(
+              @{file='vc01-planar-trapezoid.txt'; record='VC01_PLANAR_TRAPEZOID_PASS area_mm2=7 vertices=6 triangles=5 boundary_edges=5 interior=1 exact=1'},
+              @{file='vc01-planar-quarter.txt'; record='VC01_PLANAR_QUARTER_PASS radius_mm=5 chord_budget_mm=0.3 polygon_area_mm2=18.5 analytic_pi_coefficient_mm2=6.25 vertices=8 triangles=7 boundary_edges=7 arcs=3 interior=1 exact=1'}
+            )
+            foreach ($case in $planarCases) {
+              $report = Join-Path $evidence $case.file
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent planar trim evidence." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong independent planar trim evidence." }
+              Write-Host $record[0]
+            }
+            $coneSliceCases = @(
+              @{file='vc01-cone-slice-unpaired.txt'; record='VC01_CONE_SLICE_UNPAIRED_PASS slope=1 vertices=7 triangles=5 boundary_edges=7 arcs=5 critical_heights=2 open_slabs=1 slice_checks=3 horizontal_interior=0 bottom_samples=3 top_samples=4'},
+              @{file='vc01-cone-slice-critical.txt'; record='VC01_CONE_SLICE_CRITICAL_PASS slope=1 vertices=9 triangles=8 boundary_edges=8 arcs=5 critical_heights=3 open_slabs=2 slice_checks=5 horizontal_interior=1'},
+              @{file='vc01-cone-slice-shallow.txt'; record='VC01_CONE_SLICE_SHALLOW_PASS slope=0.125 vertices=8 triangles=7 boundary_edges=7 arcs=5 critical_heights=3 open_slabs=2 slice_checks=5 horizontal_interior=0'}
+            )
+            foreach ($case in $coneSliceCases) {
+              $report = Join-Path $evidence $case.file
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent cone slice evidence." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong independent cone slice evidence." }
+              Write-Host $record[0]
+            }
+            $actualChartCases = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; profile='F3DE29E651A35EE6E4E669392DE4223B564FB1B27BD9AAFC6A43AB6CA159B033'; content='4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4'; triangles=36; vertices=20; side=18; rounded='0'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; profile='ECAEE633394E7225D8BDB565B2DA7F59618C9E3E986AC0BD63C6930B24F55940'; content='8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA'; triangles=76; vertices=40; side=38; rounded='[1-9][0-9]*'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; profile='F2DA0C53D671221EDBAE80B46A9B8AEAD346278FE5227243AD6FDFA1BE864B38'; content='C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47'; triangles=24; vertices=14; side=12; rounded='0'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; profile='E38539AA2F3CB3304A5562A36D55A701B037E72010A58DDE1D650EE34A8404A5'; content='9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A'; triangles=96; vertices=50; side=48; rounded='[1-9][0-9]*'}
+            )
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-actual-chart-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing actual chart correspondence audit." }
+              $record = @(Get-Content $report)
+              $pattern = "^VC01_ACTUAL_CHART_AUDIT_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) vertices=$($case.vertices) side_vertices=$($case.side) ring_vertices=$($case.side) rounded=$($case.rounded) side_off_exact=[1-9][0-9]* plane_off_exact=[0-9]+ ring_off_exact=[1-9][0-9]* outside_exact=[0-9]+ arithmetic_bound_mm=1e-12 nominal_bound_mm=1e-10 legacy=PASS new_trim=INCONCLUSIVE$"
+              if ($record.Count -ne 1 -or $record[0] -cnotmatch $pattern) { throw "Wrong actual chart correspondence audit (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_ACTUAL_CHART_SCOPE_AUDIT_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
+            $sourceEnclosures = @(
+              @{sha='56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 q_bits=128 frame=0 apex=6544079664249160952399 height=6544079664249160952399 rings=6544079664249160826613 centers=0 slope=6544079664249160826547 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937 q_bits=128 frame=3024732150408342063828 apex=464848855055927930663086 height=924695331142719101656481 rings=896949606440704751855059 centers=377713427282241694932094 slope=20155374341086698831089 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0 q_bits=128 frame=0 apex=25908605515601882138505 height=25908605515601882138505 rings=905579802696637910718 centers=0 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'},
+              @{sha='504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B'; record='VC01_SOURCE_ENCLOSURE_PASS source_sha256=504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B q_bits=128 frame=3024732150408342063828 apex=436059327365382320407484 height=881511039606900686345053 rings=80294511811632628590171 centers=377713427282241694932094 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE'}
+            )
+            foreach ($case in $sourceEnclosures) {
+              $report = Join-Path $evidence "vc01-source-enclosure-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing certified source enclosure." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong certified source enclosure (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_ENCLOSURE_SCOPE_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-source-mesh-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing source mesh correspondence." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong source mesh correspondence record count." }
+              $pattern = "^VC01_SOURCE_MESH_CORRESPONDENCE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 triangles=$($case.triangles) vertices=$($case.vertices) side_vertices=$($case.side) boundary_pairs=9 corners=6 chart=(?<chart>[0-9]+) cone=(?<cone>[0-9]+) planes=(?<planes>[0-9]+) lines=(?<lines>[0-9]+) rings=(?<rings>[0-9]+) corner=(?<corner>[0-9]+) bound_scaled=34028236692093846346337460743 continuous_chart=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong source mesh correspondence (not a trim PASS)." }
+              $limit = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              foreach ($field in @('chart','cone','planes','lines','rings','corner')) {
+                $value = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+                if ($value -lt 0 -or $value -gt $limit) { throw "Source mesh correspondence bound exceeded: $field" }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_MESH_SCOPE_PASS sources=4 continuous_charts=4 new_trim_certified=0 new_trim_inconclusive=4"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-source-boundary-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing source boundary topology certificate." }
+              $record = @(Get-Content $report)
+              $welded = [int](3 * $case.triangles / 2)
+              $segments = [int]($case.triangles / 2 + 5)
+              $wanted = "VC01_SOURCE_BOUNDARY_TOPOLOGY_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) vertices=$($case.vertices) welded_edges=$welded face_disks=5 shared_chains=9 corners=6 vertex_links=$($case.vertices) boundary_segments=$segments new_trim=INCONCLUSIVE"
+              if ($record.Count -ne 1 -or $record[0] -cne $wanted) { throw "Wrong source boundary topology certificate (not a trim PASS)." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_BOUNDARY_TOPOLOGY_SCOPE_PASS sources=4 topology_certified=4 new_trim_certified=0 new_trim_inconclusive=4"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-finite-edge-domain-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing finite edge domain certificate." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong finite edge domain record count." }
+              $segments = [int]($case.triangles / 2 + 5)
+              $pattern = "^VC01_FINITE_EDGE_DOMAIN_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 line_edges=7 arc_edges=2 segments=$segments line_endpoint=(?<line>[0-9]+) arc_endpoint=(?<arc>[0-9]+) source_arc_phase=(?<phase>[0-9]+) min_line_step=(?<linestep>[0-9]+) min_arc_step=(?<arcstep>[0-9]+) bound_scaled=34028236692093846346337460743 projected_domain=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong finite edge domain certificate (not a trim PASS)." }
+              $limit = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              foreach ($field in @('line','arc','phase')) {
+                $value = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+                if ($value -lt 0 -or $value -gt $limit) { throw "Finite edge domain endpoint bound exceeded: $field" }
+              }
+              foreach ($field in @('linestep','arcstep')) {
+                if ([System.Numerics.BigInteger]::Parse($m.Groups[$field].Value) -le 0) { throw "Finite edge domain forward step not certified: $field" }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_FINITE_EDGE_DOMAIN_SCOPE_PASS sources=4 projected_domains=36 new_trim_certified=0 new_trim_inconclusive=4"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-projected-face-coverage-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing projected face coverage certificate." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong projected face coverage record count." }
+              $n = [int](($case.triangles - 4) / 4)
+              $sideEdges = 2 * $n + 2
+              $capEdges = $n + 2
+              $boundary = $case.triangles + 10
+              $pairs = [int]($sideEdges * ($sideEdges - 3) / 2 + $capEdges * ($capEdges - 3) + 4)
+              $pattern = "^VC01_PROJECTED_FACE_COVERAGE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 faces=5 triangles=$($case.triangles) boundary_segments=$boundary adjacent=$boundary disjoint=$pairs min_det=(?<det>[0-9]+) own_polygon_coverage=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong projected face coverage certificate (not an analytic trim PASS)." }
+              if ([System.Numerics.BigInteger]::Parse($m.Groups['det'].Value) -le 0) { throw "Projected triangle determinant not certified positive." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_PROJECTED_FACE_COVERAGE_SCOPE_PASS sources=4 own_polygons=20 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 322/322"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
