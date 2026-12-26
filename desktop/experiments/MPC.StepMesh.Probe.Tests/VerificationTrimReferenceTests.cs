@@ -240,8 +240,8 @@ public sealed class VerificationTrimReferenceTests
         var edges = A(r,"edges"); var faces = A(r,"faces");
         switch(mutation)
         {
-            case "line": edges.First(e => S(e,"kind") == "LINE")["direction"] = new JsonArray(0,0,1); break;
-            case "radius": edges.First(e => S(e,"kind") == "CIRCLE")["radius"] = 99; break;
+            case "line": edges.First(e => S(e,"kind") == "LINE")["direction"] = new JsonArray(0d,0d,1d); break;
+            case "radius": edges.First(e => S(e,"kind") == "CIRCLE")["radius"] = 99d; break;
             case "sweep": edges.First(e => S(e,"kind") == "CIRCLE")["sweepRadians"] = 3*Math.PI/2; break;
             case "sense": faces[0]["forward"] = false; break;
             case "owner": A(faces[0],"uses")[0]["edgeId"] = "#48"; break;
