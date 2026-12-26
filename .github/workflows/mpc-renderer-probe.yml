@@ -201,7 +201,7 @@ jobs:
           dotnet restore "$project" --source https://api.nuget.org/v3/index.json -p:TreatWarningsAsErrors=true
           dotnet build "$project" -c Release --no-restore --warnaserror
           dotnet run --project "$project" -c Release --no-build --no-restore | tee "$RUNNER_TEMP/mesh-contract.log"
-          test "$(grep -Fxc 'MESH_CONTRACT PASS 55/55' "$RUNNER_TEMP/mesh-contract.log")" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT PASS 65/65' "$RUNNER_TEMP/mesh-contract.log")" = 1
           negative="$RUNNER_TEMP/mesh-missing-case.log"
           if dotnet run --project "$project" -c Release --no-build --no-restore -- --verify-missing-case > "$negative" 2>&1; then
             cat "$negative"
@@ -212,7 +212,7 @@ jobs:
           fi
           cat "$negative"
           test "$status" = 1
-          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=55 actual=54' "$negative")" = 1
+          test "$(grep -Fxc 'MESH_CONTRACT_CASE_COUNT_MISMATCH expected=65 actual=64' "$negative")" = 1
           if grep -Fq 'MESH_CONTRACT PASS' "$negative"; then exit 1; fi
           echo "MESH_CASE_COUNT_NEGATIVE_CONTROL_PASS"
           git diff --exit-code
