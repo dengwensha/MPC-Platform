@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "311" -or $c.executed -ne "311" -or $c.passed -ne "311") { throw "Expected exactly 311 isolated mesh cases." }
+            if ($c.total -ne "322" -or $c.executed -ne "322" -or $c.passed -ne "322") { throw "Expected exactly 322 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -716,7 +716,24 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_FINITE_EDGE_DOMAIN_SCOPE_PASS sources=4 projected_domains=36 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 311/311"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-projected-face-coverage-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing projected face coverage certificate." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong projected face coverage record count." }
+              $n = [int](($case.triangles - 4) / 4)
+              $sideEdges = 2 * $n + 2
+              $capEdges = $n + 2
+              $boundary = $case.triangles + 10
+              $pairs = [int]($sideEdges * ($sideEdges - 3) / 2 + $capEdges * ($capEdges - 3) + 4)
+              $pattern = "^VC01_PROJECTED_FACE_COVERAGE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 faces=5 triangles=$($case.triangles) boundary_segments=$boundary adjacent=$boundary disjoint=$pairs min_det=(?<det>[0-9]+) own_polygon_coverage=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong projected face coverage certificate (not an analytic trim PASS)." }
+              if ([System.Numerics.BigInteger]::Parse($m.Groups['det'].Value) -le 0) { throw "Projected triangle determinant not certified positive." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_PROJECTED_FACE_COVERAGE_SCOPE_PASS sources=4 own_polygons=20 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 322/322"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

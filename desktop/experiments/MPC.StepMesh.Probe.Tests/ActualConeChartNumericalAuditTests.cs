@@ -10,6 +10,7 @@ using Source=global::MPC.StepMesh.Probe.Tests.IndependentSourceConeEnclosure;
 using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorrespondence;
 using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundaryTopology;
 using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
+using FaceCoverage=global::MPC.StepMesh.Probe.Tests.IndependentProjectedFaceCoverage;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -385,5 +386,109 @@ public sealed class ActualConeChartNumericalAuditTests
         var r=FiniteDomain.Trace(z,one,new[]{p,Source.I.Ratio(1,2),one-p},scale);
         Assert.InRange(r.EndpointError,BigInteger.One,Correspondence.Bound);
         Assert.Throws<InvalidDataException>(()=>FiniteDomain.LengthError(p,z));
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,46,209,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,86,1009,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,34,86,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,106,1634,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshContinuouslyCoversItsOwnProjectedFacePolygons(string sha,bool angle,int triangles,int boundary,int pairs,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var e=FaceCoverage.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(5,e.Faces);Assert.Equal(triangles,e.Triangles);Assert.Equal(boundary,e.BoundarySegments);
+        Assert.Equal(boundary,e.AdjacentChecks);Assert.Equal(pairs,e.DisjointChecks);Assert.True(e.MinDet>0);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_PROJECTED_FACE_COVERAGE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 faces={e.Faces} triangles={e.Triangles} boundary_segments={e.BoundarySegments} adjacent={e.AdjacentChecks} disjoint={e.DisjointChecks} min_det={e.MinDet} own_polygon_coverage=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-projected-face-coverage-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    private static FaceCoverage.P P2(int x,int y)=>new(Source.I.N(x),Source.I.N(y));
+
+    [Fact]
+    public void ProjectedBoundaryAllowsConcavityAndCollinearForwardSubdivision()
+    {
+        var e=FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(1,0),P2(2,0),P2(2,2),P2(1,1),P2(0,2)});
+        Assert.Equal(6,e.Adjacent);Assert.Equal(9,e.Disjoint);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsBowTieIntersection()
+    {
+        Assert.Equal("FACE_CHART_BOUNDARY_INTERSECTION",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,2),P2(0,2),P2(2,0)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsAdjacentRetracing()
+    {
+        Assert.Equal("FACE_CHART_ADJACENT",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,0),P2(1,0),P2(1,1),P2(0,1)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryRejectsNonadjacentTouch()
+    {
+        Assert.Equal("FACE_CHART_BOUNDARY_INTERSECTION",Assert.Throws<InvalidDataException>(()=>
+            FaceCoverage.CertifyBoundary(new[]{P2(0,0),P2(2,0),P2(2,2),P2(1,0),P2(0,2)})).Message);
+    }
+
+    [Fact]
+    public void ProjectedBoundaryDoesNotTreatUnresolvedIntervalsAsSeparation()
+    {
+        Assert.True(FaceCoverage.Separated(P2(0,0),P2(1,0),P2(2,0),P2(3,0)));
+        Assert.False(FaceCoverage.Separated(P2(0,0),P2(2,0),P2(1,0),P2(3,0)));
+        var uncertain=new Source.I(-1,1);
+        Assert.False(FaceCoverage.Separated(P2(0,0),P2(2,0),new FaceCoverage.P(Source.I.N(0),uncertain),
+            new FaceCoverage.P(Source.I.N(2),uncertain)));
+    }
+
+    [Fact]
+    public void ProjectedOrientationRequiresStrictLowerDeterminantAndSourceChartDirection()
+    {
+        var a=P2(0,0);var b=P2(1,0);var c=P2(0,1);
+        Assert.Equal(Source.I.Q,FaceCoverage.Orient(a,b,c).Lo);
+        Assert.True(FaceCoverage.Orient(a,c,b).Hi<0);
+        Assert.Equal(BigInteger.Zero,FaceCoverage.Orient(a,b,P2(2,0)).Lo);
+        var uncertain=new FaceCoverage.P(Source.I.N(2),new Source.I(-1,1));
+        Assert.True(FaceCoverage.Orient(a,b,uncertain).Lo<=0&&FaceCoverage.Orient(a,b,uncertain).Hi>=0);
+        Source.V L(int x,int y,int h)=>new(Source.I.N(x),Source.I.N(y),Source.I.N(h));
+        Assert.True(FaceCoverage.Orient(FaceCoverage.Project("#805",L(1,0,1)),
+            FaceCoverage.Project("#805",L(0,1,1)),FaceCoverage.Project("#805",L(0,2,2))).Lo>0);
+    }
+
+    [Fact]
+    public void ProjectedCoverageSurvivesAnInteriorSideDiagonalFlip()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var ix=mesh.TriangleIndices.ToArray();
+        var directed=new Dictionary<(int,int),(int Triangle,int Opposite)>();
+        var choices=new List<(int A,int B,int C,int D,int First,int Second)>();
+        for(int t=0;t<mesh.TriangleCount;t++)
+        {
+            if(ids[mesh.FaceIndices[t]]!="#805")continue;
+            for(int k=0;k<3;k++)
+            {
+                int a=ix[3*t+k],b=ix[3*t+(k+1)%3],c=ix[3*t+(k+2)%3];
+                if(directed.TryGetValue((b,a),out var other)&&other.Opposite!=c)
+                    choices.Add((a,b,c,other.Opposite,t,other.Triangle));
+                directed.Add((a,b),(t,c));
+            }
+        }
+        var flip=choices.First(f=>!directed.ContainsKey((f.C,f.D))&&!directed.ContainsKey((f.D,f.C)));
+        ix[3*flip.First]=flip.C;ix[3*flip.First+1]=flip.A;ix[3*flip.First+2]=flip.D;
+        ix[3*flip.Second]=flip.C;ix[3*flip.Second+1]=flip.D;ix[3*flip.Second+2]=flip.B;
+        var changed=TopologyCandidate(mesh,ix,mesh.FaceIndices.ToArray());
+        var a0=FaceCoverage.Inspect(Manifest(),bytes,Audit.Z45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
+        var b0=FaceCoverage.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed));
+        Assert.Equal(a0 with {MinDet=b0.MinDet},b0);
+        Assert.True(a0.MinDet>0&&b0.MinDet>0);
+        // No assertion of changed mesh's physical analytic deviation budget.
     }
 }

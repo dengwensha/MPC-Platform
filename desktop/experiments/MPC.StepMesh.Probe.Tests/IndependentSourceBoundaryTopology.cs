@@ -17,6 +17,7 @@ internal static class IndependentSourceBoundaryTopology
     private sealed record Use(int From,int To,int Triangle,string Face);
     internal sealed record Result(int Vertices,int Edges,int Triangles,int FaceDisks,int Chains,int Corners,int VertexLinks,int BoundarySegments);
     internal sealed record Chain(string EdgeId,string Start,string End,string FirstFace,string SecondFace,MeshPoint[] Points);
+    internal sealed record FaceBoundary(string FaceId,MeshPoint[] Points);
     private static void Check(bool condition,string code){if(!condition)throw new InvalidDataException(code);}
     private static string S(JsonElement e,string p)=>e.GetProperty(p).GetString()!;
     private static string Hash(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
@@ -55,7 +56,7 @@ internal static class IndependentSourceBoundaryTopology
     internal static Result Inspect(byte[] manifest,byte[] captured,string sha,MeshSnapshot mesh,IReadOnlyList<string> ids,string content)
         =>InspectWithChains(manifest,captured,sha,mesh,ids,content).Certificate;
 
-    internal static (Result Certificate,Chain[] Chains) InspectWithChains(byte[] manifest,byte[] captured,string sha,MeshSnapshot mesh,IReadOnlyList<string> ids,string content)
+    internal static (Result Certificate,Chain[] Chains,FaceBoundary[] Faces) InspectWithChains(byte[] manifest,byte[] captured,string sha,MeshSnapshot mesh,IReadOnlyList<string> ids,string content)
     {
         Check(Hash(manifest)==A.TrimPin&&Hash(captured)==sha,"SOURCE_TOPOLOGY_SOURCE");
         Check(mesh.Unit==MeshLengthUnit.Millimetre&&mesh.Frame==MeshCoordinateFrame.RightHandedZUp&&
@@ -135,6 +136,9 @@ internal static class IndependentSourceBoundaryTopology
         var cross=incidence.Values.Where(e=>e[0].Face!=e[1].Face).ToArray();
         var boundaryByFace=sourceFaces.Keys.ToDictionary(f=>f,_=>new List<Use>(),StringComparer.Ordinal);
         foreach(var e in cross){boundaryByFace[e[0].Face].Add(e[0]);boundaryByFace[e[1].Face].Add(e[1]);}
+        var points=new MeshPoint[weld.Count];
+        foreach(var entry in weld)points[entry.Value]=entry.Key;
+        var faceBoundaries=new List<FaceBoundary>();
         foreach(string face in sourceFaces.Keys)
         {
             var ts=Enumerable.Range(0,triangles.Count).Where(i=>triangles[i].Face==face).ToArray();
@@ -146,9 +150,10 @@ internal static class IndependentSourceBoundaryTopology
             var next=new Dictionary<int,int>();var incoming=new HashSet<int>();
             foreach(var u in boundary)Check(next.TryAdd(u.From,u.To)&&incoming.Add(u.To),"SOURCE_TOPOLOGY_FACE_BOUNDARY");
             Check(next.Count>=3&&next.Keys.ToHashSet().SetEquals(incoming),"SOURCE_TOPOLOGY_FACE_BOUNDARY");
-            int first=next.Keys.First(),at=first;var seen=new HashSet<int>();
-            do{Check(seen.Add(at)&&next.ContainsKey(at),"SOURCE_TOPOLOGY_FACE_BOUNDARY");at=next[at];}while(at!=first);
+            int first=next.Keys.First(),at=first;var seen=new HashSet<int>();var orderedFace=new List<int>();
+            do{Check(seen.Add(at)&&next.ContainsKey(at),"SOURCE_TOPOLOGY_FACE_BOUNDARY");orderedFace.Add(at);at=next[at];}while(at!=first);
             Check(seen.Count==next.Count,"SOURCE_TOPOLOGY_FACE_BOUNDARY");
+            faceBoundaries.Add(new(face,orderedFace.Select(v=>points[v]).ToArray()));
             foreach(int v in vs)Link(v,vertexTriangles[v].Where(t=>t.Face==face),next.ContainsKey(v));
         }
 
@@ -162,8 +167,6 @@ internal static class IndependentSourceBoundaryTopology
         Check(corners.Count==sourceVertices.Count,"SOURCE_TOPOLOGY_CORNER");
         var groups=cross.GroupBy(e=>Pair(e[0].Face,e[1].Face)).ToDictionary(g=>g.Key,g=>g.ToArray());
         Check(groups.Keys.ToHashSet().SetEquals(byPair.Keys),"SOURCE_TOPOLOGY_SHARED_PAIR");
-        var points=new MeshPoint[weld.Count];
-        foreach(var entry in weld)points[entry.Value]=entry.Key;
         var certifiedChains=new List<Chain>();
         foreach(var pair in byPair)
         {
@@ -184,6 +187,6 @@ internal static class IndependentSourceBoundaryTopology
                 seen.Where(v=>v!=start&&v!=end).All(v=>owners[v].Count==2),"SOURCE_TOPOLOGY_CHAIN_CONTACT");
             certifiedChains.Add(new(e.Id,e.Start,e.End,first,second,ordered.Select(v=>points[v]).ToArray()));
         }
-        return (new Result(weld.Count,incidence.Count,triangles.Count,sourceFaces.Count,groups.Count,corners.Count,weld.Count,cross.Length),certifiedChains.ToArray());
+        return (new Result(weld.Count,incidence.Count,triangles.Count,sourceFaces.Count,groups.Count,corners.Count,weld.Count,cross.Length),certifiedChains.ToArray(),faceBoundaries.ToArray());
     }
 }
