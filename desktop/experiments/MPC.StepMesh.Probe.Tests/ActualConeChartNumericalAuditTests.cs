@@ -6,6 +6,8 @@ using MPC.StepMesh.Evidence;
 using Xunit.Abstractions;
 using Audit=global::MPC.StepMesh.Probe.Tests.ActualConeChartNumericalAudit;
 using Legacy=IndependentConicalReferenceAudit;
+using Source=global::MPC.StepMesh.Probe.Tests.IndependentSourceConeEnclosure;
+using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorrespondence;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -105,5 +107,76 @@ public sealed class ActualConeChartNumericalAuditTests
         ids[0]=ids[1];
         Assert.Equal("CONE_CORRESPONDENCE_FACE_MAP",Assert.Throws<InvalidDataException>(()=>
             Audit.Inspect(m,bytes,Audit.Z45,mesh,ids,profile,content)).Message);
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,20,18,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,40,38,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,14,12,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,50,48,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasUniformChartAndBoundaryVertexEnclosures(string sha,bool angle,int triangles,int vertices,int sides,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);
+        Assert.Equal(content,legacy.ContentSha256);
+        var e=Correspondence.Inspect(bytes,sha,mesh,ids,content);
+        Assert.Equal(vertices,e.Vertices);Assert.Equal(triangles,e.Triangles);Assert.Equal(sides,e.SideVertices);
+        Assert.Equal(9,e.BoundaryPairs);Assert.Equal(6,e.Corners);
+        foreach(var bound in new[]{e.ChartBound,e.ConeBound,e.PlaneBound,e.LineBound,e.RingBound,e.CornerBound})
+            Assert.InRange(bound,BigInteger.Zero,Correspondence.Bound);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_SOURCE_MESH_CORRESPONDENCE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 triangles={triangles} vertices={vertices} side_vertices={sides} boundary_pairs={e.BoundaryPairs} corners={e.Corners} chart={e.ChartBound} cone={e.ConeBound} planes={e.PlaneBound} lines={e.LineBound} rings={e.RingBound} corner={e.CornerBound} bound_scaled={Correspondence.Bound} continuous_chart=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-source-mesh-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void SourceMeshExactBinaryAndSquareIncludeZeroAndRejectNonfinite()
+    {
+        var x=Correspondence.Binary(0.1);
+        Assert.Equal(IndependentPlanarTrimOracle.Exact(0.1)*Source.I.Q/(BigInteger.One<<1074),x.Lo);
+        Assert.Equal(x.Lo,x.Hi);
+        var y=Correspondence.Square(new Source.I(-Source.I.Q,2*Source.I.Q));
+        Assert.Equal(BigInteger.Zero,y.Lo);Assert.Equal(4*Source.I.Q,y.Hi);
+        Assert.Throws<InvalidDataException>(()=>Correspondence.Binary(double.NaN));
+    }
+
+    [Fact]
+    public void SourceMeshPointResidualsSeparateOnSupportFromDisplacement()
+    {
+        var on=Correspondence.World(new MeshPoint(1,0,1));
+        var off=Correspondence.World(new MeshPoint(1.01,0,1));
+        Assert.Equal(BigInteger.Zero,Correspondence.ConeResidual(on,Source.I.N(1)));
+        Assert.True(Correspondence.ConeResidual(off,Source.I.N(1))>Correspondence.Bound);
+        var origin=Correspondence.World(new MeshPoint(0,0,0));
+        var direction=Correspondence.World(new MeshPoint(1,0,0));
+        Assert.Equal(BigInteger.Zero,Correspondence.LineResidual(direction,origin,direction));
+        Assert.True(Correspondence.LineResidual(on,origin,direction)>Correspondence.Bound);
+    }
+
+    [Fact]
+    public void SourceMeshCorrespondenceRejectsWrongHashContentAndFaceIdentity()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("SOURCE_HASH",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z5,mesh,ids,content)).Message);
+        Assert.Equal("SOURCE_MESH_CONTENT",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,mesh,ids,new string('0',64))).Message);
+        ids[0]=ids[1];
+        Assert.Equal("SOURCE_MESH_FACE_MAP",Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,mesh,ids,content)).Message);
+    }
+
+    [Fact]
+    public void SourceMeshCorrespondenceRejectsTranslatedMeshEvenWithRecomputedContent()
+    {
+        var (bytes,mesh,ids,_)=Produce(Audit.Z45,false);
+        var translated=mesh.Positions.Select(p=>new MeshPoint(p.X+0.01,p.Y,p.Z)).ToArray();
+        var bad=new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,translated,mesh.TriangleIndices.ToArray(),mesh.Normals.ToArray(),mesh.FaceIndices.ToArray());
+        string changed=StepMeshContentFingerprint.Compute(bad);
+        Assert.NotEqual(StepMeshContentFingerprint.Compute(mesh),changed);
+        var error=Assert.Throws<InvalidDataException>(()=>Correspondence.Inspect(bytes,Audit.Z45,bad,ids,changed)).Message;
+        Assert.Contains(error,new[]{"SOURCE_MESH_CONE_BOUND","SOURCE_MESH_PLANE_BOUND","SOURCE_MESH_LINE_BOUND","SOURCE_MESH_RING_BOUND","SOURCE_MESH_CORNER_BOUND"});
     }
 }

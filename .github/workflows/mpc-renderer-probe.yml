@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "282" -or $c.executed -ne "282" -or $c.passed -ne "282") { throw "Expected exactly 282 isolated mesh cases." }
+            if ($c.total -ne "290" -or $c.executed -ne "290" -or $c.passed -ne "290") { throw "Expected exactly 290 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -669,7 +669,23 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_SOURCE_ENCLOSURE_SCOPE_PASS sources=4 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 282/282"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-source-mesh-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing source mesh correspondence." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong source mesh correspondence record count." }
+              $pattern = "^VC01_SOURCE_MESH_CORRESPONDENCE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 triangles=$($case.triangles) vertices=$($case.vertices) side_vertices=$($case.side) boundary_pairs=9 corners=6 chart=(?<chart>[0-9]+) cone=(?<cone>[0-9]+) planes=(?<planes>[0-9]+) lines=(?<lines>[0-9]+) rings=(?<rings>[0-9]+) corner=(?<corner>[0-9]+) bound_scaled=34028236692093846346337460743 continuous_chart=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong source mesh correspondence (not a trim PASS)." }
+              $limit = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              foreach ($field in @('chart','cone','planes','lines','rings','corner')) {
+                $value = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+                if ($value -lt 0 -or $value -gt $limit) { throw "Source mesh correspondence bound exceeded: $field" }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_SOURCE_MESH_SCOPE_PASS sources=4 continuous_charts=4 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 290/290"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

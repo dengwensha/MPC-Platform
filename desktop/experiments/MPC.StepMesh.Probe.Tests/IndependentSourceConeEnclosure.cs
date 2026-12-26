@@ -96,9 +96,12 @@ internal static class IndependentSourceConeEnclosure
         internal V Unit()=>this*(I.N(1)/Dot(this).Sqrt());
         internal BigInteger AbsMax=>BigInteger.Max(X.AbsMax,BigInteger.Max(Y.AbsMax,Z.AbsMax));
     }
+    internal sealed record PlaneSource(string Face,V Origin,V Normal);
+    internal sealed record LineSource(string First,string Second,V Origin,V Direction);
     internal sealed record Result(I Slope,I LowerHeight,I UpperHeight,V Apex,V U,V VAxis,V Axis,
         BigInteger FrameError,BigInteger ApexError,BigInteger HeightError,BigInteger RingError,BigInteger CenterError,
-        BigInteger SlopeError);
+        BigInteger SlopeError,V LowerCenter,V UpperCenter,I LowerRadius,I UpperRadius,
+        PlaneSource[] Planes,LineSource[] Lines,V[] Corners);
 
     internal static Result Inspect(byte[] bytes,string sha)
     {
@@ -145,7 +148,42 @@ internal static class IndependentSourceConeEnclosure
         var center=(top-p-n*delta).AbsMax;
         var rings=Max((r0-r).AbsMax,(r1-k*h1).AbsMax);
         var slope=(k-(small?I.Decimal("0.087488663525924007"):I.N(1))).AbsMax;
+        // Exact-hash source topology, independently bound by the previously
+        // audited trim manifest. Resolve raw support-plane and line records.
+        PlaneSource Plane(string face,int surface,int placement,int point,int direction,int reference,int loop)
+        {
+            if(Entity(int.Parse(face[1..],CultureInfo.InvariantCulture),"ADVANCED_FACE")!=$"(#{loop}),#{surface},.T."||
+                Entity(surface,"PLANE")!=$"#{placement}"||
+                Entity(placement,"AXIS2_PLACEMENT_3D")!=$"#{point},#{direction},#{reference}")
+                throw new InvalidDataException("SOURCE_PLANE_BINDING");
+            return new(face,Vector(point,"CARTESIAN_POINT"),Vector(direction,"DIRECTION").Unit());
+        }
+        LineSource Line(string first,string second,int edge,int start,int end,int line,int point,int vector,int direction)
+        {
+            if(Entity(edge,"EDGE_CURVE")!=$"#{start},#{end},#{line},.T."||
+                Entity(line,"LINE")!=$"#{point},#{vector}")
+                throw new InvalidDataException("SOURCE_LINE_BINDING");
+            var a=Entity(vector,"VECTOR").Split(',');
+            if(a.Length!=2||a[0]!=$"#{direction}"||I.Decimal(a[1]).Lo<=0)
+                throw new InvalidDataException("SOURCE_LINE_BINDING");
+            return new(first,second,Vector(point,"CARTESIAN_POINT"),Vector(direction,"DIRECTION").Unit());
+        }
+        PlaneSource[] planes=[
+            Plane("#801",54,53,1,16,14,65),Plane("#802",55,20,4,13,14,70),
+            Plane("#803",57,56,1,18,14,76),Plane("#804",59,58,1,17,15,81)];
+        LineSource[] lines=[
+            Line("#801","#803",26,7,8,25,1,24,23),Line("#801","#804",31,9,7,30,3,29,28),
+            Line("#803","#804",35,7,10,34,1,33,32),Line("#802","#803",39,10,11,38,4,37,36),
+            Line("#802","#804",44,12,10,43,6,42,41),Line("#803","#805",48,8,11,47,2,46,45),
+            Line("#804","#805",52,9,12,51,3,50,49)];
+        if(Entity(27,"EDGE_CURVE")!="#8,#9,#21,.T."||Entity(40,"EDGE_CURVE")!="#11,#12,#22,.T."||
+            Entity(805,"ADVANCED_FACE")!="(#88),#60,.T.")
+            throw new InvalidDataException("SOURCE_RING_BINDING");
+        V[] corners=Enumerable.Range(1,6).Select(i=>{
+            if(Entity(i+6,"VERTEX_POINT")!=$"#{i}")throw new InvalidDataException("SOURCE_CORNER_BINDING");
+            return Vector(i,"CARTESIAN_POINT");
+        }).ToArray();
         return new(k,h0,h1,apex,u,v,n,frame,(apex-na).AbsMax,
-            Max((h0-I.N(1)).AbsMax,(h1-I.N(2)).AbsMax),rings,center,slope);
+            Max((h0-I.N(1)).AbsMax,(h1-I.N(2)).AbsMax),rings,center,slope,p,top,r0,r1,planes,lines,corners);
     }
 }
