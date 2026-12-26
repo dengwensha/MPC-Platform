@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "301" -or $c.executed -ne "301" -or $c.passed -ne "301") { throw "Expected exactly 301 isolated mesh cases." }
+            if ($c.total -ne "311" -or $c.executed -ne "311" -or $c.passed -ne "311") { throw "Expected exactly 311 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -696,7 +696,27 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_SOURCE_BOUNDARY_TOPOLOGY_SCOPE_PASS sources=4 topology_certified=4 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 301/301"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-finite-edge-domain-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing finite edge domain certificate." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong finite edge domain record count." }
+              $segments = [int]($case.triangles / 2 + 5)
+              $pattern = "^VC01_FINITE_EDGE_DOMAIN_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 line_edges=7 arc_edges=2 segments=$segments line_endpoint=(?<line>[0-9]+) arc_endpoint=(?<arc>[0-9]+) source_arc_phase=(?<phase>[0-9]+) min_line_step=(?<linestep>[0-9]+) min_arc_step=(?<arcstep>[0-9]+) bound_scaled=34028236692093846346337460743 projected_domain=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong finite edge domain certificate (not a trim PASS)." }
+              $limit = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              foreach ($field in @('line','arc','phase')) {
+                $value = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+                if ($value -lt 0 -or $value -gt $limit) { throw "Finite edge domain endpoint bound exceeded: $field" }
+              }
+              foreach ($field in @('linestep','arcstep')) {
+                if ([System.Numerics.BigInteger]::Parse($m.Groups[$field].Value) -le 0) { throw "Finite edge domain forward step not certified: $field" }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_FINITE_EDGE_DOMAIN_SCOPE_PASS sources=4 projected_domains=36 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 311/311"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

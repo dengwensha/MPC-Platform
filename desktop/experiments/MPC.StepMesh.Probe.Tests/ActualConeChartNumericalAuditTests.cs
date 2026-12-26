@@ -9,6 +9,7 @@ using Legacy=IndependentConicalReferenceAudit;
 using Source=global::MPC.StepMesh.Probe.Tests.IndependentSourceConeEnclosure;
 using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorrespondence;
 using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundaryTopology;
+using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -301,5 +302,88 @@ public sealed class ActualConeChartNumericalAuditTests
         var a0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,mesh,ids,StepMeshContentFingerprint.Compute(mesh));
         var b0=BoundaryTopology.Inspect(Manifest(),bytes,Audit.Z45,changed,ids,StepMeshContentFingerprint.Compute(changed));
         Assert.Equal(a0,b0); // combinatorial scope only; no metric acceptance for mutated mesh
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,23,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,43,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,17,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,53,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasCertifiedFiniteProjectedEdgeDomains(string sha,bool angle,int segments,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var e=FiniteDomain.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        Assert.Equal(7,e.Lines);Assert.Equal(2,e.Arcs);Assert.Equal(segments,e.Segments);
+        foreach(var err in new[]{e.LineEndpointError,e.ArcEndpointError,e.SourceArcEndpointError})
+            Assert.InRange(err,BigInteger.Zero,Correspondence.Bound);
+        Assert.True(e.MinLineStep>0&&e.MinArcStep>0);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_FINITE_EDGE_DOMAIN_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 line_edges={e.Lines} arc_edges={e.Arcs} segments={e.Segments} line_endpoint={e.LineEndpointError} arc_endpoint={e.ArcEndpointError} source_arc_phase={e.SourceArcEndpointError} min_line_step={e.MinLineStep} min_arc_step={e.MinArcStep} bound_scaled={Correspondence.Bound} projected_domain=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-finite-edge-domain-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceAcceptsNonuniformStrictSamples()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        var r=FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(1,4),Source.I.Ratio(3,4),one},one);
+        Assert.Equal(BigInteger.Zero,r.EndpointError);Assert.Equal(Source.I.Q/4,r.MinStep);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsBacktrackingAndOvershootDespiteMatchingEndpoints()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(3,4),Source.I.Ratio(1,4),one},one)).Message);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,Source.I.Ratio(5,4),one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsStrictButWrongEndpoints()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal("FINITE_EDGE_ENDPOINT_BOUND",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{Source.I.Ratio(1,4),Source.I.Ratio(3,4)},one)).Message);
+        Assert.Equal("FINITE_EDGE_SOURCE_SPAN",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(one,z,new[]{z,one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeTraceRejectsUnprovedIntervalOrientation()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);BigInteger h=Source.I.Q/2;
+        var a=new Source.I(h-2,h+2);var b=new Source.I(h+1,h+3);
+        Assert.Equal("FINITE_EDGE_ORDER",Assert.Throws<InvalidDataException>(()=>
+            FiniteDomain.Trace(z,one,new[]{z,a,b,one},one)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeArcParameterIsRayInvariantAndRejectsInvalidChart()
+    {
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        Assert.Equal(z,FiniteDomain.ArcParameter(one,z));Assert.Equal(one,FiniteDomain.ArcParameter(z,one));
+        Assert.Equal(Source.I.Ratio(1,4),FiniteDomain.ArcParameter(Source.I.N(3),one));
+        Assert.Equal(Source.I.Ratio(1,4),FiniteDomain.ArcParameter(Source.I.N(6),Source.I.N(2)));
+        Assert.Equal("FINITE_EDGE_ARC_CHART",Assert.Throws<InvalidDataException>(()=>FiniteDomain.ArcParameter(one,Source.I.N(-1))).Message);
+        Assert.Equal("FINITE_EDGE_ARC_CHART",Assert.Throws<InvalidDataException>(()=>FiniteDomain.ArcParameter(Source.I.N(-1),z)).Message);
+    }
+
+    [Fact]
+    public void FiniteEdgeArcEndpointErrorIsLengthBoundNotAnAngleTolerance()
+    {
+        var scale=Source.I.N(4);
+        Assert.Equal(Source.I.Q/2,FiniteDomain.LengthError(Source.I.Ratio(1,8),scale));
+        var z=Source.I.N(0);var one=Source.I.N(1);
+        var p=Source.I.Decimal("0.000000000001");
+        var r=FiniteDomain.Trace(z,one,new[]{p,Source.I.Ratio(1,2),one-p},scale);
+        Assert.InRange(r.EndpointError,BigInteger.One,Correspondence.Bound);
+        Assert.Throws<InvalidDataException>(()=>FiniteDomain.LengthError(p,z));
     }
 }
