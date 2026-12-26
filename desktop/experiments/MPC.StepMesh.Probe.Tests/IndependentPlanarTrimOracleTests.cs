@@ -26,7 +26,7 @@ public sealed class IndependentPlanarTrimOracleTests
         2=>([new(0,0),new(2,0),new(5,0),new(4,3),new(3,4),new(0,5),new(0,2),new(1,1)],Fan(7)),
         _=>throw new ArgumentOutOfRangeException(nameof(variant))
     };
-    private static void Certified(Evidence e,double polygonArea,int v,int t,int b,int arcs)
+    private static void Certified(IndependentPlanarTrimOracle.Evidence e,double polygonArea,int v,int t,int b,int arcs)
     {
         Assert.Equal(VerificationOutcome.Certified,e.Outcome);
         Assert.Equal("PLANAR_CERTIFIED",e.Code);
@@ -104,7 +104,7 @@ public sealed class IndependentPlanarTrimOracleTests
     {
         var (p,i)=Trap(0);
         var q=Corners();
-        Evidence e;
+        IndependentPlanarTrimOracle.Evidence e;
         switch(variant)
         {
             case "reversed": i=[0,2,1,0,2,3];e=VerifyConvexQuad(q,p,i);Assert.Equal("PLANAR_ORIENTATION",e.Code);break;
