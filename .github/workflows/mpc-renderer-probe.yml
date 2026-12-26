@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "246" -or $c.executed -ne "246" -or $c.passed -ne "246") { throw "Expected exactly 246 isolated mesh cases." }
+            if ($c.total -ne "266" -or $c.executed -ne "266" -or $c.passed -ne "266") { throw "Expected exactly 266 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -628,7 +628,19 @@ jobs:
               if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong independent planar trim evidence." }
               Write-Host $record[0]
             }
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 246/246"
+            $coneSliceCases = @(
+              @{file='vc01-cone-slice-unpaired.txt'; record='VC01_CONE_SLICE_UNPAIRED_PASS slope=1 vertices=7 triangles=5 boundary_edges=7 arcs=5 critical_heights=2 open_slabs=1 slice_checks=3 horizontal_interior=0 bottom_samples=3 top_samples=4'},
+              @{file='vc01-cone-slice-critical.txt'; record='VC01_CONE_SLICE_CRITICAL_PASS slope=1 vertices=9 triangles=8 boundary_edges=8 arcs=5 critical_heights=3 open_slabs=2 slice_checks=5 horizontal_interior=1'},
+              @{file='vc01-cone-slice-shallow.txt'; record='VC01_CONE_SLICE_SHALLOW_PASS slope=0.125 vertices=8 triangles=7 boundary_edges=7 arcs=5 critical_heights=3 open_slabs=2 slice_checks=5 horizontal_interior=0'}
+            )
+            foreach ($case in $coneSliceCases) {
+              $report = Join-Path $evidence $case.file
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing independent cone slice evidence." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1 -or $record[0] -cne $case.record) { throw "Wrong independent cone slice evidence." }
+              Write-Host $record[0]
+            }
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 266/266"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
