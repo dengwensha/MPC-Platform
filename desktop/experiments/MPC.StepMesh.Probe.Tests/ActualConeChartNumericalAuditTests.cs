@@ -11,6 +11,7 @@ using Correspondence=global::MPC.StepMesh.Probe.Tests.IndependentSourceMeshCorre
 using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundaryTopology;
 using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
 using FaceCoverage=global::MPC.StepMesh.Probe.Tests.IndependentProjectedFaceCoverage;
+using AnalyticBand=global::MPC.StepMesh.Probe.Tests.IndependentAnalyticBoundaryBand;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -490,5 +491,94 @@ public sealed class ActualConeChartNumericalAuditTests
         Assert.Equal(a0 with {MinDet=b0.MinDet},b0);
         Assert.True(a0.MinDet>0&&b0.MinDet>0);
         // No assertion of changed mesh's physical analytic deviation budget.
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,23,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,43,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,17,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,53,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasCertifiedClosedReferenceBoundaryBand(string sha,bool angle,int segments,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var e=AnalyticBand.Inspect(Manifest(),bytes,sha,mesh,ids,content,profile.MaximumChordDeviationMillimetres);
+        Assert.Equal(5,e.Faces);Assert.Equal(7,e.Lines);Assert.Equal(2,e.Arcs);Assert.Equal(segments,e.Segments);
+        foreach(var bound in new[]{e.RawReference,e.Line,e.ArcVertex})
+            Assert.InRange(bound,BigInteger.Zero,Correspondence.Bound);
+        Assert.True(e.ArcSagitta>0&&e.ArcTotal>=e.ArcSagitta&&e.ArcTotal<=e.ChordBudget);
+        Assert.InRange(e.LowerBand,BigInteger.One,e.ChordBudget);Assert.InRange(e.UpperBand,BigInteger.One,e.ChordBudget);
+        Assert.InRange(e.FirstSeamBand,BigInteger.Zero,Correspondence.Bound);Assert.InRange(e.SecondSeamBand,BigInteger.Zero,Correspondence.Bound);
+        Assert.Equal(2*BigInteger.Max(e.Line,e.ArcTotal),e.SideBand);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_ANALYTIC_BOUNDARY_BAND_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} q_bits=128 faces={e.Faces} lines={e.Lines} arcs={e.Arcs} segments={e.Segments} raw_reference={e.RawReference} line={e.Line} arc_vertex={e.ArcVertex} arc_sagitta={e.ArcSagitta} arc_total={e.ArcTotal} lower_band={e.LowerBand} upper_band={e.UpperBand} seam1_band={e.FirstSeamBand} seam2_band={e.SecondSeamBand} side_band={e.SideBand} chord_budget={e.ChordBudget} closed_reference_band=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-analytic-boundary-band-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    private static Source.V V3(int x,int y,int z)=>new(Source.I.N(x),Source.I.N(y),Source.I.N(z));
+
+    [Fact]
+    public void AnalyticLinePairsNonuniformSamplesWithoutEndpointError()
+    {
+        var a=V3(0,0,0);var b=V3(4,0,0);
+        var result=AnalyticBand.Line(new[]{a,V3(1,0,0),V3(3,0,0),b},a,b);
+        Assert.Equal(BigInteger.Zero,result.Total);
+    }
+
+    [Fact]
+    public void AnalyticLineRejectsBacktrackingAndSpanOvershoot()
+    {
+        var a=V3(0,0,0);var b=V3(4,0,0);
+        Assert.Equal("REFERENCE_LINE_FORWARD",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Line(new[]{a,V3(3,0,0),V3(2,0,0),b},a,b)).Message);
+        Assert.Equal("REFERENCE_LINE_FORWARD",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Line(new[]{a,V3(5,0,0),b},a,b)).Message);
+    }
+
+    [Fact]
+    public void AnalyticLineRejectsOffSupportWithCorrectProjectedOrder()
+    {
+        var a=V3(0,0,0);var b=V3(4,0,0);
+        Assert.Equal("REFERENCE_LINE_RESIDUAL",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Line(new[]{a,V3(2,1,0),b},a,b)).Message);
+    }
+
+    [Fact]
+    public void AnalyticSagittaEnclosesKnownQuarterChordAndScalesWithRadius()
+    {
+        var u=V3(1,0,0);var v=V3(0,1,0);
+        var a=AnalyticBand.Sagitta(u,v,Source.I.N(1));
+        var b=AnalyticBand.Sagitta(u,v,Source.I.N(2));
+        Assert.InRange(a,Source.I.Decimal("0.2928932188134524").Lo,Source.I.Decimal("0.2928932188134526").Hi);
+        Assert.Equal(2*a,b);
+        Assert.Equal("REFERENCE_ARC_FORWARD",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Sagitta(v,u,Source.I.N(1))).Message);
+    }
+
+    [Fact]
+    public void AnalyticArcCertifiesNonuniformSubarcsAndRejectsBacktracking()
+    {
+        var a=V3(1,0,0);var b=V3(0,1,0);var z=Source.I.N(0);
+        var p=new Source.V(Source.I.Ratio(4,5),Source.I.Ratio(3,5),z);
+        var q=new Source.V(Source.I.Ratio(3,5),Source.I.Ratio(4,5),z);
+        var e=AnalyticBand.Arc(new[]{a,p,q,b},Source.I.N(1),z);
+        Assert.True(e.Total>=e.Sagitta&&e.Sagitta>0);
+        Assert.InRange(e.Vertex,BigInteger.Zero,Correspondence.Bound);
+        Assert.Equal("REFERENCE_ARC_FORWARD",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Arc(new[]{a,q,p,b},Source.I.N(1),z)).Message);
+    }
+
+    [Fact]
+    public void AnalyticArcRejectsIncorrectQuadrantAndRadialSupport()
+    {
+        var a=V3(1,0,0);var b=V3(0,1,0);var z=Source.I.N(0);
+        Assert.Equal("REFERENCE_ARC_QUADRANT",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Arc(new[]{a,V3(-1,1,0),b},Source.I.N(1),z)).Message);
+        Assert.Equal("REFERENCE_ARC_RESIDUAL",Assert.Throws<InvalidDataException>(()=>
+            AnalyticBand.Arc(new[]{a,V3(1,1,0),b},Source.I.N(1),z)).Message);
     }
 }

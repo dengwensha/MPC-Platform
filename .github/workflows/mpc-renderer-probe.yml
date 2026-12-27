@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "322" -or $c.executed -ne "322" -or $c.passed -ne "322") { throw "Expected exactly 322 isolated mesh cases." }
+            if ($c.total -ne "332" -or $c.executed -ne "332" -or $c.passed -ne "332") { throw "Expected exactly 332 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -733,7 +733,35 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_PROJECTED_FACE_COVERAGE_SCOPE_PASS sources=4 own_polygons=20 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 322/322"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-analytic-boundary-band-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing analytic reference boundary band." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong analytic reference boundary band record count." }
+              $segments = [int]($case.triangles / 2 + 5)
+              $budgetText = if ($case.triangles -in @(24,96)) { '1701411834604692352734621658681180160' } else { '8507059173023462058821013472758726656' }
+              $pattern = "^VC01_ANALYTIC_BOUNDARY_BAND_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) q_bits=128 faces=5 lines=7 arcs=2 segments=$segments raw_reference=(?<raw>[0-9]+) line=(?<line>[0-9]+) arc_vertex=(?<vertex>[0-9]+) arc_sagitta=(?<sag>[0-9]+) arc_total=(?<arc>[0-9]+) lower_band=(?<lower>[0-9]+) upper_band=(?<upper>[0-9]+) seam1_band=(?<seam1>[0-9]+) seam2_band=(?<seam2>[0-9]+) side_band=(?<side>[0-9]+) chord_budget=$budgetText closed_reference_band=PASS new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong analytical reference boundary certificate (not an exact trim PASS)." }
+              $diag = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              $budget = [System.Numerics.BigInteger]::Parse($budgetText)
+              $values = @{}
+              foreach ($field in @('raw','line','vertex','sag','arc','lower','upper','seam1','seam2','side')) {
+                $values[$field] = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+              }
+              foreach ($field in @('raw','line','vertex','seam1','seam2')) {
+                if ($values[$field] -lt 0 -or $values[$field] -gt $diag) { throw "Reference diagnostic bound exceeded: $field" }
+              }
+              if ($values.sag -le 0 -or $values.arc -lt $values.sag -or $values.arc -gt $budget) { throw "Reference arc chord budget exceeded." }
+              foreach ($field in @('lower','upper')) {
+                if ($values[$field] -le 0 -or $values[$field] -gt $budget) { throw "Reference cap band invalid." }
+              }
+              $maxEdge = [System.Numerics.BigInteger]::Max($values.line,$values.arc)
+              if ($values.side -ne [System.Numerics.BigInteger]::Multiply([System.Numerics.BigInteger]2,$maxEdge)) { throw "Reference side chart band invalid." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_ANALYTIC_BOUNDARY_BAND_SCOPE_PASS sources=4 face_bands=20 reference_edges=36 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 332/332"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
