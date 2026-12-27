@@ -12,6 +12,7 @@ using BoundaryTopology=global::MPC.StepMesh.Probe.Tests.IndependentSourceBoundar
 using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
 using FaceCoverage=global::MPC.StepMesh.Probe.Tests.IndependentProjectedFaceCoverage;
 using AnalyticBand=global::MPC.StepMesh.Probe.Tests.IndependentAnalyticBoundaryBand;
+using World=global::MPC.StepMesh.Probe.Tests.IndependentWorldTriangleCompatibility;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -580,5 +581,39 @@ public sealed class ActualConeChartNumericalAuditTests
             AnalyticBand.Arc(new[]{a,V3(-1,1,0),b},Source.I.N(1),z)).Message);
         Assert.Equal("REFERENCE_ARC_RESIDUAL",Assert.Throws<InvalidDataException>(()=>
             AnalyticBand.Arc(new[]{a,V3(1,1,0),b},Source.I.N(1),z)).Message);
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void ActualSourceMeshHasExactWorldTriangleCompatibility(string sha,bool angle,int triangles,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);Assert.Equal(expectedContent,content);
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);Assert.Equal(content,legacy.ContentSha256);
+        var topology=BoundaryTopology.Inspect(Manifest(),bytes,sha,mesh,ids,content);
+        var e=World.Inspect(mesh);
+        Assert.Equal(triangles,e.Triangles);Assert.Equal(triangles*(triangles-1)/2,e.Pairs);
+        Assert.Equal(e.Pairs,e.SameFace+e.CrossFace);Assert.Equal(e.Pairs,e.Disjoint+e.Vertices+e.Edges);
+        Assert.Equal(topology.Edges,e.Edges);Assert.Equal(topology.BoundarySegments,e.CrossEdges);
+        Assert.True(e.SameFace>0&&e.CrossFace>0&&e.Disjoint>0&&e.Vertices>0);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"VC01_WORLD_TRIANGLE_COMPATIBILITY_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={e.Triangles} pairs={e.Pairs} same_face={e.SameFace} cross_face={e.CrossFace} disjoint={e.Disjoint} shared_vertices={e.Vertices} shared_edges={e.Edges} cross_edges={e.CrossEdges} mesh_embedding=PASS new_trim=INCONCLUSIVE");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"vc01-world-triangle-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void WorldTriangleCompatibilitySurvivesReorderingAndCyclicIndexRotation()
+    {
+        var (_,mesh,_,_)=Produce(Audit.O45,true);
+        int[] order=Enumerable.Range(0,mesh.TriangleCount).Reverse().ToArray();
+        var changed=TopologyCandidate(mesh,order.SelectMany(t=>new[]{mesh.TriangleIndices[3*t+1],mesh.TriangleIndices[3*t+2],mesh.TriangleIndices[3*t]}).ToArray(),
+            order.Select(t=>mesh.FaceIndices[t]).ToArray());
+        Assert.Equal(World.Inspect(mesh),World.Inspect(changed));
     }
 }
