@@ -624,7 +624,7 @@ public sealed class ActualConeChartNumericalAuditTests
     [InlineData(Audit.O45,true,76,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
     [InlineData(Audit.Z5,false,24,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
     [InlineData(Audit.O5,true,96,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
-    public void N01ActualConeStageDeviationCandidate(string sha,bool angle,int triangles,string expectedContent)
+    public void N01ActualConeStageCoupledCandidate(string sha,bool angle,int triangles,string expectedContent)
     {
         var (bytes,mesh,ids,profile)=Produce(sha,angle);
         string content=StepMeshContentFingerprint.Compute(mesh);
@@ -679,9 +679,9 @@ public sealed class ActualConeChartNumericalAuditTests
             dt[sample]=x.Ticks;nt[sample]=y.Ticks;zt[sample]=z.Ticks;
         }
         Assert.Equal((long)side.Length,dw.Cells);Assert.Equal((long)side.Length,zw.Cells);
-        Assert.True(nw.Cells>=side.Length);
+        Assert.Equal((long)side.Length,nw.Cells);
         Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
-        string record=FormattableString.Invariant($"DR12_N01_STAGE_DEVIATION_CANDIDATE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={triangles} side={side.Length} angle_explicit={(angle?1:0)} repeats=3 frequency={Stopwatch.Frequency} deviation_cells={dw.Cells} normal_cells={nw.Cells} normal_null_cells={zw.Cells} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} normal_null_ticks={string.Join(",",zt)} deviation_median={Median(dt)} normal_median={Median(nt)} normal_null_median={Median(zt)} acceptance=UNCHANGED");
+        string record=FormattableString.Invariant($"DR12_N01_STAGE_COUPLED_CANDIDATE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={triangles} side={side.Length} angle_explicit={(angle?1:0)} repeats=3 frequency={Stopwatch.Frequency} deviation_cells={dw.Cells} normal_cells={nw.Cells} normal_null_cells={zw.Cells} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} normal_null_ticks={string.Join(",",zt)} deviation_median={Median(dt)} normal_median={Median(nt)} normal_null_median={Median(zt)} acceptance=UNCHANGED");
         output.WriteLine(record);
         string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
         if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"dr12-n01-stage-{sha}.txt"),record+Environment.NewLine);}

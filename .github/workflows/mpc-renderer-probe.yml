@@ -829,12 +829,11 @@ jobs:
               if ($record.Count -ne 1) { throw "Wrong N01 fixture record count." }
               $side = ($case.triangles - 4) / 2
               $explicit = if ($case.triangles -in @(76,96)) { 1 } else { 0 }
-              $pattern = "^DR12_N01_STAGE_DEVIATION_CANDIDATE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) side=$side angle_explicit=$explicit repeats=3 frequency=(?<frequency>[0-9]+) deviation_cells=(?<dc>[0-9]+) normal_cells=(?<nc>[0-9]+) normal_null_cells=(?<zc>[0-9]+) deviation_ticks=(?<deviation_ticks>[0-9]+,[0-9]+,[0-9]+) normal_ticks=(?<normal_ticks>[0-9]+,[0-9]+,[0-9]+) normal_null_ticks=(?<normal_null_ticks>[0-9]+,[0-9]+,[0-9]+) deviation_median=(?<deviation_median>[0-9]+) normal_median=(?<normal_median>[0-9]+) normal_null_median=(?<normal_null_median>[0-9]+) acceptance=UNCHANGED$"
+              $pattern = "^DR12_N01_STAGE_COUPLED_CANDIDATE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) side=$side angle_explicit=$explicit repeats=3 frequency=(?<frequency>[0-9]+) deviation_cells=(?<dc>[0-9]+) normal_cells=(?<nc>[0-9]+) normal_null_cells=(?<zc>[0-9]+) deviation_ticks=(?<deviation_ticks>[0-9]+,[0-9]+,[0-9]+) normal_ticks=(?<normal_ticks>[0-9]+,[0-9]+,[0-9]+) normal_null_ticks=(?<normal_null_ticks>[0-9]+,[0-9]+,[0-9]+) deviation_median=(?<deviation_median>[0-9]+) normal_median=(?<normal_median>[0-9]+) normal_null_median=(?<normal_null_median>[0-9]+) acceptance=UNCHANGED$"
               $m = [regex]::Match($record[0],$pattern)
               if (-not $m.Success) { throw "N01 stage baseline identity mismatch." }
-              $normalBaseline = @{36=16;76=52668;24=10;96=721786}
               if ([long]$m.Groups['dc'].Value -ne $side -or [long]$m.Groups['zc'].Value -ne $side -or
-                  [long]$m.Groups['nc'].Value -ne $normalBaseline[[int]$case.triangles]) { throw "N01 deviation candidate or unchanged normal cell count mismatch." }
+                  [long]$m.Groups['nc'].Value -ne $side) { throw "N01 coupled candidate root cell count mismatch." }
               if ($explicit -eq 0 -and $m.Groups['nc'].Value -cne $m.Groups['zc'].Value) { throw "Null angle baseline decisions differ." }
               Confirm-N01Timing $m @('deviation','normal','normal_null')
               Write-Host $record[0]
@@ -877,7 +876,7 @@ jobs:
             if (-not $m.Success) { throw "N01 tight actual source certificate or identity mismatch." }
             Confirm-N01Timing $m @('deviation','normal')
             Write-Host $record[0]
-            Write-Host "DR12_N01_DEVIATION_SCOPE_PASS actual_sources=4 scale_cases=8 scale_certified=8 adverse_triangles=1 tight_source_certified=1 candidate_fix=DEVIATION_ONLY"
+            Write-Host "DR12_N01_COUPLED_SCOPE_PASS actual_sources=4 scale_cases=8 scale_certified=8 adverse_triangles=1 tight_source_certified=1 explicit_normal_root_sources=2 candidate_fix=DEVIATION_AND_NORMAL"
             Write-Host "STEP_MESH_TEST_ISOLATION_PASS 372/372"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
