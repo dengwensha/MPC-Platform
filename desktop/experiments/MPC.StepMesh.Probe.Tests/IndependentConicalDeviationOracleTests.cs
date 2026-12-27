@@ -47,7 +47,7 @@ public sealed class IndependentConicalDeviationOracleTests
         Assert.Equal(Oracle.Outcome.Certified,pass.Status);
         Assert.InRange(pass.Lower,-budget,-sag+1e-8);
         Assert.InRange(pass.Upper,-1e-8,budget);
-        Assert.True(pass.Cells>1);
+        Assert.Equal(1,pass.Cells);
         var fail=Oracle.Certify(a,b,c,o,axis,alpha,0.8*sag);
         Assert.Equal(Oracle.Outcome.Violation,fail.Status);
         Assert.True(fail.Upper< -0.8*sag);
@@ -76,13 +76,19 @@ public sealed class IndependentConicalDeviationOracleTests
     public void BoundedSubdivisionFailsClosedAtWorkAndDepthCaps()
     {
         const double alpha=Math.PI/4;
-        var (a,b,c)=Patch(alpha);double budget=1.2*Sag(alpha);
+        // All vertices lie on the cone, but the two high vertices span
+        // 40 degrees: their midpoint violates the 99% sag budget.
+        MeshPoint Point(double h,double phi)=>new(h*Math.Tan(alpha)*Math.Cos(phi),
+            h*Math.Tan(alpha)*Math.Sin(phi),h);
+        var a=Point(2,0);var b=Point(1,Math.PI/9);var c=Point(2,2*Math.PI/9);
+        double sag=2*Math.Sin(alpha)*(1-Math.Cos(Math.PI/9)),budget=0.99*sag;
         var depth=Oracle.Certify(a,b,c,default,Z,alpha,budget,maxDepth:0);
         var work=Oracle.Certify(a,b,c,default,Z,alpha,budget,maxCells:1);
         Assert.Equal(Oracle.Outcome.Inconclusive,depth.Status);
         Assert.Equal(Oracle.Outcome.Inconclusive,work.Status);
         Assert.Equal(1,depth.Cells);Assert.Equal(1,work.Cells);
-        Assert.Equal(Oracle.Outcome.Inconclusive,Oracle.Certify(a,b,c,default,Z,alpha,Sag(alpha),maxDepth:0).Status);
+        Assert.Equal(Oracle.Outcome.Violation,Oracle.Certify(a,b,c,default,Z,alpha,budget).Status);
+        Assert.Equal(Oracle.Outcome.Inconclusive,Oracle.Certify(a,b,c,default,Z,alpha,sag,maxDepth:0).Status);
     }
 
     [Fact]

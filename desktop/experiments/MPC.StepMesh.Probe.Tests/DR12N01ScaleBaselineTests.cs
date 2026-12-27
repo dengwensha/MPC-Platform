@@ -5,7 +5,7 @@ using Oracle=global::MPC.StepMesh.Probe.Tests.IndependentConicalDeviationOracle;
 
 namespace MPC.StepMesh.Probe.Tests;
 
-// Diagnostic baseline, not an alternative producer or an admission path.
+// Baseline-comparable candidate diagnostics, not an alternative producer or an admission path.
 public sealed class DR12N01ScaleBaselineTests
 {
     private readonly ITestOutputHelper output;
@@ -29,12 +29,12 @@ public sealed class DR12N01ScaleBaselineTests
     [Theory]
     [InlineData(1,0.025,8,"Certified")]
     [InlineData(1,0.005,16,"Certified")]
-    [InlineData(1,0.001,36,"Inconclusive")]
+    [InlineData(1,0.001,36,"Certified")]
     [InlineData(5,0.025,16,"Certified")]
-    [InlineData(5,0.01,25,"Inconclusive")]
-    [InlineData(20,0.025,32,"Inconclusive")]
-    [InlineData(50,0.025,50,"Inconclusive")]
-    [InlineData(100,0.025,71,"Inconclusive")]
+    [InlineData(5,0.01,25,"Certified")]
+    [InlineData(20,0.025,32,"Certified")]
+    [InlineData(50,0.025,50,"Certified")]
+    [InlineData(100,0.025,71,"Certified")]
     public void ReproduceScaleLimitedDeviation(int h0,double chord,int segments,string expected)
     {
         int selected=1;
@@ -49,7 +49,7 @@ public sealed class DR12N01ScaleBaselineTests
         Oracle.NormalResult N()=>Oracle.CertifyNormals(a,b,c,na,nb,nc,default,Z,Alpha,true,null);
         var dw=D();var nw=N();
         Assert.Equal(expected,dw.Status.ToString());
-        if(dw.Status==Oracle.Outcome.Inconclusive)Assert.Equal(100000,dw.Cells);
+        Assert.Equal(1,dw.Cells);Assert.Equal(1,nw.Cells);
         Assert.Equal(Oracle.Outcome.Certified,nw.Status);
         var dt=new long[3];var nt=new long[3];
         for(int i=0;i<3;i++)
@@ -59,7 +59,7 @@ public sealed class DR12N01ScaleBaselineTests
             Assert.Equal(dw.Status,d.Status);Assert.Equal(dw.Cells,d.Cells);
             Assert.Equal(nw.Status,n.Status);Assert.Equal(nw.Cells,n.Cells);
         }
-        string record=FormattableString.Invariant($"DR12_N01_SCALE_BASELINE_PASS h0_mm={h0} chord_mm={chord:R} segments={segments} first_triangle=1 analytic_sag_mm={sag:R} deviation={dw.Status} deviation_cells={dw.Cells} normal={nw.Status} normal_cells={nw.Cells} repeats=3 frequency={Stopwatch.Frequency} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} deviation_median={Median(dt)} normal_median={Median(nt)} expected_valid=1");
+        string record=FormattableString.Invariant($"DR12_N01_SCALE_DEVIATION_CANDIDATE_PASS h0_mm={h0} chord_mm={chord:R} segments={segments} first_triangle=1 analytic_sag_mm={sag:R} deviation={dw.Status} deviation_cells={dw.Cells} normal={nw.Status} normal_cells={nw.Cells} repeats=3 frequency={Stopwatch.Frequency} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} deviation_median={Median(dt)} normal_median={Median(nt)} expected_valid=1");
         Record(output,FormattableString.Invariant($"dr12-n01-scale-{h0}-{chord:R}.txt"),record);
     }
 
@@ -80,6 +80,6 @@ public sealed class DR12N01ScaleBaselineTests
         var result=Oracle.Certify(a,b,c,default,Z,Alpha,chord);
         Assert.Equal(Oracle.Outcome.Violation,result.Status);
         Assert.True(result.Upper < -chord);
-        Record(output,"dr12-n01-adverse-triangle.txt",FormattableString.Invariant($"DR12_N01_ADVERSE_TRIANGLE_BASELINE_PASS chord_mm={chord:R} analytic_sag_mm={sag:R} cells={result.Cells} outcome=Violation complete_reviewer_mesh=NOT_PROVIDED"));
+        Record(output,"dr12-n01-adverse-triangle.txt",FormattableString.Invariant($"DR12_N01_ADVERSE_TRIANGLE_DEVIATION_CANDIDATE_PASS chord_mm={chord:R} analytic_sag_mm={sag:R} cells={result.Cells} outcome=Violation complete_reviewer_mesh=NOT_PROVIDED"));
     }
 }
