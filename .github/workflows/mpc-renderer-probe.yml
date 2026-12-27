@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "358" -or $c.executed -ne "358" -or $c.passed -ne "358") { throw "Expected exactly 358 isolated mesh cases." }
+            if ($c.total -ne "372" -or $c.executed -ne "372" -or $c.passed -ne "372") { throw "Expected exactly 372 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -813,7 +813,72 @@ jobs:
             }
             if ($worldTotal -ne 8316 -or $worldCrossEdges -ne 136) { throw "World triangle compatibility scope mismatch." }
             Write-Host "VC01_WORLD_TRIANGLE_SCOPE_PASS sources=4 pairs=8316 cross_edges=136 embedded_meshes=4 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 358/358"
+            function Confirm-N01Timing($match, $stages) {
+              if ([long]$match.Groups['frequency'].Value -le 0) { throw "Invalid baseline clock frequency." }
+              foreach ($stage in $stages) {
+                $samples = @($match.Groups[$stage + '_ticks'].Value.Split(',') | ForEach-Object { [long]$_ })
+                if ($samples.Count -ne 3 -or @($samples | Where-Object { $_ -le 0 }).Count -ne 0) { throw "Incomplete baseline samples." }
+                $sorted = @($samples | Sort-Object)
+                if ($sorted[1] -ne [long]$match.Groups[$stage + '_median'].Value) { throw "Wrong baseline median." }
+              }
+            }
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "dr12-n01-stage-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing N01 fixture stage baseline." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong N01 fixture record count." }
+              $side = ($case.triangles - 4) / 2
+              $explicit = if ($case.triangles -in @(76,96)) { 1 } else { 0 }
+              $pattern = "^DR12_N01_STAGE_BASELINE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) triangles=$($case.triangles) side=$side angle_explicit=$explicit repeats=3 frequency=(?<frequency>[0-9]+) deviation_cells=(?<dc>[0-9]+) normal_cells=(?<nc>[0-9]+) normal_null_cells=(?<zc>[0-9]+) deviation_ticks=(?<deviation_ticks>[0-9]+,[0-9]+,[0-9]+) normal_ticks=(?<normal_ticks>[0-9]+,[0-9]+,[0-9]+) normal_null_ticks=(?<normal_null_ticks>[0-9]+,[0-9]+,[0-9]+) deviation_median=(?<deviation_median>[0-9]+) normal_median=(?<normal_median>[0-9]+) normal_null_median=(?<normal_null_median>[0-9]+) acceptance=UNCHANGED$"
+              $m = [regex]::Match($record[0],$pattern)
+              if (-not $m.Success) { throw "N01 stage baseline identity mismatch." }
+              foreach ($field in @('dc','nc','zc')) {
+                if ([long]$m.Groups[$field].Value -lt $side) { throw "N01 stage cell count incomplete." }
+              }
+              if ($explicit -eq 0 -and $m.Groups['nc'].Value -cne $m.Groups['zc'].Value) { throw "Null angle baseline decisions differ." }
+              Confirm-N01Timing $m @('deviation','normal','normal_null')
+              Write-Host $record[0]
+            }
+            $scaleCases = @(
+              @{h=1; chord='0.025'; segments=8; status='Certified'},
+              @{h=1; chord='0.005'; segments=16; status='Certified'},
+              @{h=1; chord='0.001'; segments=36; status='Inconclusive'},
+              @{h=5; chord='0.025'; segments=16; status='Certified'},
+              @{h=5; chord='0.01'; segments=25; status='Inconclusive'},
+              @{h=20; chord='0.025'; segments=32; status='Inconclusive'},
+              @{h=50; chord='0.025'; segments=50; status='Inconclusive'},
+              @{h=100; chord='0.025'; segments=71; status='Inconclusive'}
+            )
+            foreach ($case in $scaleCases) {
+              $report = Join-Path $evidence "dr12-n01-scale-$($case.h)-$($case.chord).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing N01 scale baseline." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong N01 scale record count." }
+              $chord = [regex]::Escape($case.chord)
+              $pattern = "^DR12_N01_SCALE_BASELINE_PASS h0_mm=$($case.h) chord_mm=$chord segments=$($case.segments) first_triangle=1 analytic_sag_mm=(?<sag>[0-9.Ee+-]+) deviation=$($case.status) deviation_cells=(?<dc>[0-9]+) normal=Certified normal_cells=(?<nc>[0-9]+) repeats=3 frequency=(?<frequency>[0-9]+) deviation_ticks=(?<deviation_ticks>[0-9]+,[0-9]+,[0-9]+) normal_ticks=(?<normal_ticks>[0-9]+,[0-9]+,[0-9]+) deviation_median=(?<deviation_median>[0-9]+) normal_median=(?<normal_median>[0-9]+) expected_valid=1$"
+              $m = [regex]::Match($record[0],$pattern)
+              if (-not $m.Success) { throw "N01 scale baseline classification mismatch." }
+              $dc = [long]$m.Groups['dc'].Value
+              if ($dc -lt 1 -or $dc -gt 100000 -or [long]$m.Groups['nc'].Value -lt 1 -or ($case.status -eq 'Inconclusive' -and $dc -ne 100000)) { throw "N01 scale cell count incomplete." }
+              Confirm-N01Timing $m @('deviation','normal')
+              Write-Host $record[0]
+            }
+            $adverse = Join-Path $evidence "dr12-n01-adverse-triangle.txt"
+            if (-not (Test-Path $adverse -PathType Leaf)) { throw "Missing N01 adverse triangle evidence." }
+            $record = @(Get-Content $adverse)
+            if ($record.Count -ne 1 -or $record[0] -cnotmatch '^DR12_N01_ADVERSE_TRIANGLE_BASELINE_PASS chord_mm=0\.025 analytic_sag_mm=0\.283 cells=[1-9][0-9]* outcome=Violation complete_reviewer_mesh=NOT_PROVIDED$') { throw "N01 adverse triangle classification mismatch." }
+            Write-Host $record[0]
+            $tight = Join-Path $evidence "dr12-n01-tight-source.txt"
+            if (-not (Test-Path $tight -PathType Leaf)) { throw "Missing N01 tight actual source evidence." }
+            $record = @(Get-Content $tight)
+            if ($record.Count -ne 1) { throw "Wrong N01 tight record count." }
+            $pattern = "^DR12_N01_TIGHT_SOURCE_BASELINE_PASS source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 profile_sha256=[A-F0-9]{64} content_sha256=[A-F0-9]{64} chord_mm=0\.004 triangles=[1-9][0-9]* failed_triangle_ordinal=[0-9]+ deviation=Inconclusive deviation_cells=[1-9][0-9]* normal=Certified normal_cells=[1-9][0-9]* repeats=3 frequency=(?<frequency>[0-9]+) deviation_ticks=(?<deviation_ticks>[0-9]+,[0-9]+,[0-9]+) normal_ticks=(?<normal_ticks>[0-9]+,[0-9]+,[0-9]+) deviation_median=(?<deviation_median>[0-9]+) normal_median=(?<normal_median>[0-9]+) legacy=REJECT_DEVIATION$"
+            $m = [regex]::Match($record[0],$pattern)
+            if (-not $m.Success) { throw "N01 tight actual source rejection not reproduced." }
+            Confirm-N01Timing $m @('deviation','normal')
+            Write-Host $record[0]
+            Write-Host "DR12_N01_BASELINE_SCOPE_PASS actual_sources=4 scale_cases=8 scale_inconclusive=5 adverse_triangles=1 tight_source_rejected=1 candidate_fix=NOT_APPLIED"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 372/372"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Diagnostics;
 using MPC.Application.Step;
 using MPC.Mesh.Contract;
 using MPC.PlanarFace.Probe;
@@ -13,6 +14,7 @@ using FiniteDomain=global::MPC.StepMesh.Probe.Tests.IndependentFiniteEdgeDomain;
 using FaceCoverage=global::MPC.StepMesh.Probe.Tests.IndependentProjectedFaceCoverage;
 using AnalyticBand=global::MPC.StepMesh.Probe.Tests.IndependentAnalyticBoundaryBand;
 using World=global::MPC.StepMesh.Probe.Tests.IndependentWorldTriangleCompatibility;
+using ConeOracle=global::MPC.StepMesh.Probe.Tests.IndependentConicalDeviationOracle;
 
 namespace MPC.StepMesh.Probe.Tests;
 
@@ -21,13 +23,13 @@ public sealed class ActualConeChartNumericalAuditTests
     private readonly ITestOutputHelper output;
     public ActualConeChartNumericalAuditTests(ITestOutputHelper output)=>this.output=output;
     private static byte[] Manifest()=>File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","VC01-reference-trim.v1.json"));
-    private static (byte[] Captured,MeshSnapshot Mesh,string[] Ids,ParametricMeshProfile Profile) Produce(string hash,bool explicitAngle)
+    private static (byte[] Captured,MeshSnapshot Mesh,string[] Ids,ParametricMeshProfile Profile) Produce(string hash,bool explicitAngle,double? chordOverride=null)
     {
         var r=Assert.IsType<ReviewedConicalReferences.Reference>(ReviewedConicalReferences.Find(hash));
         byte[] bytes=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData",r.File));
         var g=StepCanonicalGeometryPreviewService.ImportCaptured(bytes).Geometry??throw new InvalidOperationException("CHART_TEST_IMPORT");
         bool small=hash==Audit.Z5||hash==Audit.O5;
-        var profile=new ParametricMeshProfile(.1,small ? 0.005 : 0.025,explicitAngle ? (small ? 8 : 10)*Math.PI/180 : null);
+        var profile=new ParametricMeshProfile(.1,chordOverride ?? (small ? 0.005 : 0.025),explicitAngle ? (small ? 8 : 10)*Math.PI/180 : null);
         var made=CanonicalConicalSolidTessellator.Create(g.Assembly.Solid,Guid.NewGuid(),profile,default);
         string[] ids=made.CanonicalFaceIds.Select(id=>g.SourceFaces.Single(x=>x.Value.Id==id).Key).ToArray();
         var raw=made.Mesh;
@@ -615,5 +617,111 @@ public sealed class ActualConeChartNumericalAuditTests
         var changed=TopologyCandidate(mesh,order.SelectMany(t=>new[]{mesh.TriangleIndices[3*t+1],mesh.TriangleIndices[3*t+2],mesh.TriangleIndices[3*t]}).ToArray(),
             order.Select(t=>mesh.FaceIndices[t]).ToArray());
         Assert.Equal(World.Inspect(mesh),World.Inspect(changed));
+    }
+
+    [Theory]
+    [InlineData(Audit.Z45,false,36,"4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4")]
+    [InlineData(Audit.O45,true,76,"8E7B20C9AB5EDF5397F38132BCA7D87B952FDB3F13E9FB36080EC4C7E19AD0FA")]
+    [InlineData(Audit.Z5,false,24,"C13C0B9F10B197693545B6F3326AD156344EEAB9D6E2F10321F5E01A66CC0E47")]
+    [InlineData(Audit.O5,true,96,"9F4A708B1942975D34B3A332F49314E97C2389586693B4C7EDCD5E89A89B918A")]
+    public void N01ActualConeStageBaseline(string sha,bool angle,int triangles,string expectedContent)
+    {
+        var (bytes,mesh,ids,profile)=Produce(sha,angle);
+        string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal(expectedContent,content);Assert.Equal(triangles,mesh.TriangleCount);
+        var reference=Assert.IsType<ReviewedConicalReferences.Reference>(ReviewedConicalReferences.Find(sha));
+        var legacy=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+        Assert.Equal(sha,legacy.SourceSha256);Assert.Equal(profile.ProfileSha256,legacy.ProfileSha256);
+        string lateral=reference.Faces.Single(f=>f.Role=="lateral").SourceId;
+        int[] side=Enumerable.Range(0,triangles).Where(t=>ids[mesh.FaceIndices[t]]==lateral).ToArray();
+        Assert.Equal((triangles-4)/2,side.Length);
+        (long Ticks,long Cells) Deviation()
+        {
+            long cells=0,ticks=0;
+            foreach(int t in side)
+            {
+                int a=mesh.TriangleIndices[3*t],b=mesh.TriangleIndices[3*t+1],c=mesh.TriangleIndices[3*t+2];
+                long start=Stopwatch.GetTimestamp();
+                var r=ConeOracle.Certify(mesh.Positions[a],mesh.Positions[b],mesh.Positions[c],
+                    reference.Apex,reference.Axis,reference.SemiAngleRadians,profile.MaximumChordDeviationMillimetres);
+                ticks+=Stopwatch.GetTimestamp()-start;
+                Assert.Equal(ConeOracle.Outcome.Certified,r.Status);cells+=r.Cells;
+            }
+            return(ticks,cells);
+        }
+        (long Ticks,long Cells) Normal(double? limit)
+        {
+            long cells=0,ticks=0;
+            foreach(int t in side)
+            {
+                int a=mesh.TriangleIndices[3*t],b=mesh.TriangleIndices[3*t+1],c=mesh.TriangleIndices[3*t+2];
+                long start=Stopwatch.GetTimestamp();
+                var r=ConeOracle.CertifyNormals(mesh.Positions[a],mesh.Positions[b],mesh.Positions[c],
+                    mesh.Normals[a],mesh.Normals[b],mesh.Normals[c],reference.Apex,reference.Axis,
+                    reference.SemiAngleRadians,true,limit);
+                ticks+=Stopwatch.GetTimestamp()-start;
+                Assert.Equal(ConeOracle.Outcome.Certified,r.Status);cells+=r.Cells;
+            }
+            return(ticks,cells);
+        }
+        static long Median(long[] x)=>x.OrderBy(v=>v).ElementAt(1);
+        var limit=profile.MaximumFacetNormalDeviationRadians;
+        var dw=Deviation();var nw=Normal(limit);var zw=Normal(null);
+        var dt=new long[3];var nt=new long[3];var zt=new long[3];
+        for(int sample=0;sample<3;sample++)
+        {
+            // Alternate stage order to reduce systematic order bias. The null
+            // call is a diagnostic counterfactual, not a new admission profile.
+            (long Ticks,long Cells) x,y,z;
+            if(sample==1){z=Normal(null);y=Normal(limit);x=Deviation();}
+            else{x=Deviation();y=Normal(limit);z=Normal(null);}
+            Assert.Equal(dw.Cells,x.Cells);Assert.Equal(nw.Cells,y.Cells);Assert.Equal(zw.Cells,z.Cells);
+            dt[sample]=x.Ticks;nt[sample]=y.Ticks;zt[sample]=z.Ticks;
+        }
+        Assert.True(dw.Cells>=side.Length&&nw.Cells>=side.Length&&zw.Cells>=side.Length);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"DR12_N01_STAGE_BASELINE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} triangles={triangles} side={side.Length} angle_explicit={(angle?1:0)} repeats=3 frequency={Stopwatch.Frequency} deviation_cells={dw.Cells} normal_cells={nw.Cells} normal_null_cells={zw.Cells} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} normal_null_ticks={string.Join(",",zt)} deviation_median={Median(dt)} normal_median={Median(nt)} normal_null_median={Median(zt)} acceptance=UNCHANGED");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"dr12-n01-stage-{sha}.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
+    public void N01ActualZ45TighterChordReproducesLegacyDeviationRejection()
+    {
+        var (bytes,mesh,ids,profile)=Produce(Audit.Z45,false,0.004);
+        string content=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal(0.004,profile.MaximumChordDeviationMillimetres);
+        Assert.Null(profile.MaximumFacetNormalDeviationRadians);
+        var reference=Assert.IsType<ReviewedConicalReferences.Reference>(ReviewedConicalReferences.Find(Audit.Z45));
+        string lateral=reference.Faces.Single(f=>f.Role=="lateral").SourceId;
+        int t=Enumerable.Range(0,mesh.TriangleCount).Where(i=>ids[mesh.FaceIndices[i]]==lateral).First(i=>
+        {
+            int ia=mesh.TriangleIndices[3*i],ib=mesh.TriangleIndices[3*i+1],ic=mesh.TriangleIndices[3*i+2];
+            return ConeOracle.Certify(mesh.Positions[ia],mesh.Positions[ib],mesh.Positions[ic],reference.Apex,
+                reference.Axis,reference.SemiAngleRadians,profile.MaximumChordDeviationMillimetres).Status!=ConeOracle.Outcome.Certified;
+        });
+        int a=mesh.TriangleIndices[3*t],b=mesh.TriangleIndices[3*t+1],c=mesh.TriangleIndices[3*t+2];
+        ConeOracle.Result D()=>ConeOracle.Certify(mesh.Positions[a],mesh.Positions[b],mesh.Positions[c],
+            reference.Apex,reference.Axis,reference.SemiAngleRadians,profile.MaximumChordDeviationMillimetres);
+        ConeOracle.NormalResult N()=>ConeOracle.CertifyNormals(mesh.Positions[a],mesh.Positions[b],mesh.Positions[c],
+            mesh.Normals[a],mesh.Normals[b],mesh.Normals[c],reference.Apex,reference.Axis,reference.SemiAngleRadians,true,null);
+        var dw=D();var nw=N();
+        Assert.Equal(ConeOracle.Outcome.Inconclusive,dw.Status);Assert.InRange(dw.Cells,1,100000);
+        Assert.Equal(ConeOracle.Outcome.Certified,nw.Status);
+        var dt=new long[3];var nt=new long[3];
+        for(int i=0;i<3;i++)
+        {
+            long start=Stopwatch.GetTimestamp();var dv=D();dt[i]=Stopwatch.GetTimestamp()-start;
+            start=Stopwatch.GetTimestamp();var nv=N();nt[i]=Stopwatch.GetTimestamp()-start;
+            Assert.Equal(dw.Status,dv.Status);Assert.Equal(dw.Cells,dv.Cells);
+            Assert.Equal(nw.Status,nv.Status);Assert.Equal(nw.Cells,nv.Cells);
+        }
+        Assert.Equal("CONE_AUDIT_DEVIATION",Assert.Throws<InvalidDataException>(()=>Legacy.Verify(Audit.Z45,bytes,mesh,ids,profile,content)).Message);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        string record=FormattableString.Invariant($"DR12_N01_TIGHT_SOURCE_BASELINE_PASS source_sha256={Audit.Z45} profile_sha256={profile.ProfileSha256} content_sha256={content} chord_mm=0.004 triangles={mesh.TriangleCount} failed_triangle_ordinal={t} deviation=Inconclusive deviation_cells={dw.Cells} normal=Certified normal_cells={nw.Cells} repeats=3 frequency={Stopwatch.Frequency} deviation_ticks={string.Join(",",dt)} normal_ticks={string.Join(",",nt)} deviation_median={dt.OrderBy(v=>v).ElementAt(1)} normal_median={nt.OrderBy(v=>v).ElementAt(1)} legacy=REJECT_DEVIATION");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,"dr12-n01-tight-source.txt"),record+Environment.NewLine);}
     }
 }
