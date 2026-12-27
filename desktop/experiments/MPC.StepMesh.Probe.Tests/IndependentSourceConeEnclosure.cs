@@ -97,7 +97,7 @@ internal static class IndependentSourceConeEnclosure
         internal BigInteger AbsMax=>BigInteger.Max(X.AbsMax,BigInteger.Max(Y.AbsMax,Z.AbsMax));
     }
     internal sealed record PlaneSource(string Face,V Origin,V Normal);
-    internal sealed record LineSource(string First,string Second,V Origin,V Direction);
+    internal sealed record LineSource(string First,string Second,V Origin,V Direction,int EdgeId,int Start,int End);
     internal sealed record Result(I Slope,I LowerHeight,I UpperHeight,V Apex,V U,V VAxis,V Axis,
         BigInteger FrameError,BigInteger ApexError,BigInteger HeightError,BigInteger RingError,BigInteger CenterError,
         BigInteger SlopeError,V LowerCenter,V UpperCenter,I LowerRadius,I UpperRadius,
@@ -166,7 +166,7 @@ internal static class IndependentSourceConeEnclosure
             var a=Entity(vector,"VECTOR").Split(',');
             if(a.Length!=2||a[0]!=$"#{direction}"||I.Decimal(a[1]).Lo<=0)
                 throw new InvalidDataException("SOURCE_LINE_BINDING");
-            return new(first,second,Vector(point,"CARTESIAN_POINT"),Vector(direction,"DIRECTION").Unit());
+            return new(first,second,Vector(point,"CARTESIAN_POINT"),Vector(direction,"DIRECTION").Unit(),edge,start,end);
         }
         PlaneSource[] planes=[
             Plane("#801",54,53,1,16,14,65),Plane("#802",55,20,4,13,14,70),

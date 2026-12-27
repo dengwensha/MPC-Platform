@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "332" -or $c.executed -ne "332" -or $c.passed -ne "332") { throw "Expected exactly 332 isolated mesh cases." }
+            if ($c.total -ne "342" -or $c.executed -ne "342" -or $c.passed -ne "342") { throw "Expected exactly 342 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -761,7 +761,31 @@ jobs:
               Write-Host $record[0]
             }
             Write-Host "VC01_ANALYTIC_BOUNDARY_BAND_SCOPE_PASS sources=4 face_bands=20 reference_edges=36 new_trim_certified=0 new_trim_inconclusive=4"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 332/332"
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "vc01-raw-trim-support-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing raw trim support reconciliation." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong raw trim support record count." }
+              $pattern = "^VC01_RAW_TRIM_SUPPORT_PASS source_sha256=$($case.sha) q_bits=128 planes=4 lines=7 arcs=2 plane_distance=(?<plane>[0-9]+) plane_direction=(?<planedir>[0-9]+) line_distance=(?<line>[0-9]+) line_corner=(?<linecorner>[0-9]+) line_direction=(?<linedir>[0-9]+) arc_distance=(?<arc>[0-9]+) arc_corner=(?<arccorner>[0-9]+) arc_phase=(?<phase>[0-9]+) upper_radius_gap_lo=(?<gaplo>[0-9]+) upper_radius_gap_hi=(?<gaphi>[0-9]+) exact_raw_trim=NONCOINCIDENT new_trim=INCONCLUSIVE$"
+              $m = [regex]::Match($record[0], $pattern)
+              if (-not $m.Success) { throw "Wrong raw trim support reconciliation (not an exact trim PASS)." }
+              $diag = [System.Numerics.BigInteger]::Parse('34028236692093846346337460743')
+              $dirDiag = [System.Numerics.BigInteger]::Parse('340282366920938463463374607')
+              $values = @{}
+              foreach ($field in @('plane','planedir','line','linecorner','linedir','arc','arccorner','phase','gaplo','gaphi')) {
+                $values[$field] = [System.Numerics.BigInteger]::Parse($m.Groups[$field].Value)
+              }
+              foreach ($field in @('plane','line','linecorner','arc','arccorner','phase','gaphi')) {
+                if ($values[$field] -lt 0 -or $values[$field] -gt $diag) { throw "Raw support length bound exceeded: $field" }
+              }
+              foreach ($field in @('planedir','linedir')) {
+                if ($values[$field] -lt 0 -or $values[$field] -gt $dirDiag) { throw "Raw support direction bound exceeded: $field" }
+              }
+              if ($values.gaplo -le 0 -or $values.gaplo -gt $values.gaphi) { throw "Raw exact noncoincidence not certified." }
+              Write-Host $record[0]
+            }
+            Write-Host "VC01_RAW_TRIM_SUPPORT_SCOPE_PASS sources=4 planes=16 lines=28 arcs=8 exact_raw_noncoincident=4 new_trim_certified=0 new_trim_inconclusive=4"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 342/342"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
