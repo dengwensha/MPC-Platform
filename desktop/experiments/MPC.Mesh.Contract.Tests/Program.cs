@@ -21,7 +21,7 @@ internal static class Program
         new(revision ?? Revision, unit, frame, points ?? CubePoints(), indices ?? CubeIndices(),
             normals ?? Array.Empty<MeshPoint>(), faces ?? Array.Empty<int>());
 
-    private const int ExpectedCaseCount = 35;
+    private const int ExpectedCaseCount = 65;
 
     private static int Main(string[] args)
     {
@@ -83,7 +83,37 @@ internal static class Program
             ("bounded chordal requires positive finite deviation", VerifyChordalRejections),
             ("tagged mesh requires millimetres", () => Reject("MESH_PROVENANCE_UNIT", () => Tagged(Provenance(), scale: MeshLengthUnit.UnitlessSynthetic))),
             ("tagged mesh requires explicit normals", () => Reject("MESH_PROVENANCE_NORMALS", () => Tagged(Provenance(), normals: []))),
-            ("explicit tagged overload rejects null", () => Reject("MESH_PROVENANCE_REQUIRED", () => Tagged(null!)))
+            ("explicit tagged overload rejects null", () => Reject("MESH_PROVENANCE_REQUIRED", () => Tagged(null!))),
+            ("VC01 CertifiedComplete", VerificationResultCases.CertifiedComplete),
+            ("VC01 InconclusiveDefault", VerificationResultCases.InconclusiveDefault),
+            ("VC01 ViolationDominates", VerificationResultCases.ViolationDominates),
+            ("VC01 MissingOrDuplicate", VerificationResultCases.MissingOrDuplicate),
+            ("VC01 UnknownValues", VerificationResultCases.UnknownValues),
+            ("VC01 InvalidEnclosure", VerificationResultCases.InvalidEnclosure),
+            ("VC01 MetricMismatch", VerificationResultCases.MetricMismatch),
+            ("VC01 RequiredNumericEvidence", VerificationResultCases.RequiredNumericEvidence),
+            ("VC01 WindingNotAngle", VerificationResultCases.WindingNotAngle),
+            ("VC01 DiscreteEvidence", VerificationResultCases.DiscreteEvidence),
+            ("VC01 PlaneAndCylinder", VerificationFaceCases.PlaneAndCylinder),
+            ("VC01 SphereAndCone", VerificationFaceCases.SphereAndCone),
+            ("VC01 InvalidFrame", VerificationFaceCases.InvalidFrame),
+            ("VC01 InvalidSupportParameters", VerificationFaceCases.InvalidSupportParameters),
+            ("VC01 SourceIdentityAndSense", VerificationFaceCases.SourceIdentityAndSense),
+            ("VC01 InvalidStepIdentifiers", VerificationFaceCases.InvalidStepIdentifiers),
+            ("VC01 MixedFaceSelection", VerificationFaceCases.MixedFaceSelection),
+            ("VC01 RejectWrongAssociation", VerificationFaceCases.RejectWrongAssociation),
+            ("VC01 RejectIncompleteMesh", VerificationFaceCases.RejectIncompleteMesh),
+            ("VC01 OracleSeamAndProfile", VerificationFaceCases.OracleSeamAndProfile),
+            ("VC01 ManifestMixedSupportReference", VerificationManifestCases.MixedSupportReference),
+            ("VC01 ManifestDigestPin", VerificationManifestCases.DigestPin),
+            ("VC01 ManifestCapturedByteMatch", VerificationManifestCases.CapturedByteMatch),
+            ("VC01 ManifestImmutableOwnership", VerificationManifestCases.ImmutableOwnership),
+            ("VC01 ManifestVersionAndFields", VerificationManifestCases.VersionAndFields),
+            ("VC01 ManifestDuplicateIdentities", VerificationManifestCases.DuplicateIdentities),
+            ("VC01 ManifestStrictSurfaceFields", VerificationManifestCases.StrictSurfaceFields),
+            ("VC01 ManifestInvalidValues", VerificationManifestCases.InvalidValues),
+            ("VC01 ManifestBounds", VerificationManifestCases.Bounds),
+            ("VC01 ManifestMultipleSources", VerificationManifestCases.MultipleSources)
         ];
 
         // Negative control exercises the same case-count gate as normal execution.
