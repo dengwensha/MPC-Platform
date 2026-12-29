@@ -1,0 +1,319 @@
+{
+  "schema": 1,
+  "purpose": "internal physical GPU prototype validation only",
+  "checkout_sha": "9b49c5bb40db783cd99ef0cff0c690f3a9022529",
+  "candidate_sha": "7ae8a75547c722704ca4d4b31d72db50cc676d82",
+  "run_id": "50598062909",
+  "run_attempt": "1",
+  "framework": "net10.0-windows framework-dependent",
+  "files": [
+    {
+      "path": "app/CommunityToolkit.Common.dll",
+      "sha256": "5C0ADE106C21253EF132ABA10C824B58E7050E3614C3672D55100B52B3B5D3C8"
+    },
+    {
+      "path": "app/CommunityToolkit.Diagnostics.dll",
+      "sha256": "A9295B93450798607D84A7C29ED3AE0C9988A9E3CF52E08CA2C50288A975C2B0"
+    },
+    {
+      "path": "app/CommunityToolkit.Mvvm.dll",
+      "sha256": "F278B6CDF2AFF2FFB27F01D83C88AB1AF540D45B41129274F367EEBC601AC00B"
+    },
+    {
+      "path": "app/cs/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "B770A8C39DED76EE883149128C0B343A23C4930E8C0599A61EA4A189D468A52C"
+    },
+    {
+      "path": "app/cs/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "4DD085AA3824C42E69D24B45DDBCA9CF7F9FCAD7DC3EE956BE79922FA60A4E51"
+    },
+    {
+      "path": "app/Cyotek.Drawing.BitmapFont.dll",
+      "sha256": "6269E4FCC0968F5A8BD3E5DAEBE2495F5237CFDB6A3EA64BCE4250DBA5FA30D8"
+    },
+    {
+      "path": "app/de/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "0F3BAE26E249638CA2C9204CBBBBCE2B1CCFEAF784F6BD77B7121D148F671F29"
+    },
+    {
+      "path": "app/de/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "49D491534FBDE2485ED66BD14A28B6DFA1A961782DDE0E536DF9E8E0F0C5CBDF"
+    },
+    {
+      "path": "app/es/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "AEBA908AA1132FA3A6297A24F52683DB4FA6BD7E7F0B4EAC2EB89F22C53492B1"
+    },
+    {
+      "path": "app/es/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "0DE25F386025993A0A0315A94F0347067D977975CAE6DCA2BD045EC0033A6AE0"
+    },
+    {
+      "path": "app/fr/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "3C6348490E9AC51209C8105C30181C3F7985CB68E9CB917E6F391C068F4583DC"
+    },
+    {
+      "path": "app/fr/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "21A58FA053094B95AB9A9AC3AE8215633C4EC278B062E3C1B06AE69F45F95223"
+    },
+    {
+      "path": "app/HelixToolkit.dll",
+      "sha256": "E6C3CEDA389F2F5C976FE36CEE526C4A08887F29A799F4F1E3604EC4C2865D5B"
+    },
+    {
+      "path": "app/HelixToolkit.Geometry.dll",
+      "sha256": "8483588D5220F1E49444FA5A1FEC4EF7B940B9A2BE545160F8D7F3F412EF5E84"
+    },
+    {
+      "path": "app/HelixToolkit.Maths.dll",
+      "sha256": "4397A17670C1D3592672ADA425FA26AA413465AE77B33BC51CC768BF8180CEF5"
+    },
+    {
+      "path": "app/HelixToolkit.SharpDX.dll",
+      "sha256": "6DFE0E03457A2C0262A0D7BB47930569C7182359AD39E66C33CEF1B13406840D"
+    },
+    {
+      "path": "app/HelixToolkit.Wpf.SharpDX.dll",
+      "sha256": "973FD2444CD43D64FEB82D7E9B5C49B99E725CE8948969B5DACA13B559C7B31B"
+    },
+    {
+      "path": "app/it/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "90E447F763E50BFED0936E10F6C1F079446E982A9079E26095E91ACA479421FA"
+    },
+    {
+      "path": "app/it/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "C7D7366236036BB7D44A4950D58915B9DFF48235ECF17B38F7D9564743FD4EDE"
+    },
+    {
+      "path": "app/ja/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "168A4471831F7DB588EB1E610740C5E8D8A76B0F82566A98FCB42EF8BB755AD1"
+    },
+    {
+      "path": "app/ja/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "819BC27AECD1D40A954ED59505CED8798B37DC6471CA4186508876C70396B3C7"
+    },
+    {
+      "path": "app/ko/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "A8EAAF9EA2979975BE5D223F5FBFC582D426C2C23990E02ACDC76BBC0D1D3FFB"
+    },
+    {
+      "path": "app/ko/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "B4B9FB05E0CEA71F79F1101408EA2B55E75F53D32D34260C34C609D22A96218B"
+    },
+    {
+      "path": "app/Microsoft.CodeAnalysis.CSharp.dll",
+      "sha256": "C46E884A3F2910FD6098B104131CAE600C1716AE14B27FFE2D22C54C7F71FF11"
+    },
+    {
+      "path": "app/Microsoft.CodeAnalysis.dll",
+      "sha256": "8D919BCF3E2F0E74DC1E79C713F06934201CD2338AD23B9A430E53944EBC0408"
+    },
+    {
+      "path": "app/Microsoft.Extensions.DependencyInjection.Abstractions.dll",
+      "sha256": "67FA4325000DB017DC0C35829B416F024F042D24EFB868BCF17A895EE6500A93"
+    },
+    {
+      "path": "app/Microsoft.Extensions.Logging.Abstractions.dll",
+      "sha256": "45C22524218541717E4A0ADE36847C1CDA4921F5945B4975A1C78DDFE023D0B1"
+    },
+    {
+      "path": "app/MPC.Application.dll",
+      "sha256": "028BC76A443A6EF3558AC50FB0946C3B6A5C9DF867A71301BDC0403687BFF491"
+    },
+    {
+      "path": "app/MPC.Application.pdb",
+      "sha256": "4F861365F43902C03923E05E4D951D9E4E1821C83B7D0C5481DE6A613D6E2BA9"
+    },
+    {
+      "path": "app/MPC.Connectors.dll",
+      "sha256": "10F0BB5051BED7A88961515572AFBFD22E591F8B1ABF509B19B34101743EFC84"
+    },
+    {
+      "path": "app/MPC.Connectors.pdb",
+      "sha256": "3097380B0231F5C2F05C1E7F2C149C95BC80219B0E028BEC6D38D3447B6211EA"
+    },
+    {
+      "path": "app/MPC.Connectors.Step.dll",
+      "sha256": "6550F7965A0DFC5A88D5C7FE316D56EA450FF5E90F225643DBDFE1858330A7FC"
+    },
+    {
+      "path": "app/MPC.Connectors.Step.pdb",
+      "sha256": "9EBE4D31A31F1FF44F36CF62D997A18EC8D8816A409A081388E8F68EDC9DB2E5"
+    },
+    {
+      "path": "app/MPC.Geometry.dll",
+      "sha256": "879DD248DA4482DE37F031E826BC7D72663D95550370AA004CFF32E36CC24031"
+    },
+    {
+      "path": "app/MPC.Geometry.pdb",
+      "sha256": "AE5E344100E337291F727082A345B1D1A16F887AB9C03CAAD2A9CB0724F574D9"
+    },
+    {
+      "path": "app/MPC.Mapping.dll",
+      "sha256": "1D94EEF3C974F4BDD9262C5C5594583D5100516E8FC9EF6A21C6657FA46A62A5"
+    },
+    {
+      "path": "app/MPC.Mapping.pdb",
+      "sha256": "350FF2733ADCC47F61C7D770CD1075DDD81BB829A745BE0456472DA690E621F5"
+    },
+    {
+      "path": "app/MPC.Mapping.Step.dll",
+      "sha256": "5BDD8097E8A8E9C4CD1010579FA0CA39442EE8C8529258E5C63986E8391A135E"
+    },
+    {
+      "path": "app/MPC.Mapping.Step.pdb",
+      "sha256": "DD3FE3DEA3226AB4D36BBE40BF01704EDE189A32F749F598C6A5B5A92FB0A2F2"
+    },
+    {
+      "path": "app/MPC.Mesh.Contract.dll",
+      "sha256": "B437462762F26E6724EB9A8828AB42B68521BAE58C5E070958711C509C253F61"
+    },
+    {
+      "path": "app/MPC.Mesh.Contract.pdb",
+      "sha256": "B62005873A91BC28B93FCAC03C0F180DF6948175E3A3E858B5A4548CE7781165"
+    },
+    {
+      "path": "app/MPC.PlanarFace.Probe.deps.json",
+      "sha256": "53FEF6B40B75D7B407212AC9EC070AC7AEFFC48218F28C6B12C529A5C508B4DD"
+    },
+    {
+      "path": "app/MPC.PlanarFace.Probe.dll",
+      "sha256": "F09572DCA3C70B3BADCA164079E0CC4FEEDD40D0994A161C8CB48CBB81955D34"
+    },
+    {
+      "path": "app/MPC.PlanarFace.Probe.pdb",
+      "sha256": "B879AD2F081C79AB79A8F3C06ECC4DD78F0B6E82B219FAE37B209679D84BEA9E"
+    },
+    {
+      "path": "app/MPC.PlanarFace.Probe.runtimeconfig.json",
+      "sha256": "C230A317A54DD960BCBEB5F347F52E18DC665A26F7EFDA2159FCED9A5AC7E097"
+    },
+    {
+      "path": "app/MPC.StepMesh.Preview.dll",
+      "sha256": "46B7B816CA721AB5E5290A748E3AA1CF819396931FE019955792566AA71BA182"
+    },
+    {
+      "path": "app/MPC.StepMesh.Preview.pdb",
+      "sha256": "25740A71DE8844830697E055A76C1491B53923A3591E06DC08F6F8B027942DDB"
+    },
+    {
+      "path": "app/MPC.Topology.dll",
+      "sha256": "B6C51079AF8989E9502C5E385B0D2C88E61776E37CCA2E98022813124AAB43E9"
+    },
+    {
+      "path": "app/MPC.Topology.pdb",
+      "sha256": "7D8AE089AE3483E2F5B2725DC7DD5E836E6FC9E4698A65A7EFDA5A2B708094D3"
+    },
+    {
+      "path": "app/MPC.Viewer.deps.json",
+      "sha256": "2D0CC645A726A6690F4918B252E864F4F703C967595DF049B0216AE57E656DDA"
+    },
+    {
+      "path": "app/MPC.Viewer.dll",
+      "sha256": "DCD225FE338939F63D9FF09F427920C97ED0E6484847DAF2B3E2B495E2342457"
+    },
+    {
+      "path": "app/MPC.Viewer.pdb",
+      "sha256": "5ECA509EF8EF84B88A68CA8B929C01A662DD478BDB394808B42E0CA1DE971910"
+    },
+    {
+      "path": "app/MPC.Viewer.Presentation.dll",
+      "sha256": "08FC6242B32382294BB7613C78DEA8AFA92BF6CDB35400CD4306AE5796B2B19C"
+    },
+    {
+      "path": "app/MPC.Viewer.Presentation.pdb",
+      "sha256": "BC80E42C0BB7DAE94579FA09FD82537CF7B4E9D7CC13CC9A60B41FEA0D2445BC"
+    },
+    {
+      "path": "app/MPC.Viewer.runtimeconfig.json",
+      "sha256": "42BDF3FF1BC458718481097CB192E129BABE98117BFDCB7DA9CE75BB0AF4FBB8"
+    },
+    {
+      "path": "app/pl/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "F368012EE07C6EDD49DF17A11DC52524516877A2AFA444600C76297CD23B8A35"
+    },
+    {
+      "path": "app/pl/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "D12771A7017BD996EDD50DE8B34DD9DE02474EEB3B9BF1B62D04A14178B4C059"
+    },
+    {
+      "path": "app/pt-BR/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "96F67F5E846BDDFDE6E958D450BAE72943816B0800A5EE1844B4C69B9593A343"
+    },
+    {
+      "path": "app/pt-BR/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "ADE69198534B8C6149AD2160CBC0D66CE8C9E7F65CDF4525ABD4B3084F2DD935"
+    },
+    {
+      "path": "app/ru/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "25093104D71C3C980BC0BAF6C01C072F42F5D7D918E275D2601D41BA21C3C612"
+    },
+    {
+      "path": "app/ru/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "F624329C45687998A2F7000182BE4DAB3C33F07FCBDF482505A0472FED01DEE4"
+    },
+    {
+      "path": "app/SharpDX.D3DCompiler.dll",
+      "sha256": "AB20C686AA5C328D3390D01D49DC97F6CC5647119166AE9C7B8148057BF15D22"
+    },
+    {
+      "path": "app/SharpDX.Direct2D1.dll",
+      "sha256": "1E447257562CA40798D39AB4138A64172DC7AEB91DF7A7EBF52CE59959C37A47"
+    },
+    {
+      "path": "app/SharpDX.Direct3D11.dll",
+      "sha256": "5C1C08571840FBF4B985A063AC6957130596A8883920A7174FB7C516826DDAB1"
+    },
+    {
+      "path": "app/SharpDX.Direct3D9.dll",
+      "sha256": "69701EDA7433AC0010ABA416B9D9C245CD78694770D4BB6B7541B83BACE41D55"
+    },
+    {
+      "path": "app/SharpDX.dll",
+      "sha256": "518D45A5AAEC84CB37E83EE2CF58C503AB6A25FEBB8C48B53316340C967E84BD"
+    },
+    {
+      "path": "app/SharpDX.DXGI.dll",
+      "sha256": "18C4EC89BC0DEECFC91BCB7EA1F29A2690E9288003C366EA02703374B4B6D732"
+    },
+    {
+      "path": "app/tr/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "76C1F8A8BD7D748170CF0E9B93039FB2BC2EE074BA19EEDC10F9A9BC026EC197"
+    },
+    {
+      "path": "app/tr/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "660FA2661A524DD05402991750509EDB72C5CCE4DDEC9CDC56126C1E1C50BCDC"
+    },
+    {
+      "path": "app/zh-Hans/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "EB9FD086AF40D5D6EC24123C25A6A5E9F69B45E9DB4F1A85269B62774C87F4B4"
+    },
+    {
+      "path": "app/zh-Hans/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "966487734DDBD371CCFADD6521A8A7E36BA74A5AD777C749DF90EA26118212BB"
+    },
+    {
+      "path": "app/zh-Hant/Microsoft.CodeAnalysis.CSharp.resources.dll",
+      "sha256": "1F4BCAED17F6B189A0A68813A8CF5F3D8D31B6269FD10BCC824B9DD45C2B9A8D"
+    },
+    {
+      "path": "app/zh-Hant/Microsoft.CodeAnalysis.resources.dll",
+      "sha256": "537FD03E590CA4502980DFE08D5163A4A115D7B33040CD495A795818DBDE315F"
+    },
+    {
+      "path": "fixtures/T001_PRISM.step",
+      "sha256": "31F929F53E53A321399BDF0E6691A0DA34B8DF12F55BC73AB6EFBA458555751B"
+    },
+    {
+      "path": "fixtures/T003_CYLINDER.step",
+      "sha256": "FE93E3382D5A735B650746E289A2736497464642BC77ACA0DB08C7EE5CE0E240"
+    },
+    {
+      "path": "fixtures/T101_BASIC_POCKET.step",
+      "sha256": "90B442F947158C698AA58699FB4AF0C0A38231EF980BBED2D7F4C929FD56EE69"
+    },
+    {
+      "path": "README.txt",
+      "sha256": "E7242A8466DC91AA5B81809CF67AC95A67B0375880F80B6460B83270D4D75AE0"
+    }
+  ]
+}

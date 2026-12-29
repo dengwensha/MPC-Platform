@@ -1,0 +1,21 @@
+# VC01-A04-S03B1 — Certified source parameter enclosure [VERIFY / HARDEN]
+
+Start: e84c875109993c55cd8c263df28d8dfd42bf50c5 (S03A FIX01). Renderer 51979351845 attempt 2, Mesh Transport 51979351805 and Full 51979351786 completed successfully; tested merge 8849c7d5946615866e8968042261884c1c1d523b has identical tree to head. 2298 regression and 274 isolated tests passed. Preserve attempt 1 Viewer dense private bytes failure: growth 136335360 > 134217728 (2117632 bytes). Same-head rerun growth 0, baseline/sample maximum 222408704, endpoint 185200640; no threshold change. Cause not established.
+
+## Proof contract before implementation
+Only the four exact previously reviewed cone STEP hashes. Independently read lexical decimal source records #1, #4, #13–15, #19–22 and #60; check hash and placement/radius bindings. This is a bounded fixture reader, not a STEP parser. No canonical geometry, mesh producer, renderer or default angle involved. Define ideal real-valued source frame through normalized direction, orthogonalized reference direction and cross product. Derive cone slope tan(alpha), lower/upper heights relative to source apex, and measure upper circle consistency and center lateral residual; compare with previously reviewed nominal rational frame, apex and heights. The shallow slope comparison is against the reviewed decimal slope, not an exact 5-degree claim.
+
+Use intervals [L/Q,H/Q] with Q=2^128; decimal parsing exact rational then outward floor/ceil, signed four-corner multiplication/division, integer-square-root bounds. For 0<alpha<1 rad, sin/cos alternating Taylor through term 18, symmetric next-term remainder bound, then interval division. Domain failures reject. No binary64 arithmetic used in the enclosure. Exact equality is not inferred from small residues.
+
+## Evidence & scope
+Eight added tests (four pinned sources, decimal, signed arithmetic/root, tangent/domain, hash rejection); 274→282 exact CI count. The six integer error upper bounds per fixture use common Q=2^128; CI pins the actual records independently reproduced by a separate integer interval calculation. Diagnostic ceiling 1e-12 applies to the stated per-component source-parameter comparison only, with units mm for lengths and dimensionless for directions/slope. It is not a trim, angle or machining acceptance budget. Maximum upper bound among these records ~2.72e-15 (height, 45° oblique). A nonzero enclosure is not a guarantee of mismatch, exact equivalence, or topology closure.
+
+No production files, prior tests, existing budgets, legacy acceptance, Viewer route, Worker, foundation or main changed. New trim remains INCONCLUSIVE for all four. DR11-N03 open, product HOLD. S03B2 must independently bound actual mesh/source chart perturbation and certify coverage/topology and seam/ring correspondence without snapping, before live migration. No physical GPU evidence. Senior Review exact-head code map rule remains.
+
+Expected records (scaled integers):
+```
+VC01_SOURCE_ENCLOSURE_PASS source_sha256=56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2 q_bits=128 frame=0 apex=6544079664249160952399 height=6544079664249160952399 rings=6544079664249160826613 centers=0 slope=6544079664249160826547 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE
+VC01_SOURCE_ENCLOSURE_PASS source_sha256=71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937 q_bits=128 frame=3024732150408342063828 apex=464848855055927930663086 height=924695331142719101656481 rings=896949606440704751855059 centers=377713427282241694932094 slope=20155374341086698831089 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE
+VC01_SOURCE_ENCLOSURE_PASS source_sha256=00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0 q_bits=128 frame=0 apex=25908605515601882138505 height=25908605515601882138505 rings=905579802696637910718 centers=0 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE
+VC01_SOURCE_ENCLOSURE_PASS source_sha256=504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B q_bits=128 frame=3024732150408342063828 apex=436059327365382320407484 height=881511039606900686345053 rings=80294511811632628590171 centers=377713427282241694932094 slope=2266709270380391764545 bound_scaled=340282366920938463463374607 new_trim=INCONCLUSIVE
+```

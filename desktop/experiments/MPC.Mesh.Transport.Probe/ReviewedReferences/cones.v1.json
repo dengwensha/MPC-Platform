@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "references": [
+    {
+      "file": "RU-QuarterCone.step",
+      "sourceSha256": "56A5E3EE6C44C83026708346467B284E20B7BB553C1AF28152524381014E95A2",
+      "sourceBytes": 4005,
+      "root": "#1000",
+      "family": "positive-quarter-frustum",
+      "apex": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "seam": [
+        1,
+        0,
+        0
+      ],
+      "semiAngleRadians": 0.7853981633974483,
+      "h0Mm": 1,
+      "h1Mm": 2,
+      "faces": [
+        {
+          "role": "lateral",
+          "sourceId": "#805"
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#801"
+        },
+        {
+          "role": "top",
+          "sourceId": "#802"
+        },
+        {
+          "role": "radial0",
+          "sourceId": "#803"
+        },
+        {
+          "role": "radial90",
+          "sourceId": "#804"
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-45-Oblique.step",
+      "sourceSha256": "71BB757278C22B7D9B116EE15037B7B53EEB8665BC673025514DF3FFC7A87937",
+      "sourceBytes": 5039,
+      "root": "#1000",
+      "family": "positive-quarter-frustum",
+      "apex": [
+        11,
+        -7,
+        19
+      ],
+      "axis": [
+        -0.3333333333333333,
+        0.6666666666666666,
+        0.6666666666666666
+      ],
+      "seam": [
+        0.6666666666666666,
+        -0.3333333333333333,
+        0.6666666666666666
+      ],
+      "semiAngleRadians": 0.7853981633974483,
+      "h0Mm": 1,
+      "h1Mm": 2,
+      "faces": [
+        {
+          "role": "lateral",
+          "sourceId": "#805"
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#801"
+        },
+        {
+          "role": "top",
+          "sourceId": "#802"
+        },
+        {
+          "role": "radial0",
+          "sourceId": "#803"
+        },
+        {
+          "role": "radial90",
+          "sourceId": "#804"
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-5-Z.step",
+      "sourceSha256": "00D90535E2230FA5222C80D5196E70C191EF20AC3C5E709B39B67F73446375D0",
+      "sourceBytes": 4216,
+      "root": "#1000",
+      "family": "positive-quarter-frustum",
+      "apex": [
+        0,
+        0,
+        0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "seam": [
+        1,
+        0,
+        0
+      ],
+      "semiAngleRadians": 0.08726646259971647,
+      "h0Mm": 1,
+      "h1Mm": 2,
+      "faces": [
+        {
+          "role": "lateral",
+          "sourceId": "#805"
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#801"
+        },
+        {
+          "role": "top",
+          "sourceId": "#802"
+        },
+        {
+          "role": "radial0",
+          "sourceId": "#803"
+        },
+        {
+          "role": "radial90",
+          "sourceId": "#804"
+        }
+      ]
+    },
+    {
+      "file": "RU-QuarterCone-5-Oblique.step",
+      "sourceSha256": "504BCF27AA85D1F3A44B7E0114D97D772C18C019812D44AA34288690D1F0983B",
+      "sourceBytes": 5046,
+      "root": "#1000",
+      "family": "positive-quarter-frustum",
+      "apex": [
+        11,
+        -7,
+        19
+      ],
+      "axis": [
+        -0.3333333333333333,
+        0.6666666666666666,
+        0.6666666666666666
+      ],
+      "seam": [
+        0.6666666666666666,
+        -0.3333333333333333,
+        0.6666666666666666
+      ],
+      "semiAngleRadians": 0.08726646259971647,
+      "h0Mm": 1,
+      "h1Mm": 2,
+      "faces": [
+        {
+          "role": "lateral",
+          "sourceId": "#805"
+        },
+        {
+          "role": "bottom",
+          "sourceId": "#801"
+        },
+        {
+          "role": "top",
+          "sourceId": "#802"
+        },
+        {
+          "role": "radial0",
+          "sourceId": "#803"
+        },
+        {
+          "role": "radial90",
+          "sourceId": "#804"
+        }
+      ]
+    }
+  ]
+}

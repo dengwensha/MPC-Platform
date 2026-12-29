@@ -1,0 +1,47 @@
+name: MPC Shared Supervisor .NET 10 Qualification
+on:
+  pull_request:
+    branches: [feature/MPC-UI-01-A02-desktop-foundation]
+    paths:
+      - 'desktop/experiments/MPC.Supervisor.Qualification/**'
+      - 'desktop/global.json'
+      - 'Directory.Build.props'
+      - '.github/workflows/mpc-supervisor-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  supervisor-net10:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/experiments/MPC.Supervisor.Qualification
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.422
+            10.0.405
+      - name: Verify desktop SDK and delta whitespace
+        run: |
+          if ((dotnet --version) -ne '10.0.405') { throw 'Desktop SDK mismatch' }
+          git diff --check HEAD^1 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Diff check failed' }
+      - name: Build pinned library and net8/net10 synthetic clients
+        run: |
+          dotnet build Client/B6P3.Client.csproj -c Release --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'Supervisor qualification build failed' }
+      - name: Replay exact scoped B6 lifecycle trial matrix
+        run: ./Invoke-Qualification.ps1
+      - name: Preserve qualification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mpc-supervisor-net10-evidence
+          path: desktop/experiments/MPC.Supervisor.Qualification/p3-evidence/
+          if-no-files-found: error

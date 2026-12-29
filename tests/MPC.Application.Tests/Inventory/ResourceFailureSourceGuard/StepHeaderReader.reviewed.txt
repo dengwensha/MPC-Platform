@@ -58,6 +58,23 @@ public sealed class StepHeaderReader : IStepHeaderReader
                 exceptionType: exception.GetType().Name);
         }
 
+        return ReadContent(content);
+    }
+
+    /// <summary>Reads a caller-owned capture from its current position, without
+    /// a path or reopening a file. Leaves the stream open and uses the same
+    /// UTF-8 fallback and BOM detection as Read(path). Stream access failures
+    /// propagate to the owner; this entry point does not issue capture evidence.</summary>
+    public CadConnectorResult<StepHeaderInfo> ReadCaptured(Stream capture)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        using var text = new StreamReader(capture, Encoding.UTF8,
+            detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
+        return ReadContent(text.ReadToEnd());
+    }
+
+    private static CadConnectorResult<StepHeaderInfo> ReadContent(string content)
+    {
         var headerMatch =
             HeaderSectionRegex.Match(content);
 

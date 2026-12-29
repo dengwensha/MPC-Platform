@@ -1,0 +1,551 @@
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Security.Cryptography;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Windows.Media;
+using B6P3.Library;
+using HelixToolkit;
+using HelixToolkit.SharpDX;
+using HelixToolkit.Wpf.SharpDX;
+using MPC.Application.Step;
+using MPC.Geometry.Primitives;
+using MPC.Mesh.Contract;
+using MPC.PlanarFace.Probe;
+using MPC.StepMesh.Preview;
+using MPC.Viewer;
+using MPC.Viewer.Presentation;
+using Point3D = System.Windows.Media.Media3D.Point3D;
+using Vector3D = System.Windows.Media.Media3D.Vector3D;
+
+namespace MPC.Viewer.Worker.Integration.Probe;
+
+// Separate Windows integration probe. Normal Viewer dispatch is unchanged.
+internal static class IntegrationProgram
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.Length is not (3 or 4 or 5) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
+            return 2;
+        string label = args.Length >= 4 ? args[3] : "legacy";
+        if (label is not ("legacy" or "oblique-absent" or "oblique-explicit" or "oblique-below" or "cone-45-z" or "cone-45-oblique" or "cone-5-z" or "cone-5-oblique"))
+            return 2;
+        if (args.Length >= 4 && label == "legacy") return 2;
+        bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
+        bool autoClosePhysical = physical && args[4] == "--physical-ci";
+        if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
+        string? faultExecutable = args.Length == 5 && !physical ? args[4] : null;
+        if (faultExecutable is not null && label != "oblique-absent") return 2;
+        if (faultExecutable is not null)
+        {
+            Require(!HasGeometryFaultType(args[0]) && HasGeometryFaultType(faultExecutable), "GEOMETRY_FAULT_BUILD_ISOLATION");
+            Console.WriteLine("VIEWER_V2_GEOMETRY_FAULT_ISOLATION_PASS normal_type=0 test_type=1");
+        }
+        bool cone = label.StartsWith("cone-", StringComparison.Ordinal);
+        bool smallCone = label.StartsWith("cone-5-", StringComparison.Ordinal);
+        var profile = cone
+            ? new ParametricMeshProfile(0.1, smallCone ? 0.005 : 0.025,
+                label.EndsWith("-oblique", StringComparison.Ordinal) ? (smallCone ? 8 : 10) * Math.PI / 180 : null)
+            : new ParametricMeshProfile(label == "oblique-below" ? 60 : 2, 0.01,
+                label == "oblique-explicit" ? Math.PI / 360 : null);
+        int expectedTriangles = label switch
+        {
+            "cone-45-z" => 36, "cone-45-oblique" => 76, "cone-5-z" => 24, "cone-5-oblique" => 96,
+            "oblique-explicit" => 1448, _ => 632
+        };
+        var app = new global::System.Windows.Application();
+        using var effects = new DefaultEffectsManager();
+        using var viewport = new Viewport3DX
+        {
+            EffectsManager = effects,
+            Camera = new PerspectiveCamera
+            {
+                Position = new Point3D(4, 3, 5), LookDirection = new Vector3D(-4, -3, -5),
+                UpDirection = new Vector3D(0, 0, 1), FieldOfView = 45
+            },
+            ModelUpDirection = new Vector3D(0, 0, 1),
+            BackgroundColor = Colors.WhiteSmoke,
+            EnableSwapChainRendering = false,
+            ShowViewCube = false, ShowCoordinateSystem = false, ShowTriangleCountInfo = true
+        };
+        var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles, faultExecutable);
+        var window = ViewerWindow.WithWorkerReader(viewport, probe.Read);
+        bool completed = false, closed = false, failed = false;
+        window.Closed += (_, _) => closed = true;
+        viewport.RenderExceptionOccurred += (_, e) =>
+        {
+            if (e.Exception is OutOfMemoryException or StackOverflowException) return;
+            e.Handled = true;
+            _ = window.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                failed = true;
+                window.StopForRenderFailure();
+                Console.Error.WriteLine("VIEWER_V2_RENDER_FAILED");
+                if (!window.IsClosing) window.Close();
+            }));
+        };
+        window.Loaded += async (_, _) =>
+        {
+            try
+            {
+                await WaitUntil(() => viewport.RenderHost?.Device is not null &&
+                    viewport.RenderHost?.RenderStatistics?.NumTriangles == 0);
+                window.ViewModel.UpdateState(ViewerState.Ready);
+                Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
+                if (physical)
+                {
+                    await probe.RunPhysical(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles);
+                    if (autoClosePhysical)
+                        await VerifyCameraForces(viewport);
+                    else
+                        ObservePhysicalPan(viewport);
+                }
+                else
+                    await probe.Run(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles, () => closed);
+                completed = true;
+            }
+            catch (Exception error)
+            {
+                failed = true;
+                Console.Error.WriteLine(error);
+            }
+            finally
+            {
+                if ((!physical || autoClosePhysical || failed) && !window.IsClosing) window.Close();
+            }
+        };
+        app.Run(window);
+        if (!completed || failed || !closed) return 1;
+        if (physical)
+        {
+            probe.VerifyPhysicalClosed(window);
+            return 0;
+        }
+        probe.VerifyClosed(window);
+        Console.WriteLine($"VIEWER_V2_WORKER_INTEGRATION_PASS producers={(faultExecutable is null && !cone ? 6 : 7)} stale=2 rejected={(faultExecutable is null && !cone ? 2 : 3)} visible=1 close_drain=1");
+        return 0;
+    }
+
+    // Exercise the actual loaded Helix viewport. This covers camera-force
+    // separation and winding-neutral translation, not native mouse routing.
+    private static async Task VerifyCameraForces(Viewport3DX viewport)
+    {
+        Require(!viewport.IsInertiaEnabled && !viewport.InfiniteSpin, "CAMERA_INERTIA_POLICY");
+        var camera = viewport.Camera as PerspectiveCamera
+            ?? throw new InvalidOperationException("VIEWER_CAMERA_TYPE");
+        var initial = camera.LookDirection;
+        viewport.AddRotateForce(20, 12);
+        await WaitUntil(() => OrientationChanged(camera.LookDirection, initial));
+        var beforePosition = camera.Position;
+        var beforeLook = camera.LookDirection;
+        var beforeUp = camera.UpDirection;
+        viewport.AddPanForce(20, -15);
+        await WaitUntil(() => (camera.Position - beforePosition).Length > 1e-6);
+        // Sample over multiple dispatcher/render updates after rotation then pan.
+        for (int i = 0; i < 6; i++)
+        {
+            await Task.Delay(50);
+            Require(!OrientationChanged(camera.LookDirection, beforeLook) &&
+                !OrientationChanged(camera.UpDirection, beforeUp), "CAMERA_PAN_ORIENTATION");
+        }
+        var distance = camera.LookDirection.Length;
+        viewport.AddZoomForce(0.2);
+        await WaitUntil(() => Math.Abs(camera.LookDirection.Length - distance) > 1e-6);
+        Console.WriteLine("VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6");
+    }
+
+    private static bool OrientationChanged(Vector3D current, Vector3D baseline)
+        => (current - baseline).Length > 1e-6 * Math.Max(1, baseline.Length);
+
+    // Owner-only diagnostic, no gesture interception. Capture pre-gesture
+    // orientation and report the released state after WPF input routing.
+    private static void ObservePhysicalPan(Viewport3DX viewport)
+    {
+        if (viewport.Camera is not PerspectiveCamera camera) return;
+        (Point3D Position, Vector3D Look, Vector3D Up)? start = null;
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseDownEvent,
+            new System.Windows.Input.MouseButtonEventHandler((_, e) =>
+            {
+                if (e.ChangedButton == System.Windows.Input.MouseButton.Right &&
+                    System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift)
+                    start = (camera.Position, camera.LookDirection, camera.UpDirection);
+                else start = null;
+            }), true);
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseUpEvent,
+            new System.Windows.Input.MouseButtonEventHandler((_, e) =>
+            {
+                if (e.ChangedButton != System.Windows.Input.MouseButton.Right || start is not { } before) return;
+                start = null;
+                _ = viewport.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    double translation = (camera.Position - before.Position).Length;
+                    double look = (camera.LookDirection - before.Look).Length;
+                    double up = (camera.UpDirection - before.Up).Length;
+                    bool moved = translation > 1e-6;
+                    bool stable = !OrientationChanged(camera.LookDirection, before.Look) &&
+                        !OrientationChanged(camera.UpDirection, before.Up);
+                    Console.WriteLine(FormattableString.Invariant($"VIEWER_PV03_PAN_OBSERVED translation={translation:R} look_delta={look:R} up_delta={up:R} moved={(moved ? 1 : 0)} stable={(stable ? 1 : 0)}"));
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            }), true);
+    }
+
+    private static bool HasGeometryFaultType(string executable)
+    {
+        using var file = File.OpenRead(Path.ChangeExtension(executable, ".dll"));
+        using var pe = new PEReader(file);
+        var md = pe.GetMetadataReader();
+        return md.TypeDefinitions.Any(h => md.GetString(md.GetTypeDefinition(h).Name) == "WorkerGeometryFaultProbe");
+    }
+
+    internal static async Task WaitUntil(Func<bool> condition)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!condition()) await Task.Delay(50, deadline.Token);
+    }
+
+    internal static void Require(bool condition, string code)
+    {
+        if (!condition) throw new InvalidOperationException("VIEWER_V2_" + code);
+    }
+}
+
+internal sealed class WorkerPublicationSmoke(string executable, string cylinder, string rejectedSource,
+    string label, ParametricMeshProfile profile, int expectedTriangles, string? faultExecutable)
+{
+    private sealed class Hold
+    {
+        internal readonly TaskCompletionSource<bool> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal CancellationToken Token;
+    }
+
+    private Hold? nextHold;
+    private int calls, concurrent, previews, corruptNext, geometryFaultNext, closeNext, cleanupCount;
+    private int uiThread, closePid;
+    private readonly TaskCompletionSource<bool> rootContained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private WorkerObservation? closeObservation;
+    private Task? pendingClose;
+    private string? lastAuditedContent;
+    private string? lastConeBinding;
+    private bool Cone => label.StartsWith("cone-", StringComparison.Ordinal);
+    private string UnsupportedCode => Cone ? "MESH_UNSUPPORTED_CONICAL_SOLID" : "MESH_UNSUPPORTED_CYLINDER_SOLID";
+
+    internal ViewerLoadResult Read(string path, CancellationToken token)
+    {
+        IntegrationProgram.Require(Environment.CurrentManagedThreadId != uiThread, "DISPATCHER");
+        IntegrationProgram.Require(Interlocked.Increment(ref concurrent) == 1, "OVERLAP");
+        try
+        {
+            Interlocked.Increment(ref calls);
+            var hold = Interlocked.Exchange(ref nextHold, null);
+            bool corrupt = Interlocked.Exchange(ref corruptNext, 0) == 1;
+            bool closing = Interlocked.Exchange(ref closeNext, 0) == 1;
+            bool geometryFault = Interlocked.Exchange(ref geometryFaultNext, 0) == 1;
+            var result = RunWorker(path, token, corrupt, closing, geometryFault);
+            if (hold is not null)
+            {
+                IntegrationProgram.Require(result.Mesh is not null, "HELD_RESULT");
+                hold.Token = token;
+                hold.Entered.SetResult(true);
+                IntegrationProgram.Require(hold.Release.Task.Wait(TimeSpan.FromSeconds(20)), "HOLD_TIMEOUT");
+                // Deliberately return the valid real result even after cancellation.
+            }
+            return result;
+        }
+        finally { Interlocked.Decrement(ref concurrent); }
+    }
+
+    private ViewerLoadResult RunWorker(string path, CancellationToken token, bool corrupt, bool closing, bool geometryFault)
+    {
+        token.ThrowIfCancellationRequested();
+        byte[] source;
+        using (var input = File.OpenRead(path))
+        {
+            IntegrationProgram.Require(input.Length is > 0 and <= MeshResultEnvelope.MaxSourceBytes, "SOURCE_SIZE");
+            source = new byte[checked((int)input.Length)];
+            input.ReadExactly(source);
+            IntegrationProgram.Require(input.ReadByte() == -1, "SOURCE_TRAILING");
+        }
+        string dir = Directory.CreateTempSubdirectory("mpc-viewer-v2-").FullName;
+        bool cleanup = true;
+        try
+        {
+            // Caller-owned fixture profile; no implicit angular tolerance.
+            var expected = Cone
+                ? ParametricWorkerStaging.StageCone(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile)
+                : ParametricWorkerStaging.Stage(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile);
+            IntegrationProgram.Require(!dir.Contains('"') && !dir.EndsWith('\\'), "STAGING_ARGUMENT");
+            cleanup = false;
+            var observed = WorkerLifecycle.Run(global::Program.AdmissionKey,
+                geometryFault && !Cone ? faultExecutable ?? throw new InvalidOperationException("FAULT_WORKER_REQUIRED") : executable,
+                "\"" + dir + "\" " + (Cone ? ParametricWorkerStaging.ConeMode : geometryFault ? "--probe-parametric-wrong-radius" : ParametricWorkerStaging.Mode),
+                TimeSpan.FromSeconds(30), token, captureResources: true,
+                beforeResumeForProbe: closing ? id =>
+                {
+                    // Qualified lease already contains a live suspended root.
+                    closePid = id;
+                    rootContained.SetResult(true);
+                    IntegrationProgram.Require(token.WaitHandle.WaitOne(TimeSpan.FromSeconds(20)), "CLOSE_CANCEL_TIMEOUT");
+                } : null);
+            cleanup = true;
+            using (var readmission = Lease.TryAcquire(global::Program.AdmissionKey, out string decision))
+                IntegrationProgram.Require(readmission is not null && decision == "ADMITTED" &&
+                    readmission.ActiveProcesses == 0, "READMISSION");
+            if (closing)
+            {
+                closeObservation = observed;
+                IntegrationProgram.Require(observed.Outcome == WorkerOutcome.Cancelled &&
+                    observed.Pid == closePid && observed.ExitCode is null && observed.ActiveBeforeStop >= 1, "CLOSE_TERMINAL");
+            }
+            token.ThrowIfCancellationRequested();
+            IntegrationProgram.Require(observed.Outcome == WorkerOutcome.Completed &&
+                observed.Pid.HasValue && observed.Pid.Value != Environment.ProcessId && observed.ExitCode.HasValue, "TERMINAL");
+            WorkerMemoryPolicy.RequireAccepted(observed.Resources);
+            string header = Path.Combine(dir, ParametricWorkerStaging.ResultName);
+            string payload = Path.Combine(dir, ParametricWorkerStaging.PayloadName);
+            string diagnostic = Path.Combine(dir, ParametricFailureEnvelope.FileName);
+            if (observed.ExitCode != 0)
+            {
+                using var d = File.OpenRead(diagnostic);
+                var code = ParametricFailureEnvelope.Read(d, expected, observed.ExitCode.GetValueOrDefault(),
+                    true, true, token.IsCancellationRequested, File.Exists(header), File.Exists(payload));
+                IntegrationProgram.Require(code == ParametricDiagnosticCode.UnsupportedGeometry, "DIAGNOSTIC");
+                return new(null, null, UnsupportedCode);
+            }
+            IntegrationProgram.Require(!File.Exists(diagnostic), "SUCCESS_CONFLICT");
+            if (corrupt)
+            {
+                using var file = new FileStream(payload, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                int first = file.ReadByte();
+                IntegrationProgram.Require(first >= 0, "CORRUPT_INPUT");
+                file.Position = 0; file.WriteByte((byte)(first ^ 1));
+            }
+            var reference = StepCanonicalGeometryPreviewService.ImportCaptured(source).Geometry
+                ?? throw new InvalidOperationException("VIEWER_V2_REFERENCE");
+            IntegrationProgram.Require(reference.Fingerprint == expected.SourceSha256, "REFERENCE_HASH");
+            using var h = File.OpenRead(header);
+            using var p = File.OpenRead(payload);
+            VerifiedParametricOpaquePayload opaque;
+            try { opaque = ParametricMeshEnvelopes.ReadResult(h, p, expected, 0, true, true, token.IsCancellationRequested); }
+            catch (InvalidDataException e) when (corrupt && e.Message == "V2_PAYLOAD_HASH")
+            {
+                return new(null, null, "VIEWER_WORKER_PAYLOAD_INVALID");
+            }
+            IntegrationProgram.Require(!corrupt, "CORRUPTION_NOT_REJECTED");
+            if (Cone)
+                return AuditCone(source, expected, opaque, geometryFault, token);
+            var decoded = ParametricCylinderPayload.Decode(opaque, expected, reference.Root, reference.SourceFaces.Keys.ToArray());
+            var cylinderSurface = reference.SourceFaces.Values.Select(f => f.Surface).OfType<Cylinder3D>().First();
+            var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
+            IntegrationProgram.Require(decoded.Declaration.MaximumChordalDeviationMillimetres == plan.LocalChordBudgetMillimetres, "CHORD_PLAN");
+            bool oblique = label != "legacy";
+            IntegrationProgram.Require(!oblique || ReviewedCylinderReferences.Find(reference.Fingerprint)?.Producer == "oriented",
+                "OBLIQUE_REFERENCE");
+            if (geometryFault)
+            {
+                // Exit zero, exact envelope, content digest, face map, declared
+                // profile and independent inspection must pass before audit.
+                IntegrationProgram.Require(observed.ExitCode == 0 && oblique &&
+                    decoded.Mesh.TriangleCount == expectedTriangles &&
+                    lastAuditedContent is not null && decoded.MeshContentSha256 != lastAuditedContent,
+                    "GEOMETRY_FAULT_CONTROL");
+                ParametricCylinderPayload.VerifyInspection(reference, decoded.Faces, profile, decoded.Inspection);
+                try { _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference); }
+                catch (InvalidDataException error) when (error.Message == "OBLIQUE_AUDIT_RADIAL")
+                {
+                    string payloadHash = Convert.ToHexString(SHA256.HashData(opaque.Bytes));
+                    Console.WriteLine($"VIEWER_V2_GEOMETRY_AUDIT_REJECT_PASS source_sha256={expected.SourceSha256} profile_sha256={profile.ProfileSha256} payload_sha256={payloadHash} content_sha256={decoded.MeshContentSha256} worker_exit=0 transport_valid=1 inspection_valid=1 code=OBLIQUE_AUDIT_RADIAL");
+                    return new(null, null, "VIEWER_WORKER_GEOMETRY_INVALID");
+                }
+                throw new InvalidOperationException("VIEWER_V2_GEOMETRY_FAULT_NOT_REJECTED");
+            }
+            _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference, reportTrim: oblique);
+            IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "AUDITED_TRIANGLES");
+            lastAuditedContent = decoded.MeshContentSha256;
+            token.ThrowIfCancellationRequested();
+            return new(decoded.Mesh, expected.SourceSha256, null, decoded.Declaration);
+        }
+        finally
+        {
+            // Retain staging if owner could not prove terminal cleanup.
+            if (cleanup)
+            {
+                foreach (string name in new[] { ParametricWorkerStaging.HeaderName, ParametricWorkerStaging.SourceName,
+                    ParametricWorkerStaging.ResultName, ParametricWorkerStaging.PayloadName, ParametricFailureEnvelope.FileName })
+                    File.Delete(Path.Combine(dir, name));
+                Directory.Delete(dir);
+                IntegrationProgram.Require(!Directory.Exists(dir), "STAGING_LEAK");
+                Interlocked.Increment(ref cleanupCount);
+            }
+        }
+    }
+
+    private ViewerLoadResult AuditCone(byte[] source, ExpectedParametricMeshRequest expected,
+        VerifiedParametricOpaquePayload packet, bool wrongGeometry, CancellationToken token)
+    {
+        var decoded = ConicalMeshPayload.Decode(packet, expected);
+        IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "CONE_TRIANGLES");
+        if (wrongGeometry)
+        {
+            // Alter only the parent-side packet, after a real Worker exit-zero
+            // result. Re-bind it and decode it again. Not a Worker fault injection.
+            var raw = decoded.Mesh;
+            var shifted = new MeshSnapshot(raw.Revision, raw.Unit, raw.Frame,
+                raw.Positions.Select(x => new MeshPoint(x.X + 0.1, x.Y + 0.1, x.Z + 0.1)).ToArray(),
+                raw.TriangleIndices.ToArray(), raw.Normals.ToArray(), raw.FaceIndices.ToArray());
+            byte[] payload = ConicalMeshPayload.Encode(expected, shifted);
+            var altered = ParametricMeshEnvelopes.ReadResult(
+                new MemoryStream(ParametricMeshEnvelopes.EncodeSuccess(expected, payload)),
+                new MemoryStream(payload), expected, 0, true, true, false);
+            var bad = ConicalMeshPayload.Decode(altered, expected);
+            IntegrationProgram.Require(lastAuditedContent is not null && bad.ContentSha256 != lastAuditedContent, "CONE_MUTATION");
+            try { _ = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, bad.Mesh,
+                bad.SourceByOrdinal, profile, bad.ContentSha256); }
+            catch (InvalidDataException error) when (error.Message.StartsWith("CONE_AUDIT_", StringComparison.Ordinal))
+            {
+                Console.WriteLine($"VIEWER_CONE_AUDIT_REJECT_PASS case={label} transport_valid=1 mutated_parent_packet=1 code={error.Message}");
+                return new(null, null, "VIEWER_WORKER_GEOMETRY_INVALID");
+            }
+            throw new InvalidOperationException("VIEWER_CONE_GEOMETRY_NOT_REJECTED");
+        }
+        var audit = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, decoded.Mesh,
+            decoded.SourceByOrdinal, profile, decoded.ContentSha256);
+        lastAuditedContent = audit.ContentSha256;
+        lastConeBinding = audit.BindingSha256;
+        IntegrationProgram.Require(audit.Coverage.Length == 5, "CONE_COVERAGE");
+        Console.WriteLine($"VIEWER_CONE_PARENT_AUDIT_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} relation={audit.SectionRadii.Relation} faces=5");
+        token.ThrowIfCancellationRequested();
+        return new(decoded.Mesh, expected.SourceSha256, null, ConicalAdmission:
+            new(decoded.Mesh, audit.SourceSha256, profile, audit.ContentSha256, audit.BindingSha256));
+    }
+
+    // Same real Worker reader, audit and publication gate; leave the window
+    // open for owner orbit/pan/zoom and screenshots. CI exercises initial frame
+    // and automatic close through the identical path, not physical hardware.
+    internal async Task RunPhysical(ViewerWindow window, Func<int?> triangles)
+    {
+        uiThread = Environment.CurrentManagedThreadId;
+        string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        await window.LoadStepAsync(cylinder);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible, "PHYSICAL_PUBLICATION_" + window.LastDiagnosticCode);
+        await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
+        IntegrationProgram.Require(window.IsMeshVisible && window.LastSourceFingerprint == hash && lastAuditedContent is not null, "PHYSICAL_FRAME");
+        Console.WriteLine($"VIEWER_PV03_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding ?? "n/a"}");
+    }
+
+    internal void VerifyPhysicalClosed(ViewerWindow window)
+    {
+        int n = Volatile.Read(ref calls);
+        IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 && n >= 1 &&
+            Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref cleanupCount) == n, "PHYSICAL_CLOSE");
+        Console.WriteLine($"VIEWER_PV03_CLOSE_PASS case={label} calls={n} cleanup={n} outstanding=0");
+    }
+
+    internal async Task Run(ViewerWindow window, Func<int?> triangles, Func<bool> closed)
+    {
+        uiThread = Environment.CurrentManagedThreadId;
+        string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        if(Cone) IntegrationProgram.Require(ReviewedConicalReferences.Find(hash) is not null, "CONE_SOURCE");
+        else if (label != "legacy")
+            IntegrationProgram.Require(ReviewedCylinderReferences.Find(hash)?.Producer == "oriented", "OBLIQUE_SOURCE");
+        window.ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ViewerViewModel.State) && window.ViewModel.State == ViewerState.PreviewVisible)
+            {
+                IntegrationProgram.Require(window.LastSourceFingerprint == hash && window.IsMeshVisible, "ATOMIC_PUBLICATION");
+                previews++;
+            }
+        };
+
+        var held = Arm();
+        var first = window.LoadStepAsync(cylinder);
+        await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(40));
+        var obsolete = window.LoadStepAsync(cylinder);
+        var latest = window.LoadStepAsync(rejectedSource);
+        IntegrationProgram.Require(held.Token.IsCancellationRequested && Volatile.Read(ref calls) == 1, "SUPERSESSION");
+        held.Release.SetResult(true);
+        await Task.WhenAll(first, obsolete, latest);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
+            window.LastDiagnosticCode == UnsupportedCode &&
+            previews == 0 && !window.IsMeshVisible && Volatile.Read(ref calls) == 2, "LATEST_ONLY");
+        Console.WriteLine("VIEWER_V2_LATEST_PASS submitted=3 producers=2 stale=0 bound_failure=1");
+
+        held = Arm();
+        first = window.LoadStepAsync(cylinder);
+        await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(40));
+        window.CancelLoad();
+        IntegrationProgram.Require(held.Token.IsCancellationRequested, "CANCEL_TOKEN");
+        held.Release.SetResult(true);
+        await first;
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.Cancelled && previews == 0 &&
+            window.LastSourceFingerprint is null && !window.IsMeshVisible, "CANCEL_STATE");
+        Console.WriteLine("VIEWER_V2_CANCEL_PASS stale=0");
+
+        await window.LoadStepAsync(cylinder);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible,
+            "RECOVERY_PUBLICATION_" + window.LastDiagnosticCode);
+        await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
+        IntegrationProgram.Require(previews == 1 && window.LastSourceFingerprint == hash, "RECOVERY");
+        Console.WriteLine($"VIEWER_V2_FRAME_PASS triangles={expectedTriangles} source={hash}");
+        if (Cone)
+        {
+            IntegrationProgram.Require(lastAuditedContent is not null && lastConeBinding is not null, "CONE_FRAME_BINDING");
+            Console.WriteLine($"VIEWER_CONE_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding}");
+        }
+        else if (label != "legacy")
+        {
+            IntegrationProgram.Require(lastAuditedContent is not null, "OBLIQUE_AUDITED_CONTENT");
+            Console.WriteLine($"VIEWER_V2_OBLIQUE_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent}");
+        }
+
+        Interlocked.Exchange(ref corruptNext, 1);
+        await window.LoadStepAsync(cylinder);
+        await IntegrationProgram.WaitUntil(() => triangles() == 0);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
+            window.LastDiagnosticCode == "VIEWER_WORKER_PAYLOAD_INVALID" && previews == 1 && !window.IsMeshVisible &&
+            window.LastSourceFingerprint is null && window.OutstandingLoads == 0, "CORRUPT_PUBLICATION");
+        Console.WriteLine("VIEWER_V2_CORRUPT_REJECT_PASS visible=0");
+
+        if (faultExecutable is not null || Cone)
+        {
+            Interlocked.Exchange(ref geometryFaultNext, 1);
+            await window.LoadStepAsync(cylinder);
+            await IntegrationProgram.WaitUntil(() => triangles() == 0);
+            IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
+                window.LastDiagnosticCode == "VIEWER_WORKER_GEOMETRY_INVALID" && previews == 1 &&
+                !window.IsMeshVisible && window.LastSourceFingerprint is null && window.OutstandingLoads == 0,
+                "GEOMETRY_FAULT_PUBLICATION");
+            Console.WriteLine("VIEWER_V2_GEOMETRY_PUBLICATION_REJECT_PASS visible=0 triangles=0 published=0");
+        }
+
+        Interlocked.Exchange(ref closeNext, 1);
+        pendingClose = window.LoadStepAsync(cylinder);
+        await rootContained.Task.WaitAsync(TimeSpan.FromSeconds(40));
+        IntegrationProgram.Require(closePid > 0 && window.OutstandingLoads == 1, "CLOSE_LIVE_ROOT");
+        window.Close();
+        IntegrationProgram.Require(!closed() && window.IsClosing && window.OutstandingLoads == 1 &&
+            window.ViewModel.State == ViewerState.Closing, "CLOSE_DEFERRED");
+    }
+
+    internal void VerifyClosed(ViewerWindow window)
+    {
+        int expectedCalls = faultExecutable is null && !Cone ? 6 : 7;
+        IntegrationProgram.Require(pendingClose is { IsCompletedSuccessfully: true } &&
+            closeObservation is { Outcome: WorkerOutcome.Cancelled, Pid: var pid, ActiveBeforeStop: >= 1 } && pid == closePid &&
+            window.IsClosing && window.OutstandingLoads == 0 && window.ViewModel.State == ViewerState.Closing &&
+            Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref calls) == expectedCalls &&
+            Volatile.Read(ref cleanupCount) == expectedCalls && previews == 1 && window.LastSourceFingerprint is null,
+            "CLOSE_DRAIN");
+        Console.WriteLine($"VIEWER_V2_CLOSE_DRAIN_PASS contained_root=1 terminal=1 readmission=1 staging={expectedCalls} outstanding=0");
+    }
+
+    private Hold Arm()
+    {
+        var hold = new Hold();
+        IntegrationProgram.Require(Interlocked.Exchange(ref nextHold, hold) is null, "ARM");
+        return hold;
+    }
+}

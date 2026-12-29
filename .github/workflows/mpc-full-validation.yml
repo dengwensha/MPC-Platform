@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feature/MPC-UI-01-A02-desktop-foundation]
   workflow_dispatch:
 permissions:
   contents: read
