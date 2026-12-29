@@ -838,6 +838,34 @@ jobs:
               Confirm-N01Timing $m @('deviation','normal','normal_null')
               Write-Host $record[0]
             }
+            # PB01 V02: validate evidence, never enforce runner wall-clock budgets.
+            $warmStages = @('deviation','normal','normal_null','parent_audit')
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "pb01-v02-stage-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing PB01 warmed fixture baseline." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong PB01 record count." }
+              $side = ($case.triangles - 4) / 2
+              $explicit = if ($case.triangles -in @(76,96)) { 1 } else { 0 }
+              $pattern = "^PB01_V02_WARM_STAGE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) binding_sha256=[0-9A-F]{64} triangles=$($case.triangles) side=$side angle_explicit=$explicit warmup=10 repeats=30 frequency=(?<frequency>[1-9][0-9]*) deviation_cells=$side normal_cells=$side normal_null_cells=$side runtime=[0-9.]+ os=[0-9.]+ arch=[A-Za-z0-9]+ logical_cpu=[1-9][0-9]* server_gc=[01] gc_latency=[A-Za-z]+ gc0=[0-9]+ gc1=[0-9]+ gc2=[0-9]+"
+              foreach ($stage in $warmStages) {
+                $pattern += " ${stage}_ticks=(?<${stage}_ticks>[0-9]+(?:,[0-9]+){29}) ${stage}_median=(?<${stage}_median>[0-9]+) ${stage}_p95=(?<${stage}_p95>[0-9]+) ${stage}_max=(?<${stage}_max>[0-9]+)"
+              }
+              $pattern += ' acceptance=UNCHANGED$'
+              $m = [regex]::Match($record[0],$pattern)
+              if (-not $m.Success) { throw "PB01 warmed identity or protocol mismatch." }
+              foreach ($stage in $warmStages) {
+                $samples = @($m.Groups[$stage + '_ticks'].Value.Split(',') | ForEach-Object { [long]$_ })
+                if ($samples.Count -ne 30 -or @($samples | Where-Object { $_ -le 0 }).Count -ne 0) { throw "Invalid PB01 samples." }
+                $sorted = @($samples | Sort-Object)
+                $median = $sorted[14] + [long][Math]::Floor(($sorted[15] - $sorted[14]) / 2)
+                if ($median -ne [long]$m.Groups[$stage + '_median'].Value -or
+                    $sorted[28] -ne [long]$m.Groups[$stage + '_p95'].Value -or
+                    $sorted[29] -ne [long]$m.Groups[$stage + '_max'].Value) { throw "PB01 timing summary mismatch." }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "PB01_V02_WARM_SCOPE_PASS sources=4 warmup=10 repeats=30 stages=4 samples=480 budget=NOT_SET"
             $scaleCases = @(
               @{h=1; chord='0.025'; segments=8; status='Certified'},
               @{h=1; chord='0.005'; segments=16; status='Certified'},
