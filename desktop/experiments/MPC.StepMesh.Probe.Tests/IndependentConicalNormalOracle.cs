@@ -90,6 +90,12 @@ internal static partial class IndependentConicalDeviationOracle
                 double low=RadialLower(points),high=points.Max(p=>p.Radial.Norm().Hi);
                 if(low>NormalRadialFloor)
                 {
+                    // For the explicit-angle case, certify the coupled
+                    // numerator/radius inequality before independent extrema.
+                    if(threshold is I target&&CoupledNormalSupport(points,facet,cos,axial,sign,target.Hi))
+                    {
+                        minimum=Math.Min(minimum,target.Hi);continue;
+                    }
                     I[] projected=points.Select(p=>facet.Dot(p.Radial)).ToArray();
                     I dot=(new I(projected.Min(p=>p.Lo),projected.Max(p=>p.Hi))/
                         new I(low,high)*cos-axial)*sign;
@@ -108,5 +114,28 @@ internal static partial class IndependentConicalDeviationOracle
         }
         catch(ArithmeticException){return Unresolved();}
         NormalResult Unresolved()=>new(Outcome.Inconclusive,visited,double.NegativeInfinity,maxVector,maxLength);
+    }
+
+    // D = sign*(cos(alpha)*f·w/||w||-axial).
+    // For positive target t and a proven nonzero radial hull, D>=t iff
+    // G=sign*cos(alpha)*f·w-(t+sign*axial)*||w|| >= 0.
+    // If K=t+sign*axial >= 0, G is concave: its vertex lower
+    // bounds suffice over the entire cell. Otherwise retain subdivision.
+    // target is the outward upper endpoint of the requested cosine.
+    private static bool CoupledNormalSupport(P[] points,V facet,I cos,I axial,I sign,double target)
+    {
+        if(!(target>0)||!double.IsFinite(target))return false;
+        try
+        {
+            I k=I.Exact(target)+sign*axial;
+            if(k.Lo<0)return false;
+            foreach(var p in points)
+            {
+                I g=sign*cos*facet.Dot(p.Radial)-k*p.Radial.Norm();
+                if(g.Lo<0)return false;
+            }
+            return true;
+        }
+        catch(ArithmeticException){return false;}
     }
 }

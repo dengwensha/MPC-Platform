@@ -141,6 +141,7 @@ internal static partial class IndependentConicalDeviationOracle
                 double heightUpper=points.Max(p=>p.Height.Hi);
                 double lo=(I.Exact(radialLower)*cos-I.Exact(heightUpper)*sin).Lo;
                 double hi=residual.Max(d=>d.Hi);
+                if(lo< -chord&&hi<=chord)lo=CoupledLower(points,sin,cos,lo,chord);
                 if(lo>= -chord&&hi<=chord)
                 {
                     lower=Math.Min(lower,lo);upper=Math.Max(upper,hi);continue;
@@ -155,6 +156,42 @@ internal static partial class IndependentConicalDeviationOracle
         }
         catch(ArithmeticException){return Unresolved();}
         Result Unresolved()=>new(Outcome.Inconclusive,visited,double.NegativeInfinity,double.PositiveInfinity);
+    }
+
+    // For every fixed exact unit direction d, ||w|| >= w·d.
+    // Hence cos(alpha)*(w·d)-sin(alpha)*h is an affine lower
+    // support of the residual; its minimum is at a cell vertex.
+    // Pair bisectors of nominal radial directions only select candidates.
+    // Interval normalization and all-vertex evaluation certify the bound.
+    // An unusable candidate leaves the original lower bound intact.
+    private static double CoupledLower(P[] points,I sin,I cos,double lower,double chord)
+    {
+        var rays=new MeshPoint[3];
+        var usable=new bool[3];
+        for(int i=0;i<3;i++)
+        {
+            var v=points[i].Radial.Mid;
+            double norm=Math.Sqrt(Dot(v,v));
+            if(!(norm>0)||!double.IsFinite(norm))continue;
+            rays[i]=new(v.X/norm,v.Y/norm,v.Z/norm);
+            usable[i]=true;
+        }
+        for(int i=0;i<3;i++)
+        {
+            int j=(i+1)%3;
+            if(!usable[i]||!usable[j])continue;
+            var a=rays[i];var b=rays[j];
+            var candidate=new MeshPoint(a.X+b.X,a.Y+b.Y,a.Z+b.Z);
+            try
+            {
+                var direction=V.From(candidate).Unit();
+                double bound=points.Min(p=>(p.Radial.Dot(direction)*cos-p.Height*sin).Lo);
+                lower=Math.Max(lower,bound);
+                if(lower>= -chord)break;
+            }
+            catch(ArithmeticException){/* no certificate from this candidate */}
+        }
+        return lower;
     }
 
     // A closest point of the projected convex hull is either the origin

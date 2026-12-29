@@ -52,6 +52,15 @@ public sealed class IndependentConicalNormalOracleTests
         Assert.InRange(pass.MinFacetDot,Math.Cos(angle),exactMin+1e-8);
         Assert.InRange(pass.MaxVertexVectorError,0,1e-8);
         Assert.InRange(pass.MaxVertexLengthSquaredError,0,1e-10);
+        // Tight but independently valid limit, with strict margin over
+        // binary placement error. One cell must certify the entire patch.
+        double tightAngle=Math.Acos(exactMin)+1e-5;
+        var tight=Oracle.CertifyNormals(a,b,c,na,nb,nc,o,axis,alpha,true,tightAngle,maxCells:1);
+        Assert.Equal(Oracle.Outcome.Certified,tight.Status);
+        Assert.Equal(1,tight.Cells);
+        Assert.InRange(tight.MinFacetDot,Math.Cos(tightAngle),exactMin+1e-8);
+        var reversed=Oracle.CertifyNormals(a,c,b,Scale(na,-1),Scale(nc,-1),Scale(nb,-1),o,axis,alpha,false,tightAngle,maxCells:1);
+        Assert.Equal(Oracle.Outcome.Certified,reversed.Status);Assert.Equal(1,reversed.Cells);
         Assert.Equal(Oracle.Outcome.Certified,Oracle.CertifyNormals(a,b,c,na,nb,nc,o,axis,alpha,true,null).Status);
         Assert.Equal(Oracle.Outcome.Violation,Oracle.CertifyNormals(a,b,c,na,nb,nc,o,axis,alpha,true,0.05).Status);
         string record=FormattableString.Invariant($"CONICAL_NORMAL_CERTIFICATE_PASS semi_deg={degrees} pose={pose} exact_min_dot={exactMin:R} certified_min_dot={pass.MinFacetDot:R} explicit_rad={angle:R} vertex_vector={pass.MaxVertexVectorError:R} length_squared={pass.MaxVertexLengthSquaredError:R} cells={pass.Cells} absent=1 tight_rejected=1");
@@ -97,6 +106,8 @@ public sealed class IndependentConicalNormalOracleTests
         var facet=new MeshPoint(-q,0,-t);
         foreach(var normal in new[]{na,nb,nc})Assert.True(Dot(facet,normal)>Math.Cos(angle));
         Assert.True(Dot(facet,Normal(alpha,0))<Math.Cos(angle));
+        // K<0: vertex-only concavity shortcut is forbidden for this case.
+        Assert.True(Math.Cos(angle)+Math.Sin(alpha)*Dot(facet,Z)<0);
         if(Dot(IndependentGeometricDeviationOracle.FacetNormal(a,b,c),facet)<0)
         { (b,c)=(c,b);(nb,nc)=(nc,nb); }
         Assert.Equal(Oracle.Outcome.Inconclusive,Oracle.CertifyNormals(a,b,c,na,nb,nc,default,Z,alpha,true,angle,maxCells:1).Status);
