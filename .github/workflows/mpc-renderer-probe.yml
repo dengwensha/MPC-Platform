@@ -357,7 +357,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "433" -or $c.executed -ne "433" -or $c.passed -ne "433") { throw "Expected exactly 433 isolated mesh cases." }
+            if ($c.total -ne "436" -or $c.executed -ne "436" -or $c.passed -ne "436") { throw "Expected exactly 436 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -912,7 +912,30 @@ jobs:
             $witness = [double]::Parse($m.Groups['witness'].Value,[Globalization.CultureInfo]::InvariantCulture)
             if ([Math]::Abs($witness + [Math]::Sqrt(2)/5) -gt 1e-12) { throw "Wrong N01 closed fan analytical witness." }
             Write-Host $record[0]
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 433/433"
+            $d1 = Join-Path $evidence "dr13-n01-d1.txt"
+            $b3 = Join-Path $evidence "dr13-n01-b3.txt"
+            $b4 = Join-Path $evidence "dr13-n01-b4.txt"
+            foreach ($report in @($d1,$b3,$b4)) {
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing DR13-N01 proof contract evidence." }
+              if (@(Get-Content $report).Count -ne 1) { throw "Wrong DR13-N01 proof record count." }
+            }
+            $record = Get-Content $d1
+            $m = [regex]::Match($record,'^DR13_N01_D1_PASS seed=0D120013 cases=192 max_cells=512 deviation=(?<d>[0-9]+(?:,[0-9]+){8}) normal=(?<n>[0-9]+(?:,[0-9]+){8}) reversals=0 lost_decisions=0$')
+            if (-not $m.Success) { throw "Wrong D1 comparison identity." }
+            foreach ($field in @('d','n')) {
+              $counts = @($m.Groups[$field].Value.Split(',') | ForEach-Object { [int]$_ })
+              if (($counts | Measure-Object -Sum).Sum -ne 192 -or $counts[0] -le 0 -or $counts[4] -le 0 -or
+                  ($counts[1]+$counts[2]+$counts[3]+$counts[5]) -ne 0) { throw "D1 decision reconciliation failed." }
+            }
+            Write-Host $record
+            $record = Get-Content $b3
+            if ($record -cnotmatch '^DR13_N01_B3_PASS crossing_shortcut=0 positive_shortcut=1 loose=Certified tight=Violation boundary=(Certified|Inconclusive)$') { throw "Wrong B3 sign boundary result." }
+            Write-Host $record
+            $record = Get-Content $b4
+            if ($record -cne 'DR13_N01_B4_PASS cancelling=1 zero=1 retained_bound=1 root=Inconclusive full=Violation') { throw "Wrong B4 cancelling direction result." }
+            Write-Host $record
+            Write-Host "DR13_N01_PROOF_CONTRACT_PASS D1=1 B3=1 B4=1"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 436/436"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
