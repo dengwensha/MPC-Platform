@@ -688,6 +688,74 @@ public sealed class ActualConeChartNumericalAuditTests
     }
 
     [Fact]
+    public void N01ClosedLongSideFanWithRecomputedContentRejectedByActiveAudit()
+    {
+        // Independent negative construction on the exact reviewed Z45 source.
+        // Preserve all vertex positions, normals, face map, cap and radial
+        // triangles. Replace only the lateral strip by two fans in its
+        // (azimuth,height) rectangle, sharing the long diagonal L0-H8.
+        var (bytes,mesh,ids,profile)=Produce(Audit.Z45,false);
+        string original=StepMeshContentFingerprint.Compute(mesh);
+        Assert.Equal("4DE323903421FE5B0B7BFF808B0B38B0F4DB869586F98FEFB7C3F4277BEF77A4",original);
+        Assert.Equal(0.025,profile.MaximumChordDeviationMillimetres);
+        Assert.Equal(original,Legacy.Verify(Audit.Z45,bytes,mesh,ids,profile,original).ContentSha256);
+        var reference=Assert.IsType<ReviewedConicalReferences.Reference>(ReviewedConicalReferences.Find(Audit.Z45));
+        string sideId=reference.Faces.Single(f=>f.Role=="lateral").SourceId;
+        int[] side=Enumerable.Range(0,mesh.TriangleCount).Where(t=>ids[mesh.FaceIndices[t]]==sideId).ToArray();
+        Assert.Equal(16,side.Length);Assert.Equal(36,mesh.TriangleCount);
+        var vertices=side.SelectMany(t=>mesh.TriangleIndices.Skip(3*t).Take(3)).Distinct().ToArray();
+        int[] Ring(double h)=>vertices.Where(i=>Math.Abs(mesh.Positions[i].Z-h)<1e-9)
+            .OrderBy(i=>Math.Atan2(mesh.Positions[i].Y,mesh.Positions[i].X)).ToArray();
+        int[] low=Ring(1),high=Ring(2);
+        Assert.Equal(9,low.Length);Assert.Equal(9,high.Length);
+        Assert.Equal(18,vertices.Length);
+        Assert.Equal(new MeshPoint(1,0,1),mesh.Positions[low[0]]);
+        Assert.Equal(new MeshPoint(0,2,2),mesh.Positions[high[^1]]);
+        var indices=mesh.TriangleIndices.ToArray();
+        var fan=new List<int>();
+        for(int i=0;i<8;i++)fan.AddRange(new[]{low[i],low[i+1],high[^1]});
+        for(int i=0;i<8;i++)fan.AddRange(new[]{low[0],high[i+1],high[i]});
+        for(int i=0;i<side.Length;i++)Array.Copy(fan.ToArray(),3*i,indices,3*side[i],3);
+        int[] nonSide=Enumerable.Range(0,mesh.TriangleCount).Except(side).ToArray();
+        foreach(int t in nonSide)Assert.Equal(mesh.TriangleIndices.Skip(3*t).Take(3),indices.Skip(3*t).Take(3));
+        var altered=new MeshSnapshot(mesh.Revision,mesh.Unit,mesh.Frame,mesh.Positions.ToArray(),
+            indices,mesh.Normals.ToArray(),mesh.FaceIndices.ToArray());
+        Assert.Equal(mesh.Positions.ToArray(),altered.Positions.ToArray());
+        Assert.Equal(mesh.Normals.ToArray(),altered.Normals.ToArray());
+        Assert.Equal(mesh.FaceIndices.ToArray(),altered.FaceIndices.ToArray());
+        // Independently reconcile welded directed incidence and Euler number.
+        var edges=new Dictionary<(MeshPoint,MeshPoint),int>();
+        void Edge(MeshPoint a,MeshPoint b)=>edges[(a,b)]=edges.GetValueOrDefault((a,b))+1;
+        for(int t=0;t<altered.TriangleCount;t++)
+        {
+            var a=altered.Positions[indices[3*t]];var b=altered.Positions[indices[3*t+1]];var c=altered.Positions[indices[3*t+2]];
+            Edge(a,b);Edge(b,c);Edge(c,a);
+        }
+        Assert.All(edges,e=>{Assert.Equal(1,e.Value);Assert.Equal(1,edges.GetValueOrDefault((e.Key.Item2,e.Key.Item1)));});
+        int unique=altered.Positions.Distinct().Count();
+        Assert.Equal(20,unique);Assert.Equal(108,edges.Count);
+        Assert.Equal(2,unique-edges.Count/2+altered.TriangleCount);
+        // At t=2/5 on L0->H8: (0.6,0.8,1.4), ||w||=1.
+        // F=(1-1.4)/sqrt(2)=-sqrt(2)/5, a strict interior-edge witness.
+        var l=mesh.Positions[low[0]];var h=mesh.Positions[high[^1]];
+        var point=new MeshPoint(.6*l.X+.4*h.X,.6*l.Y+.4*h.Y,.6*l.Z+.4*h.Z);
+        double residual=(Math.Sqrt(point.X*point.X+point.Y*point.Y)-point.Z)/Math.Sqrt(2);
+        Assert.InRange(residual,-Math.Sqrt(2)/5-1e-12,-Math.Sqrt(2)/5+1e-12);
+        Assert.True(residual< -profile.MaximumChordDeviationMillimetres);
+        string content=StepMeshContentFingerprint.Compute(altered);
+        Assert.NotEqual(original,content);
+        Assert.Equal("CONE_AUDIT_CONTENT",Assert.Throws<InvalidDataException>(()=>
+            Legacy.Verify(Audit.Z45,bytes,altered,ids,profile,original)).Message);
+        Assert.Equal("CONE_AUDIT_DEVIATION",Assert.Throws<InvalidDataException>(()=>
+            Legacy.Verify(Audit.Z45,bytes,altered,ids,profile,content)).Message);
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(altered));
+        string record=FormattableString.Invariant($"DR12_N01_CLOSED_FAN_NEGATIVE_PASS source_sha256={Audit.Z45} profile_sha256={profile.ProfileSha256} original_content_sha256={original} altered_content_sha256={content} triangles=36 lateral=16 welded_vertices={unique} directed_edges={edges.Count} euler=2 chord_mm=0.025 witness_mm={residual:R} stale_hash=REJECT_CONTENT recomputed_hash=REJECT_DEVIATION reviewer_exact=NOT_PROVIDED");
+        output.WriteLine(record);
+        string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
+        if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,"dr12-n01-closed-fan-negative.txt"),record+Environment.NewLine);}
+    }
+
+    [Fact]
     public void N01ActualZ45TighterChordCertifiesPreviouslyRejectedMesh()
     {
         var (bytes,mesh,ids,profile)=Produce(Audit.Z45,false,0.004);
