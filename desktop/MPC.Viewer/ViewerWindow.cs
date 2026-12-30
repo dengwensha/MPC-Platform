@@ -36,6 +36,8 @@ internal sealed class ViewerWindow : Window
     private CancellationTokenSource? activeLoad;
     private readonly SemaphoreSlim loadGate = new(1, 1);
     private readonly Func<string, CancellationToken, ViewerLoadResult> readStep;
+    private readonly Action? probeAdmission;
+    private readonly Action? probePublication;
     private int outstandingLoads;
     private bool closing;
     private bool closed;
@@ -53,12 +55,18 @@ internal sealed class ViewerWindow : Window
 
     // The separately built integration probe uses this same window and publication gate.
     internal static ViewerWindow WithWorkerReader(Viewport3DX viewport,
-        Func<string, CancellationToken, ViewerLoadResult> reader) => new(viewport, reader, true);
+        Func<string, CancellationToken, ViewerLoadResult> reader,
+        Action? probeAdmission = null, Action? probePublication = null)
+        => new(viewport, reader, true, probeAdmission, probePublication);
 
-    private ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, ViewerLoadResult> reader, bool _)
+    private ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, ViewerLoadResult> reader, bool _,
+        Action? probeAdmission = null, Action? probePublication = null)
     {
         this.viewport = viewport;
         this.readStep = reader;
+        // Optional integration diagnostics only; normal Viewer supplies neither.
+        this.probeAdmission = probeAdmission;
+        this.probePublication = probePublication;
         // CAD interaction: no residual orbit/pan/zoom motion after input release.
         // Keep native gestures, the camera projection and all mesh paths unchanged.
         viewport.IsInertiaEnabled = false;
@@ -138,6 +146,7 @@ internal sealed class ViewerWindow : Window
             (parametricDeclaration is not null || !ReferenceEquals(snapshot, conicalAdmission.Mesh) ||
              sourceFingerprint != conicalAdmission.SourceSha256))
             throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        probeAdmission?.Invoke();
         var geometry = conicalAdmission is not null
             ? NeutralMeshAdapter.ConvertAuditedCone(snapshot, conicalAdmission.Profile, out _)
             : parametricDeclaration is null
@@ -149,6 +158,7 @@ internal sealed class ViewerWindow : Window
         viewport.RenderHost?.InvalidateRender();
         LastSourceFingerprint = sourceFingerprint;
         ViewModel.UpdateState(ViewerState.PreviewVisible);
+        probePublication?.Invoke();
     }
 
     // A newer request cancels the previous one. Exactly one producer may

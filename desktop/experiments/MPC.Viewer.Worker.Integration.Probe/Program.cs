@@ -73,7 +73,7 @@ internal static class IntegrationProgram
             ShowViewCube = false, ShowCoordinateSystem = false, ShowTriangleCountInfo = true
         };
         var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles, faultExecutable);
-        var window = ViewerWindow.WithWorkerReader(viewport, probe.Read);
+        var window = ViewerWindow.WithWorkerReader(viewport, probe.Read, probe.MarkAdmission, probe.MarkPublication);
         bool completed = false, closed = false, failed = false;
         window.Closed += (_, _) => closed = true;
         viewport.RenderExceptionOccurred += (_, e) =>
@@ -100,7 +100,10 @@ internal static class IntegrationProgram
                 {
                     await probe.RunPhysical(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles);
                     if (autoClosePhysical)
-                        await VerifyCameraForces(viewport);
+                    {
+                        if (cone) await probe.VerifyCameraIsolation(window, viewport);
+                        else await VerifyCameraForces(viewport);
+                    }
                     else
                         ObservePhysicalPan(viewport);
                 }
@@ -132,7 +135,7 @@ internal static class IntegrationProgram
 
     // Exercise the actual loaded Helix viewport. This covers camera-force
     // separation and winding-neutral translation, not native mouse routing.
-    private static async Task VerifyCameraForces(Viewport3DX viewport)
+    internal static async Task VerifyCameraForces(Viewport3DX viewport, Action? checkpoint = null)
     {
         Require(!viewport.IsInertiaEnabled && !viewport.InfiniteSpin, "CAMERA_INERTIA_POLICY");
         var camera = viewport.Camera as PerspectiveCamera
@@ -140,6 +143,7 @@ internal static class IntegrationProgram
         var initial = camera.LookDirection;
         viewport.AddRotateForce(20, 12);
         await WaitUntil(() => OrientationChanged(camera.LookDirection, initial));
+        checkpoint?.Invoke();
         var beforePosition = camera.Position;
         var beforeLook = camera.LookDirection;
         var beforeUp = camera.UpDirection;
@@ -152,9 +156,16 @@ internal static class IntegrationProgram
             Require(!OrientationChanged(camera.LookDirection, beforeLook) &&
                 !OrientationChanged(camera.UpDirection, beforeUp), "CAMERA_PAN_ORIENTATION");
         }
+        checkpoint?.Invoke();
         var distance = camera.LookDirection.Length;
         viewport.AddZoomForce(0.2);
         await WaitUntil(() => Math.Abs(camera.LookDirection.Length - distance) > 1e-6);
+        checkpoint?.Invoke();
+        if (checkpoint is not null)
+        {
+            await Task.Delay(300);
+            checkpoint();
+        }
         Console.WriteLine("VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6");
     }
 
@@ -226,6 +237,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private Hold? nextHold;
     private int calls, concurrent, previews, corruptNext, geometryFaultNext, closeNext, cleanupCount;
     private int uiThread, closePid;
+    private int workerStarts, parentAudits, admissionAttempts, publicationCount;
+    internal void MarkAdmission() => Interlocked.Increment(ref admissionAttempts);
+    internal void MarkPublication() => Interlocked.Increment(ref publicationCount);
     private readonly TaskCompletionSource<bool> rootContained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkerObservation? closeObservation;
     private Task? pendingClose;
@@ -285,6 +299,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             long stagingTicks = Stopwatch.GetTimestamp() - stagingStart;
             cleanup = false;
             long workerStart = Stopwatch.GetTimestamp();
+            Interlocked.Increment(ref workerStarts);
             var observed = WorkerLifecycle.Run(global::Program.AdmissionKey,
                 geometryFault && !Cone ? faultExecutable ?? throw new InvalidOperationException("FAULT_WORKER_REQUIRED") : executable,
                 "\"" + dir + "\" " + (Cone ? ParametricWorkerStaging.ConeMode : geometryFault ? "--probe-parametric-wrong-radius" : ParametricWorkerStaging.Mode),
@@ -365,6 +380,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                     lastAuditedContent is not null && decoded.MeshContentSha256 != lastAuditedContent,
                     "GEOMETRY_FAULT_CONTROL");
                 ParametricCylinderPayload.VerifyInspection(reference, decoded.Faces, profile, decoded.Inspection);
+                Interlocked.Increment(ref parentAudits);
                 try { _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference); }
                 catch (InvalidDataException error) when (error.Message == "OBLIQUE_AUDIT_RADIAL")
                 {
@@ -374,6 +390,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 }
                 throw new InvalidOperationException("VIEWER_V2_GEOMETRY_FAULT_NOT_REJECTED");
             }
+            Interlocked.Increment(ref parentAudits);
             _ = ParametricCylinderPayloadAssertions.Audit(decoded, reference, reportTrim: oblique);
             IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "AUDITED_TRIANGLES");
             lastAuditedContent = decoded.MeshContentSha256;
@@ -417,6 +434,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 new MemoryStream(payload), expected, 0, true, true, false);
             var bad = ConicalMeshPayload.Decode(altered, expected);
             IntegrationProgram.Require(lastAuditedContent is not null && bad.ContentSha256 != lastAuditedContent, "CONE_MUTATION");
+            Interlocked.Increment(ref parentAudits);
             try { _ = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, bad.Mesh,
                 bad.SourceByOrdinal, profile, bad.ContentSha256); }
             catch (InvalidDataException error) when (error.Message.StartsWith("CONE_AUDIT_", StringComparison.Ordinal))
@@ -427,6 +445,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             throw new InvalidOperationException("VIEWER_CONE_GEOMETRY_NOT_REJECTED");
         }
         long auditStart = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref parentAudits);
         var audit = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, decoded.Mesh,
             decoded.SourceByOrdinal, profile, decoded.ContentSha256);
         long auditTicks = Stopwatch.GetTimestamp() - auditStart;
@@ -464,6 +483,42 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     {
         IntegrationProgram.Require(lastAuditedContent is not null && lastConeBinding is not null, "PB01_FRAME_IDENTITY");
         Console.WriteLine(FormattableString.Invariant($"PB01_V03_OBSERVED_PASS case={label} phase={phase} source={source} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding} triangles={expectedTriangles} frequency={Stopwatch.Frequency} load_ticks={loadTicks} observed_ticks={observedTicks} observation=POLL_RENDER_STATS"));
+    }
+
+    // Prove isolation at the existing packaged auto-close entry, not native
+    // mouse routing or GPU timing. Counts are taken at actual call boundaries;
+    // no verifier, hashing, or logging is run by the camera itself.
+    internal async Task VerifyCameraIsolation(ViewerWindow window, Viewport3DX viewport)
+    {
+        var model = viewport.Items.OfType<MeshGeometryModel3D>().Single();
+        var geometry = model.Geometry;
+        string? source = window.LastSourceFingerprint;
+        string? content = lastAuditedContent;
+        string? binding = lastConeBinding;
+        (int Reads, int Workers, int Audits, int Admissions, int Publications) Counts() =>
+            (Volatile.Read(ref calls), Volatile.Read(ref workerStarts), Volatile.Read(ref parentAudits),
+             Volatile.Read(ref admissionAttempts), Volatile.Read(ref publicationCount));
+        var baseline = Counts();
+        IntegrationProgram.Require(Cone && geometry is not null && source is not null && content is not null &&
+            binding is not null && baseline == (1, 1, 1, 1, 1), "PB01_CAMERA_BASELINE");
+        int checkpoints = 0;
+        void Check()
+        {
+            IntegrationProgram.Require(Counts() == baseline && Volatile.Read(ref concurrent) == 0 &&
+                window.OutstandingLoads == 0 && !window.IsClosing &&
+                window.ViewModel.State == ViewerState.PreviewVisible && window.LastDiagnosticCode is null &&
+                window.IsMeshVisible && window.IsMeshRenderable && ReferenceEquals(geometry, model.Geometry) &&
+                window.LastSourceFingerprint == source && lastAuditedContent == content && lastConeBinding == binding,
+                "PB01_CAMERA_ISOLATION");
+            checkpoints++;
+        }
+        Check();
+        await IntegrationProgram.VerifyCameraForces(viewport, Check);
+        await IntegrationProgram.WaitUntil(() => viewport.RenderHost?.RenderStatistics?.NumTriangles == expectedTriangles);
+        Check();
+        IntegrationProgram.Require(checkpoints == 6, "PB01_CAMERA_CHECKPOINTS");
+        var after = Counts();
+        Console.WriteLine($"PB01_V04_CAMERA_ISOLATION_PASS case={label} source={source} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={binding} triangles={expectedTriangles} reads_before={baseline.Reads} reads_after={after.Reads} workers_before={baseline.Workers} workers_after={after.Workers} audits_before={baseline.Audits} audits_after={after.Audits} admissions_before={baseline.Admissions} admissions_after={after.Admissions} publications_before={baseline.Publications} publications_after={after.Publications} checkpoints={checkpoints} idle_ms=300 geometry_same=1 outstanding=0 scope=FORCE_CI");
     }
 
     internal void VerifyPhysicalClosed(ViewerWindow window)

@@ -1947,6 +1947,9 @@ jobs:
               $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=physical_entry source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
               $m = [regex]::Match($frameRecords[0],$framePattern)
               if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw 'PB01 packaged frame mismatch' }
+              $cameraPattern = "^PB01_V04_CAMERA_ISOLATION_PASS case=$($case.Label) source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) reads_before=1 reads_after=1 workers_before=1 workers_after=1 audits_before=1 audits_after=1 admissions_before=1 admissions_after=1 publications_before=1 publications_after=1 checkpoints=6 idle_ms=300 geometry_same=1 outstanding=0 scope=FORCE_CI$"
+              $cameraRecords = @($records | Where-Object { $_ -clike 'PB01_V04_CAMERA_ISOLATION_PASS *' })
+              if ($cameraRecords.Count -ne 1 -or $cameraRecords[0] -cnotmatch $cameraPattern) { throw 'PB01 camera isolation failed or evidence missing' }
             }
           }
           $scriptTokens = $null
