@@ -99,6 +99,7 @@ jobs:
           $env:MPC_RENDER_EVIDENCE_DIR = $evidence
           dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
           if ($LASTEXITCODE -ne 0) { throw "Renderer frame or image control failed; inspect evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "CP01_REGIONAL_RENDER_CPU_PASS buffers=7 camera=6 negative=12").Count -ne 1) { throw "Missing or duplicate regional CPU renderer qualification." }
           if (-not (Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }

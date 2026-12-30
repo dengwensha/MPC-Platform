@@ -100,6 +100,7 @@ internal static class Program
         {
             MeshAdapterProbeAssertions.VerifyRejections();
             MeshAdapterProbeAssertions.VerifyGeneralMillimetreInput();
+            if (!step && parametric is null) RegionalRenderQualification.Run();
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {

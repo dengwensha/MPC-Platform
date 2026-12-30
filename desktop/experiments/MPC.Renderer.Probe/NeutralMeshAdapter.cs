@@ -3,11 +3,12 @@ using System.Numerics;
 using HelixToolkit;
 using HelixToolkit.SharpDX;
 using MPC.Mesh.Contract;
+using MPC.Viewer.Rendering;
 
 namespace MPC.Renderer.Probe;
 
 // Prototype mesh conversion only: accepts neutral snapshots, never fixture evidence.
-// No tessellation, rescaling, healing or local-origin transformation.
+// No tessellation, rescaling or healing. The regional candidate route is not active Viewer admission.
 internal static class NeutralMeshAdapter
 {
     internal static MeshGeometry3D Convert(MeshSnapshot snapshot, out double maxError)
@@ -54,6 +55,29 @@ internal static class NeutralMeshAdapter
             out maxError, profile.MaximumFacetNormalDeviationRadians, auditedCone: true);
     }
 
+    // Qualification-only route consumes the exact immutable CPU candidate.
+    // Never adds the model origin back to Float32 positions. The existing
+    // policy gates run on the original source and actual local render buffers.
+    internal static MeshGeometry3D ConvertRegionalCandidate(SingleRegionPositionCandidate candidate,
+        ParametricMeshProvenance? declaration = null, ParametricMeshProfile? auditedConeProfile = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var source = candidate.Plan.Source;
+        if (declaration is not null && auditedConeProfile is not null ||
+            source.Provenance is not null && (declaration is not null || auditedConeProfile is not null))
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
+        if (auditedConeProfile is not null)
+            return ConvertMillimetre(source, MeshNormalPolicy.Smooth, MeshSurfaceDeviationPolicy.BoundedChordal,
+                out _, auditedConeProfile.MaximumFacetNormalDeviationRadians, auditedCone: true, regional: candidate);
+        if (declaration is not null)
+            return ConvertMillimetre(source, declaration.NormalPolicy, declaration.SurfaceDeviationPolicy,
+                out _, declaration.RequestedProfile.MaximumFacetNormalDeviationRadians, regional: candidate);
+        var provenance = source.Provenance ??
+            throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_REQUIRED");
+        return ConvertMillimetre(source, provenance.NormalPolicy, provenance.SurfaceDeviationPolicy,
+            out _, regional: candidate);
+    }
+
     private static MeshGeometry3D ConvertSynthetic(MeshSnapshot snapshot)
     {
         if (snapshot.Unit != MeshLengthUnit.UnitlessSynthetic || snapshot.Normals.Count != 0)
@@ -96,7 +120,8 @@ internal static class NeutralMeshAdapter
 
     // Millimetre meshes: preserve indices and supplied flat or smooth vertex normals.
     private static MeshGeometry3D ConvertMillimetre(MeshSnapshot snapshot, MeshNormalPolicy normalPolicy,
-        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError, double? explicitAngle = null, bool auditedCone = false)
+        MeshSurfaceDeviationPolicy deviationPolicy, out double maxError, double? explicitAngle = null, bool auditedCone = false,
+        SingleRegionPositionCandidate? regional = null)
     {
         // This prototype accepts curved smooth profiles only when explicitly declared.
         // Planar-only profiles cannot opt into a relaxed winding threshold.
@@ -107,9 +132,22 @@ internal static class NeutralMeshAdapter
         var normals = new Vector3Collection(snapshot.Normals.Count);
         var indices = new IntCollection(snapshot.TriangleIndices.Count);
         double error = 0;
-        foreach (var p in snapshot.Positions)
-            positions.Add(new Vector3(BoundedSingle(p.X, ref error), BoundedSingle(p.Y, ref error),
-                BoundedSingle(p.Z, ref error)));
+        if (regional is null)
+        {
+            foreach (var p in snapshot.Positions)
+                positions.Add(new Vector3(BoundedSingle(p.X, ref error), BoundedSingle(p.Y, ref error),
+                    BoundedSingle(p.Z, ref error)));
+        }
+        else
+        {
+            if (!ReferenceEquals(regional.Plan.Source, snapshot) || regional.Positions.Count != snapshot.Positions.Count)
+                throw new InvalidOperationException("REGION_ADAPTER_SOURCE");
+            // S03A already checked the source-relative error; qualification
+            // independently audits these actual buffers. The legacy error output
+            // is not used on this route (local floats are not world positions).
+            foreach (var p in regional.Positions)
+                positions.Add(new Vector3(p.X, p.Y, p.Z));
+        }
         foreach (var n in snapshot.Normals)
         {
             // Normal components are dimensionless; never add them to the mm error.
