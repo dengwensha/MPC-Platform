@@ -60,15 +60,17 @@ internal static class RegionalRenderQualification
     {
         var reference=SingleRegionPositionCandidate.Create(Plane(0));
         var baseGeometry=Verify(reference);
+        var basePositions=baseGeometry.Positions ?? throw new InvalidOperationException("CP01_RENDER_LAYOUT");
         foreach(double offset in new[]{900000d,-900000d})
         {
             var source=Plane(offset);
             Reject(()=>NeutralMeshAdapter.Convert(source,out _),"STEP_ADAPTER_FLOAT_WINDING");
             var candidate=SingleRegionPositionCandidate.Create(source);
             var g=Verify(candidate);
-            if(!g.Positions!.SequenceEqual(baseGeometry.Positions!) ||
-                (float)candidate.Plan.Regions[0].Origin.X+g.Positions[0].X !=
-                (float)candidate.Plan.Regions[0].Origin.X+g.Positions[1].X)
+            var positions=g.Positions ?? throw new InvalidOperationException("CP01_RENDER_LAYOUT");
+            if(!positions.SequenceEqual(basePositions) ||
+                (float)candidate.Plan.Regions[0].Origin.X+positions[0].X !=
+                (float)candidate.Plan.Regions[0].Origin.X+positions[1].X)
                 throw new InvalidOperationException("CP01_RENDER_TRANSLATION_CONTROL");
 
             // Three eye/direction combinations, including pan and oblique
@@ -86,8 +88,8 @@ internal static class RegionalRenderQualification
                 var projection=Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI/4,1.5f,0.01f,100f);
                 var view=Matrix4x4.CreateLookAt(eye,eye+looks[j],Vector3.UnitY);
                 var baseline=Matrix4x4.CreateLookAt(expected,expected+looks[j],Vector3.UnitY);
-                var transformed=g.Positions.Select(p=>Vector4.Transform(new Vector4(p,1),view*projection)).ToArray();
-                var prior=baseGeometry.Positions!.Select(p=>Vector4.Transform(new Vector4(p,1),baseline*projection)).ToArray();
+                var transformed=positions.Select(p=>Vector4.Transform(new Vector4(p,1),view*projection)).ToArray();
+                var prior=basePositions.Select(p=>Vector4.Transform(new Vector4(p,1),baseline*projection)).ToArray();
                 if(!transformed.SequenceEqual(prior) || transformed[0]==transformed[1] ||
                     transformed.Any(p=>!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z)||!float.IsFinite(p.W)||p.W<=0))
                     throw new InvalidOperationException("CP01_CAMERA_CPU_PROJECTION");
