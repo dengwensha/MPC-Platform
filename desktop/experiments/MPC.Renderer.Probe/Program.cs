@@ -30,6 +30,14 @@ internal static class Program
                 return 0;
             }
 
+            if (args.Length == 1 && args[0] == "--regional-ci")
+            {
+                int regionalStatus = RegionalFrameQualification.Run();
+                if (regionalStatus == 0)
+                    PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL");
+                return regionalStatus;
+            }
+
             bool step = Array.Exists(args, static arg => arg == "--step-ci");
             bool cube = Array.Exists(args, static arg => arg == "--ci");
             bool rotated = Array.Exists(args, static arg => arg == "--step-rotated-ci");

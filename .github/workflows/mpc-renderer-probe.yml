@@ -104,6 +104,22 @@ jobs:
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
           }
+      - name: Qualify actual regional frames and camera composition
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "regional-render.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Regional frame qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_FRAME_PASS positive=12 comparisons=8 motion=3 hidden=1 legacy_reject=2' }).Count -ne 1) { throw "Missing regional frame qualification evidence." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_FRAME_OBSERVED *' }).Count -ne 12) { throw "Missing regional frame observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing regional runtime assembly observation." }
+          foreach ($region in @("origin", "positive", "negative")) {
+            foreach ($pose in @("base", "pan", "zoom", "orbit")) {
+              if (-not (Test-Path (Join-Path $evidence "regional-$region-$pose.png") -PathType Leaf)) { throw "Missing regional image: $region/$pose" }
+            }
+          }
+          if (-not (Test-Path (Join-Path $evidence "regional-hidden.png") -PathType Leaf)) { throw "Missing regional hidden control." }
       - name: Download same-run guarded STEP mesh
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
