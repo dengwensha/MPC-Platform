@@ -1,4 +1,5 @@
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -261,6 +262,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private ViewerLoadResult RunWorker(string path, CancellationToken token, bool corrupt, bool closing, bool geometryFault)
     {
         token.ThrowIfCancellationRequested();
+        long captureStart = Stopwatch.GetTimestamp();
         byte[] source;
         using (var input = File.OpenRead(path))
         {
@@ -269,6 +271,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             input.ReadExactly(source);
             IntegrationProgram.Require(input.ReadByte() == -1, "SOURCE_TRAILING");
         }
+        long captureTicks = Stopwatch.GetTimestamp() - captureStart;
+        long stagingStart = Stopwatch.GetTimestamp();
         string dir = Directory.CreateTempSubdirectory("mpc-viewer-v2-").FullName;
         bool cleanup = true;
         try
@@ -278,7 +282,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 ? ParametricWorkerStaging.StageCone(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile)
                 : ParametricWorkerStaging.Stage(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile);
             IntegrationProgram.Require(!dir.Contains('"') && !dir.EndsWith('\\'), "STAGING_ARGUMENT");
+            long stagingTicks = Stopwatch.GetTimestamp() - stagingStart;
             cleanup = false;
+            long workerStart = Stopwatch.GetTimestamp();
             var observed = WorkerLifecycle.Run(global::Program.AdmissionKey,
                 geometryFault && !Cone ? faultExecutable ?? throw new InvalidOperationException("FAULT_WORKER_REQUIRED") : executable,
                 "\"" + dir + "\" " + (Cone ? ParametricWorkerStaging.ConeMode : geometryFault ? "--probe-parametric-wrong-radius" : ParametricWorkerStaging.Mode),
@@ -290,6 +296,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                     rootContained.SetResult(true);
                     IntegrationProgram.Require(token.WaitHandle.WaitOne(TimeSpan.FromSeconds(20)), "CLOSE_CANCEL_TIMEOUT");
                 } : null);
+            long workerTicks = Stopwatch.GetTimestamp() - workerStart;
             cleanup = true;
             using (var readmission = Lease.TryAcquire(global::Program.AdmissionKey, out string decision))
                 IntegrationProgram.Require(readmission is not null && decision == "ADMITTED" &&
@@ -323,9 +330,12 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 IntegrationProgram.Require(first >= 0, "CORRUPT_INPUT");
                 file.Position = 0; file.WriteByte((byte)(first ^ 1));
             }
+            long referenceStart = Stopwatch.GetTimestamp();
             var reference = StepCanonicalGeometryPreviewService.ImportCaptured(source).Geometry
                 ?? throw new InvalidOperationException("VIEWER_V2_REFERENCE");
             IntegrationProgram.Require(reference.Fingerprint == expected.SourceSha256, "REFERENCE_HASH");
+            long referenceTicks = Stopwatch.GetTimestamp() - referenceStart;
+            long envelopeStart = Stopwatch.GetTimestamp();
             using var h = File.OpenRead(header);
             using var p = File.OpenRead(payload);
             VerifiedParametricOpaquePayload opaque;
@@ -334,9 +344,11 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             {
                 return new(null, null, "VIEWER_WORKER_PAYLOAD_INVALID");
             }
+            long envelopeTicks = Stopwatch.GetTimestamp() - envelopeStart;
             IntegrationProgram.Require(!corrupt, "CORRUPTION_NOT_REJECTED");
             if (Cone)
-                return AuditCone(source, expected, opaque, geometryFault, token);
+                return AuditCone(source, expected, opaque, geometryFault, token, observed.Pid.GetValueOrDefault(),
+                    (captureTicks, stagingTicks, workerTicks, referenceTicks, envelopeTicks));
             var decoded = ParametricCylinderPayload.Decode(opaque, expected, reference.Root, reference.SourceFaces.Keys.ToArray());
             var cylinderSurface = reference.SourceFaces.Values.Select(f => f.Surface).OfType<Cylinder3D>().First();
             var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
@@ -384,9 +396,12 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     }
 
     private ViewerLoadResult AuditCone(byte[] source, ExpectedParametricMeshRequest expected,
-        VerifiedParametricOpaquePayload packet, bool wrongGeometry, CancellationToken token)
+        VerifiedParametricOpaquePayload packet, bool wrongGeometry, CancellationToken token, int workerPid,
+        (long Capture, long Staging, long Worker, long Reference, long Envelope) timing)
     {
+        long decodeStart = Stopwatch.GetTimestamp();
         var decoded = ConicalMeshPayload.Decode(packet, expected);
+        long decodeTicks = Stopwatch.GetTimestamp() - decodeStart;
         IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "CONE_TRIANGLES");
         if (wrongGeometry)
         {
@@ -411,13 +426,18 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             }
             throw new InvalidOperationException("VIEWER_CONE_GEOMETRY_NOT_REJECTED");
         }
+        long auditStart = Stopwatch.GetTimestamp();
         var audit = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, decoded.Mesh,
             decoded.SourceByOrdinal, profile, decoded.ContentSha256);
+        long auditTicks = Stopwatch.GetTimestamp() - auditStart;
         lastAuditedContent = audit.ContentSha256;
         lastConeBinding = audit.BindingSha256;
         IntegrationProgram.Require(audit.Coverage.Length == 5, "CONE_COVERAGE");
         Console.WriteLine($"VIEWER_CONE_PARENT_AUDIT_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} relation={audit.SectionRadii.Relation} faces=5");
         token.ThrowIfCancellationRequested();
+        // A successful parent read is not proof of publication: held/stale
+        // reads also reach this point. Frame evidence is emitted separately.
+        Console.WriteLine(FormattableString.Invariant($"PB01_V03_WORKER_STAGE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} source_bytes={source.Length} payload_bytes={packet.Bytes.Length} worker_pid={workerPid} parent_pid={Environment.ProcessId} frequency={Stopwatch.Frequency} capture_ticks={timing.Capture} staging_ticks={timing.Staging} worker_ticks={timing.Worker} reference_ticks={timing.Reference} envelope_ticks={timing.Envelope} decode_ticks={decodeTicks} audit_ticks={auditTicks} worker_mode=FRESH_PROCESS publication=NOT_ASSERTED"));
         return new(decoded.Mesh, expected.SourceSha256, null, ConicalAdmission:
             new(decoded.Mesh, audit.SourceSha256, profile, audit.ContentSha256, audit.BindingSha256));
     }
@@ -429,11 +449,21 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     {
         uiThread = Environment.CurrentManagedThreadId;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        long loadStart = Stopwatch.GetTimestamp();
         await window.LoadStepAsync(cylinder);
+        long loadTicks = Stopwatch.GetTimestamp() - loadStart;
         IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible, "PHYSICAL_PUBLICATION_" + window.LastDiagnosticCode);
         await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
+        long observedTicks = Stopwatch.GetTimestamp() - loadStart;
         IntegrationProgram.Require(window.IsMeshVisible && window.LastSourceFingerprint == hash && lastAuditedContent is not null, "PHYSICAL_FRAME");
+        if (Cone) ReportObserved("physical_entry", hash, loadTicks, observedTicks);
         Console.WriteLine($"VIEWER_PV03_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding ?? "n/a"}");
+    }
+
+    private void ReportObserved(string phase, string source, long loadTicks, long observedTicks)
+    {
+        IntegrationProgram.Require(lastAuditedContent is not null && lastConeBinding is not null, "PB01_FRAME_IDENTITY");
+        Console.WriteLine(FormattableString.Invariant($"PB01_V03_OBSERVED_PASS case={label} phase={phase} source={source} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding} triangles={expectedTriangles} frequency={Stopwatch.Frequency} load_ticks={loadTicks} observed_ticks={observedTicks} observation=POLL_RENDER_STATS"));
     }
 
     internal void VerifyPhysicalClosed(ViewerWindow window)
@@ -484,11 +514,15 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             window.LastSourceFingerprint is null && !window.IsMeshVisible, "CANCEL_STATE");
         Console.WriteLine("VIEWER_V2_CANCEL_PASS stale=0");
 
+        long loadStart = Stopwatch.GetTimestamp();
         await window.LoadStepAsync(cylinder);
+        long loadTicks = Stopwatch.GetTimestamp() - loadStart;
         IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible,
             "RECOVERY_PUBLICATION_" + window.LastDiagnosticCode);
         await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
+        long observedTicks = Stopwatch.GetTimestamp() - loadStart;
         IntegrationProgram.Require(previews == 1 && window.LastSourceFingerprint == hash, "RECOVERY");
+        if (Cone) ReportObserved("recovery", hash, loadTicks, observedTicks);
         Console.WriteLine($"VIEWER_V2_FRAME_PASS triangles={expectedTriangles} source={hash}");
         if (Cone)
         {

@@ -1883,6 +1883,20 @@ jobs:
             }
             $audit = "VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) relation=$($case.Relation) faces=5"
             if (@($records | Where-Object { $_ -ceq $audit }).Count -ne 3) { throw "Missing cone parent audit: $($case.Label)" }
+            # PB01 V03: stage evidence is tied to successful parent reads, not all to publication.
+            $stagePrefix = "PB01_V03_WORKER_STAGE_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+            $stagePattern = "^$stagePrefix source_bytes=[1-9][0-9]* payload_bytes=[1-9][0-9]* worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) frequency=[1-9][0-9]* capture_ticks=[1-9][0-9]* staging_ticks=[1-9][0-9]* worker_ticks=[1-9][0-9]* reference_ticks=[1-9][0-9]* envelope_ticks=[1-9][0-9]* decode_ticks=[1-9][0-9]* audit_ticks=[1-9][0-9]* worker_mode=FRESH_PROCESS publication=NOT_ASSERTED$"
+            $stageRecords = @($records | Where-Object { $_ -clike 'PB01_V03_WORKER_STAGE_PASS *' })
+            if ($stageRecords.Count -ne 3) { throw "PB01 wrong successful read count: $($case.Label)" }
+            foreach ($stageLine in $stageRecords) {
+              $m = [regex]::Match($stageLine,$stagePattern)
+              if (-not $m.Success -or $m.Groups['worker'].Value -ceq $m.Groups['parent'].Value) { throw "PB01 bad stage record: $($case.Label)" }
+            }
+            $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=recovery source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
+            $frameRecords = @($records | Where-Object { $_ -clike 'PB01_V03_OBSERVED_PASS *' })
+            if ($frameRecords.Count -ne 1) { throw "PB01 wrong observed recovery count: $($case.Label)" }
+            $m = [regex]::Match($frameRecords[0],$framePattern)
+            if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw "PB01 observed recovery mismatch: $($case.Label)" }
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_CONE_AUDIT_REJECT_PASS case=$($case.Label) transport_valid=1 mutated_parent_packet=1 code=CONE_AUDIT_[A-Z_]+$" }).Count -ne 1) { throw "Missing cone geometric reject: $($case.Label)" }
           }
           git diff --check
@@ -1921,6 +1935,19 @@ jobs:
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_PV03_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a)$" }).Count -ne 1 -or
                 $records -notcontains "VIEWER_PV03_CLOSE_PASS case=$($case.Label) calls=1 cleanup=1 outstanding=0") { throw 'PV03 manual entry evidence missing' }
             if (@($records | Where-Object { $_ -ceq 'VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6' }).Count -ne 1) { throw 'PV03 camera force evidence missing' }
+            if ($case.Label -clike 'cone-*') {
+              $stageRecords = @($records | Where-Object { $_ -clike 'PB01_V03_WORKER_STAGE_PASS *' })
+              $frameRecords = @($records | Where-Object { $_ -clike 'PB01_V03_OBSERVED_PASS *' })
+              if ($stageRecords.Count -ne 1 -or $frameRecords.Count -ne 1) { throw 'PB01 packaged stage/frame evidence missing' }
+              $stagePattern = "^PB01_V03_WORKER_STAGE_PASS case=$($case.Label) source=$hash profile_sha256=(?<profile>[0-9A-F]{64}) content_sha256=$($case.Content) binding_sha256=(?<binding>[0-9A-F]{64}) triangles=$($case.Triangles) source_bytes=[1-9][0-9]* payload_bytes=[1-9][0-9]* worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) frequency=[1-9][0-9]* capture_ticks=[1-9][0-9]* staging_ticks=[1-9][0-9]* worker_ticks=[1-9][0-9]* reference_ticks=[1-9][0-9]* envelope_ticks=[1-9][0-9]* decode_ticks=[1-9][0-9]* audit_ticks=[1-9][0-9]* worker_mode=FRESH_PROCESS publication=NOT_ASSERTED$"
+              $m = [regex]::Match($stageRecords[0],$stagePattern)
+              if (-not $m.Success -or $m.Groups['worker'].Value -ceq $m.Groups['parent'].Value) { throw 'PB01 packaged stage mismatch' }
+              $profile = $m.Groups['profile'].Value
+              $binding = $m.Groups['binding'].Value
+              $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=physical_entry source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
+              $m = [regex]::Match($frameRecords[0],$framePattern)
+              if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw 'PB01 packaged frame mismatch' }
+            }
           }
           $scriptTokens = $null
           $scriptErrors = $null
