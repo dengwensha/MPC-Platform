@@ -1929,6 +1929,45 @@ jobs:
             if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw "PB01 observed recovery mismatch: $($case.Label)" }
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_CONE_AUDIT_REJECT_PASS case=$($case.Label) transport_valid=1 mutated_parent_packet=1 code=CONE_AUDIT_[A-Z_]+$" }).Count -ne 1) { throw "Missing cone geometric reject: $($case.Label)" }
           }
+          # Compare additional diagnostic output on/off, never skip independent admission.
+          $case = $coneCases | Where-Object { $_.Label -ceq 'cone-5-oblique' }
+          $cone = (Resolve-Path $case.File).Path
+          $negative = Join-Path $env:RUNNER_TEMP "viewer-$($case.Label)-unreviewed.step"
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pb01-overhead.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $cone $negative $case.Label --pb01-overhead-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'PB01 comparison runtime failed' }
+          $records = @(Get-Content -LiteralPath $log)
+          $audit = "VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) relation=$($case.Relation) faces=5"
+          if (@($records | Where-Object { $_ -ceq $audit }).Count -ne 24) { throw 'PB01 missing mandatory audits in paired experiment' }
+          $prefix = "case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+          foreach ($tag in @('PB01_V03_WORKER_STAGE_PASS','PB01_V05_WORKER_RESOURCE_PASS')) {
+            $all = @($records | Where-Object { $_ -clike "$tag *" })
+            if ($all.Count -ne 12 -or @($all | Where-Object { $_ -clike "$tag $prefix *" }).Count -ne 12) { throw 'PB01 diagnostic mode evidence mismatch' }
+          }
+          $pairs = @($records | Where-Object { $_ -clike 'PB01_V07_OVERHEAD_PAIR_PASS *' })
+          if ($pairs.Count -ne 12 -or @($records | Where-Object { $_ -ceq 'PB01_V07_OVERHEAD_SCOPE_PASS warmup_pairs=2 measured_pairs=10 loads=24 mandatory_audits=24 publications=24 cleanup=24 outstanding=0 budget=NOT_SET' }).Count -ne 1) { throw 'PB01 pair count or close mismatch' }
+          $loadDeltas = @()
+          $observedDeltas = @()
+          $frequencies = @()
+          for ($i=0; $i -lt 12; $i++) {
+            $phase = if ($i -lt 2) { 'warmup' } else { 'measured' }
+            $number = if ($i -lt 2) { $i+1 } else { $i-1 }
+            $order = if ($i%2 -eq 0) { 'OFF_ON' } else { 'ON_OFF' }
+            $pattern = "^PB01_V07_OVERHEAD_PAIR_PASS case=$($case.Label) phase=$phase pair=$number order=$order source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) frequency=(?<frequency>[1-9][0-9]*) off_load_ticks=(?<fl>[1-9][0-9]*) on_load_ticks=(?<nl>[1-9][0-9]*) off_observed_ticks=(?<fo>[1-9][0-9]*) on_observed_ticks=(?<no>[1-9][0-9]*) mandatory_audits=2 publications=2 worker_mode=FRESH_PROCESS$"
+            $m = [regex]::Match($pairs[$i],$pattern)
+            if (-not $m.Success) { throw 'PB01 pair identity/order mismatch' }
+            $fl=[long]$m.Groups['fl'].Value; $nl=[long]$m.Groups['nl'].Value
+            $fo=[long]$m.Groups['fo'].Value; $no=[long]$m.Groups['no'].Value
+            if ($fo -lt $fl -or $no -lt $nl) { throw 'PB01 pair observed clock invalid' }
+            $frequencies += [long]$m.Groups['frequency'].Value
+            if ($phase -ceq 'measured') { $loadDeltas += ($nl-$fl); $observedDeltas += ($no-$fo) }
+          }
+          if (@($frequencies | Sort-Object -Unique).Count -ne 1 -or $loadDeltas.Count -ne 10 -or $observedDeltas.Count -ne 10) { throw 'PB01 sample clock mismatch' }
+          $sortedLoad = @($loadDeltas | Sort-Object)
+          $sortedObserved = @($observedDeltas | Sort-Object)
+          $loadMedian = ($sortedLoad[4] + $sortedLoad[5])/2
+          $observedMedian = ($sortedObserved[4] + $sortedObserved[5])/2
+          "PB01_V07_OVERHEAD_SUMMARY frequency=$($frequencies[0]) load_delta_ticks=$($loadDeltas -join ',') load_median_ticks=$loadMedian load_max_ticks=$($sortedLoad[9]) observed_delta_ticks=$($observedDeltas -join ',') observed_median_ticks=$observedMedian observed_max_ticks=$($sortedObserved[9]) budget=NOT_SET" | Tee-Object -FilePath $log -Append
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }

@@ -37,8 +37,10 @@ internal static class IntegrationProgram
         if (args.Length >= 4 && label == "legacy") return 2;
         bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
         bool autoClosePhysical = physical && args[4] == "--physical-ci";
+        bool overhead = args.Length == 5 && args[4] == "--pb01-overhead-ci";
+        if (overhead && label != "cone-5-oblique") return 2;
         if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
-        string? faultExecutable = args.Length == 5 && !physical ? args[4] : null;
+        string? faultExecutable = args.Length == 5 && !physical && !overhead ? args[4] : null;
         if (faultExecutable is not null && label != "oblique-absent") return 2;
         if (faultExecutable is not null)
         {
@@ -96,7 +98,9 @@ internal static class IntegrationProgram
                     viewport.RenderHost?.RenderStatistics?.NumTriangles == 0);
                 window.ViewModel.UpdateState(ViewerState.Ready);
                 Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
-                if (physical)
+                if (overhead)
+                    await probe.RunDiagnosticOverhead(window, viewport);
+                else if (physical)
                 {
                     await probe.RunPhysical(window, () => viewport.RenderHost?.RenderStatistics?.NumTriangles);
                     if (autoClosePhysical)
@@ -123,6 +127,11 @@ internal static class IntegrationProgram
         };
         app.Run(window);
         if (!completed || failed || !closed) return 1;
+        if (overhead)
+        {
+            probe.VerifyOverheadClosed(window);
+            return 0;
+        }
         if (physical)
         {
             probe.VerifyPhysicalClosed(window);
@@ -299,6 +308,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private int calls, concurrent, previews, corruptNext, geometryFaultNext, closeNext, cleanupCount;
     private int uiThread, closePid;
     private int workerStarts, parentAudits, admissionAttempts, publicationCount;
+    private bool stageDiagnostics = true;
+    private long StageStart() => stageDiagnostics ? Stopwatch.GetTimestamp() : 0;
+    private long StageElapsed(long start) => stageDiagnostics ? Stopwatch.GetTimestamp() - start : 0;
     internal void MarkAdmission() => Interlocked.Increment(ref admissionAttempts);
     internal void MarkPublication() => Interlocked.Increment(ref publicationCount);
     private readonly TaskCompletionSource<bool> rootContained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -338,7 +350,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private ViewerLoadResult RunWorker(string path, CancellationToken token, bool corrupt, bool closing, bool geometryFault)
     {
         token.ThrowIfCancellationRequested();
-        long captureStart = Stopwatch.GetTimestamp();
+        long captureStart = StageStart();
         byte[] source;
         using (var input = File.OpenRead(path))
         {
@@ -347,8 +359,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             input.ReadExactly(source);
             IntegrationProgram.Require(input.ReadByte() == -1, "SOURCE_TRAILING");
         }
-        long captureTicks = Stopwatch.GetTimestamp() - captureStart;
-        long stagingStart = Stopwatch.GetTimestamp();
+        long captureTicks = StageElapsed(captureStart);
+        long stagingStart = StageStart();
         string dir = Directory.CreateTempSubdirectory("mpc-viewer-v2-").FullName;
         bool cleanup = true;
         try
@@ -358,9 +370,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 ? ParametricWorkerStaging.StageCone(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile)
                 : ParametricWorkerStaging.Stage(dir, source, Guid.NewGuid(), BoundedMeshPayload.MaxBytes, profile);
             IntegrationProgram.Require(!dir.Contains('"') && !dir.EndsWith('\\'), "STAGING_ARGUMENT");
-            long stagingTicks = Stopwatch.GetTimestamp() - stagingStart;
+            long stagingTicks = StageElapsed(stagingStart);
             cleanup = false;
-            long workerStart = Stopwatch.GetTimestamp();
+            long workerStart = StageStart();
             Interlocked.Increment(ref workerStarts);
             var observed = WorkerLifecycle.Run(global::Program.AdmissionKey,
                 geometryFault && !Cone ? faultExecutable ?? throw new InvalidOperationException("FAULT_WORKER_REQUIRED") : executable,
@@ -373,7 +385,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                     rootContained.SetResult(true);
                     IntegrationProgram.Require(token.WaitHandle.WaitOne(TimeSpan.FromSeconds(20)), "CLOSE_CANCEL_TIMEOUT");
                 } : null);
-            long workerTicks = Stopwatch.GetTimestamp() - workerStart;
+            long workerTicks = StageElapsed(workerStart);
             cleanup = true;
             using (var readmission = Lease.TryAcquire(global::Program.AdmissionKey, out string decision))
                 IntegrationProgram.Require(readmission is not null && decision == "ADMITTED" &&
@@ -407,12 +419,12 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
                 IntegrationProgram.Require(first >= 0, "CORRUPT_INPUT");
                 file.Position = 0; file.WriteByte((byte)(first ^ 1));
             }
-            long referenceStart = Stopwatch.GetTimestamp();
+            long referenceStart = StageStart();
             var reference = StepCanonicalGeometryPreviewService.ImportCaptured(source).Geometry
                 ?? throw new InvalidOperationException("VIEWER_V2_REFERENCE");
             IntegrationProgram.Require(reference.Fingerprint == expected.SourceSha256, "REFERENCE_HASH");
-            long referenceTicks = Stopwatch.GetTimestamp() - referenceStart;
-            long envelopeStart = Stopwatch.GetTimestamp();
+            long referenceTicks = StageElapsed(referenceStart);
+            long envelopeStart = StageStart();
             using var h = File.OpenRead(header);
             using var p = File.OpenRead(payload);
             VerifiedParametricOpaquePayload opaque;
@@ -421,7 +433,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             {
                 return new(null, null, "VIEWER_WORKER_PAYLOAD_INVALID");
             }
-            long envelopeTicks = Stopwatch.GetTimestamp() - envelopeStart;
+            long envelopeTicks = StageElapsed(envelopeStart);
             IntegrationProgram.Require(!corrupt, "CORRUPTION_NOT_REJECTED");
             if (Cone)
                 return AuditCone(source, expected, opaque, geometryFault, token, observed.Pid.GetValueOrDefault(),
@@ -479,9 +491,9 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         VerifiedParametricOpaquePayload packet, bool wrongGeometry, CancellationToken token, int workerPid,
         (long Capture, long Staging, long Worker, long Reference, long Envelope) timing, WorkerResourceObservation resources)
     {
-        long decodeStart = Stopwatch.GetTimestamp();
+        long decodeStart = StageStart();
         var decoded = ConicalMeshPayload.Decode(packet, expected);
-        long decodeTicks = Stopwatch.GetTimestamp() - decodeStart;
+        long decodeTicks = StageElapsed(decodeStart);
         IntegrationProgram.Require(decoded.Mesh.TriangleCount == expectedTriangles, "CONE_TRIANGLES");
         if (wrongGeometry)
         {
@@ -507,11 +519,11 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             }
             throw new InvalidOperationException("VIEWER_CONE_GEOMETRY_NOT_REJECTED");
         }
-        long auditStart = Stopwatch.GetTimestamp();
+        long auditStart = StageStart();
         Interlocked.Increment(ref parentAudits);
         var audit = IndependentConicalReferenceAudit.Verify(expected.SourceSha256, source, decoded.Mesh,
             decoded.SourceByOrdinal, profile, decoded.ContentSha256);
-        long auditTicks = Stopwatch.GetTimestamp() - auditStart;
+        long auditTicks = StageElapsed(auditStart);
         lastAuditedContent = audit.ContentSha256;
         lastConeBinding = audit.BindingSha256;
         IntegrationProgram.Require(audit.Coverage.Length == 5, "CONE_COVERAGE");
@@ -519,8 +531,11 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         token.ThrowIfCancellationRequested();
         // A successful parent read is not proof of publication: held/stale
         // reads also reach this point. Frame evidence is emitted separately.
-        Console.WriteLine(FormattableString.Invariant($"PB01_V03_WORKER_STAGE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} source_bytes={source.Length} payload_bytes={packet.Bytes.Length} worker_pid={workerPid} parent_pid={Environment.ProcessId} frequency={Stopwatch.Frequency} capture_ticks={timing.Capture} staging_ticks={timing.Staging} worker_ticks={timing.Worker} reference_ticks={timing.Reference} envelope_ticks={timing.Envelope} decode_ticks={decodeTicks} audit_ticks={auditTicks} worker_mode=FRESH_PROCESS publication=NOT_ASSERTED"));
-        Console.WriteLine($"PB01_V05_WORKER_RESOURCE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} worker_pid={workerPid} parent_pid={Environment.ProcessId} resident_peak={resources.ResidentPeakBytes} job_commit_peak={resources.JobCommitPeakBytes} process_commit_peak={resources.ProcessCommitPeakBytes} resident_limit={WorkerMemoryPolicy.ResidentLimitBytes} job_commit_limit={resources.JobCommitLimitBytes} scope=OS_TERMINAL_PEAKS");
+        if (stageDiagnostics)
+        {
+            Console.WriteLine(FormattableString.Invariant($"PB01_V03_WORKER_STAGE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} source_bytes={source.Length} payload_bytes={packet.Bytes.Length} worker_pid={workerPid} parent_pid={Environment.ProcessId} frequency={Stopwatch.Frequency} capture_ticks={timing.Capture} staging_ticks={timing.Staging} worker_ticks={timing.Worker} reference_ticks={timing.Reference} envelope_ticks={timing.Envelope} decode_ticks={decodeTicks} audit_ticks={auditTicks} worker_mode=FRESH_PROCESS publication=NOT_ASSERTED"));
+            Console.WriteLine($"PB01_V05_WORKER_RESOURCE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} worker_pid={workerPid} parent_pid={Environment.ProcessId} resident_peak={resources.ResidentPeakBytes} job_commit_peak={resources.JobCommitPeakBytes} process_commit_peak={resources.ProcessCommitPeakBytes} resident_limit={WorkerMemoryPolicy.ResidentLimitBytes} job_commit_limit={resources.JobCommitLimitBytes} scope=OS_TERMINAL_PEAKS");
+        }
         return new(decoded.Mesh, expected.SourceSha256, null, ConicalAdmission:
             new(decoded.Mesh, audit.SourceSha256, profile, audit.ContentSha256, audit.BindingSha256));
     }
@@ -547,6 +562,66 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             ReportParentResource("after_frame");
         }
         Console.WriteLine($"VIEWER_PV03_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding ?? "n/a"}");
+    }
+
+    // Same executable, same Viewer and fresh real Worker for each load.
+    // Only additional PB01 stage clocks and two post-audit logs are toggled.
+    // All original audits, limit checks, counters and publication remain active.
+    internal async Task RunDiagnosticOverhead(ViewerWindow window, Viewport3DX viewport)
+    {
+        uiThread = Environment.CurrentManagedThreadId;
+        string source = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        string? firstContent = null, firstBinding = null;
+        int frames = 0;
+        viewport.OnRendered += (_, _) => Interlocked.Increment(ref frames);
+        async Task<(long Load,long Observed)> Sample(bool diagnostics)
+        {
+            int before = Volatile.Read(ref calls);
+            stageDiagnostics = diagnostics;
+            long start = Stopwatch.GetTimestamp();
+            await window.LoadStepAsync(cylinder);
+            long load = Stopwatch.GetTimestamp() - start;
+            int afterLoad = Volatile.Read(ref frames);
+            viewport.RenderHost?.InvalidateRender();
+            await IntegrationProgram.WaitUntil(() => Volatile.Read(ref frames) > afterLoad &&
+                viewport.RenderHost?.RenderStatistics?.NumTriangles == expectedTriangles && window.IsMeshRenderable);
+            long observed = Stopwatch.GetTimestamp() - start;
+            int expected = before + 1;
+            IntegrationProgram.Require(window.ViewModel.State == ViewerState.PreviewVisible && window.IsMeshVisible &&
+                window.LastSourceFingerprint == source && window.LastDiagnosticCode is null &&
+                lastAuditedContent is not null && lastConeBinding is not null &&
+                window.OutstandingLoads == 0 && Volatile.Read(ref concurrent) == 0 &&
+                Volatile.Read(ref calls) == expected && Volatile.Read(ref workerStarts) == expected &&
+                Volatile.Read(ref parentAudits) == expected && Volatile.Read(ref admissionAttempts) == expected &&
+                Volatile.Read(ref publicationCount) == expected && Volatile.Read(ref cleanupCount) == expected,
+                "PB01_OVERHEAD_MANDATORY_PATH");
+            firstContent ??= lastAuditedContent;
+            firstBinding ??= lastConeBinding;
+            IntegrationProgram.Require(firstContent == lastAuditedContent && firstBinding == lastConeBinding &&
+                load > 0 && observed >= load, "PB01_OVERHEAD_IDENTITY");
+            return(load,observed);
+        }
+        const int warmups=2, pairs=10;
+        for (int i=0;i<warmups+pairs;i++)
+        {
+            bool onFirst = i%2!=0;
+            (long Load,long Observed) on,off;
+            if(onFirst){on=await Sample(true);off=await Sample(false);}
+            else{off=await Sample(false);on=await Sample(true);}
+            string phase=i<warmups?"warmup":"measured";
+            int pair=i<warmups?i+1:i-warmups+1;
+            Console.WriteLine($"PB01_V07_OVERHEAD_PAIR_PASS case={label} phase={phase} pair={pair} order={(onFirst?"ON_OFF":"OFF_ON")} source={source} profile_sha256={profile.ProfileSha256} content_sha256={firstContent} binding_sha256={firstBinding} triangles={expectedTriangles} frequency={Stopwatch.Frequency} off_load_ticks={off.Load} on_load_ticks={on.Load} off_observed_ticks={off.Observed} on_observed_ticks={on.Observed} mandatory_audits=2 publications=2 worker_mode=FRESH_PROCESS");
+        }
+        stageDiagnostics = true;
+    }
+
+    internal void VerifyOverheadClosed(ViewerWindow window)
+    {
+        const int count=24;
+        IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 && Volatile.Read(ref concurrent) == 0 &&
+            calls == count && workerStarts == count && parentAudits == count && admissionAttempts == count &&
+            publicationCount == count && cleanupCount == count, "PB01_OVERHEAD_CLOSE");
+        Console.WriteLine("PB01_V07_OVERHEAD_SCOPE_PASS warmup_pairs=2 measured_pairs=10 loads=24 mandatory_audits=24 publications=24 cleanup=24 outstanding=0 budget=NOT_SET");
     }
 
     private void ReportParentResource(string phase)
