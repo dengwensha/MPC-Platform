@@ -104,6 +104,93 @@ internal static class MeshAdapterProbeAssertions
         VerifyParametricDeclaration();
         VerifySmallRadiusNormalBoundary();
         VerifyExplicitParametricAngles();
+        VerifyWorldCoordinatePrecision();
+    }
+
+    // Independent axis-aligned synthetic plane at z=offset. Exact binary
+    // width units (2^-20 mm) permit independent area/error expectations.
+    // This is adapter characterization, not STEP, mesh healing or rendering.
+    internal static void VerifyWorldCoordinatePrecision()
+    {
+        const double q = 1048576.0;
+        var cases = new (string Label, int Offset, int Width, int Rounded, int Error, string Expected)[]
+        {
+            ("origin-unit", 0, 1048576, 1048576, 0, "ACCEPT"),
+            ("origin-thin", 0, 8, 8, 0, "ACCEPT"),
+            ("far-unit", 900000, 1048576, 1048576, 0, "ACCEPT"),
+            ("far-grid", 900000, 65536, 65536, 0, "ACCEPT"),
+            ("far-thin", 900000, 8, 0, 8, "STEP_ADAPTER_FLOAT_WINDING"),
+            ("far-overprecision", 900000, 16, 0, 16, "STEP_ADAPTER_PRECISION"),
+            ("far-half-grid", 900000, 32768, 0, 32768, "STEP_ADAPTER_PRECISION"),
+            ("mid-subgrid", 1024, 32, 0, 32, "STEP_ADAPTER_PRECISION"),
+            ("far-degenerate", 900000, 0, 0, 0, "MESH_DEGENERATE_TRIANGLE")
+        };
+        var provenance = new MeshProvenance("probe.flat", "1", MeshNormalPolicy.Flat, MeshSurfaceDeviationPolicy.PlanarNotApplicable);
+        var declaration = new ParametricMeshProvenance(ParametricMeshProvenance.PrototypeProducerId,
+            ParametricMeshProvenance.PrototypeProducerVersion, new ParametricMeshProfile(2, 0.01), 0.01);
+        foreach (var c in cases)
+        {
+            double o = c.Offset, width = c.Width/q;
+            MeshPoint[] points = [new(o,o,o), new(o+width,o,o), new(o,o+1,o)];
+            MeshPoint n = new(0,0,1);
+            MeshPoint[] normals = [n,n,n];
+            int[] indices = [0,1,2];
+            // Area doubled = base × height. The three original/rounded
+            // vertices are on the analytic z=o plane. No adapter output is
+            // used as the expected result.
+            double doubleArea2 = (points[1].X-points[0].X)*(points[2].Y-points[0].Y);
+            var rounded = points.Select(p=>new MeshPoint((float)p.X,(float)p.Y,(float)p.Z)).ToArray();
+            double roundedArea2 = (rounded[1].X-rounded[0].X)*(rounded[2].Y-rounded[0].Y);
+            double error = points.Zip(rounded,(a,b)=>Math.Max(Math.Abs(a.X-b.X),
+                Math.Max(Math.Abs(a.Y-b.Y),Math.Abs(a.Z-b.Z)))).Max();
+            if (doubleArea2*q != c.Width || roundedArea2*q != c.Rounded || error*q != c.Error ||
+                points.Any(p=>p.Z != o) || rounded.Any(p=>p.Z != o))
+                throw new InvalidOperationException("PB01_WORLD_ANALYTIC_" + c.Label);
+            string CheckPath(bool parametric)
+            {
+                MeshSnapshot snapshot;
+                try
+                {
+                    snapshot = parametric
+                        ? new MeshSnapshot(Guid.NewGuid(),MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,points,indices,normals,[0])
+                        : new MeshSnapshot(Guid.NewGuid(),MeshLengthUnit.Millimetre,MeshCoordinateFrame.RightHandedZUp,points,indices,normals,[0],provenance);
+                }
+                catch (ArgumentException ex) when (ex.Message.StartsWith("MESH_DEGENERATE_TRIANGLE",StringComparison.Ordinal))
+                {
+                    return "MESH_DEGENERATE_TRIANGLE";
+                }
+                try
+                {
+                    double reported;
+                    var g = parametric ? NeutralMeshAdapter.ConvertParametric(snapshot,declaration,out reported)
+                        : NeutralMeshAdapter.Convert(snapshot,out reported);
+                    var rp = g.Positions;
+                    var ri = g.Indices;
+                    var rn = g.Normals;
+                    if (reported != error || rp is null || ri is null || rn is null ||
+                        rp.Count != 3 || ri.Count != 3 || rn.Count != 3)
+                        throw new InvalidOperationException("PB01_WORLD_BUFFER_COUNT");
+                    for (int i=0;i<3;i++)
+                    {
+                        var p=rounded[i];
+                        if (rp[i] != new Vector3((float)p.X,(float)p.Y,(float)p.Z) || ri[i] != i ||
+                            rn[i] != Vector3.UnitZ || snapshot.Positions[i] != points[i] ||
+                            snapshot.TriangleIndices[i] != indices[i] || snapshot.Normals[i] != normals[i])
+                            throw new InvalidOperationException("PB01_WORLD_BUFFER_IDENTITY");
+                    }
+                    return "ACCEPT";
+                }
+                catch (InvalidOperationException ex) when (ex.Message is "STEP_ADAPTER_PRECISION" or "STEP_ADAPTER_FLOAT_WINDING")
+                {
+                    return ex.Message;
+                }
+            }
+            string legacy=CheckPath(false),parametric=CheckPath(true);
+            if (legacy != c.Expected || parametric != c.Expected)
+                throw new InvalidOperationException("PB01_WORLD_CLASSIFICATION_" + c.Label);
+            Console.WriteLine($"PB01_V06_PRECISION_PASS case={c.Label} offset_mm={c.Offset} width_q20={c.Width} double_area2_q20={c.Width} rounded_area2_q20={c.Rounded} error_q20={c.Error} plane_deviation_q20=0 legacy={legacy} parametric={parametric} render=NOT_RUN");
+        }
+        Console.WriteLine("PB01_V06_PRECISION_SCOPE_PASS cases=9 routes=2 accepted=4 rejected=5 local_origin=NONE render=NOT_RUN");
     }
 
     // Independent triangle: preserve the supplied non-identical unit normals.

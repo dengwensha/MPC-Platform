@@ -130,6 +130,23 @@ jobs:
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PARAMETRIC_ADAPTER_PASS positive=1 negative=7").Count -ne 1) { throw "Missing or duplicate parametric adapter evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "EXPLICIT_PARAMETRIC_ANGLE_PASS positive=2 negative=12 absent=2 rounding=2").Count -ne 1) { throw "Missing or duplicate explicit angle evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2").Count -ne 1) { throw "Missing or duplicate small-radius normal boundary evidence." }
+          $precisionRecords = @(Get-Content (Join-Path $evidence "step-render.log") | Where-Object { $_ -clike 'PB01_V06_PRECISION_PASS *' })
+          $precisionExpected = @(
+            'PB01_V06_PRECISION_PASS case=origin-unit offset_mm=0 width_q20=1048576 double_area2_q20=1048576 rounded_area2_q20=1048576 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=origin-thin offset_mm=0 width_q20=8 double_area2_q20=8 rounded_area2_q20=8 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-unit offset_mm=900000 width_q20=1048576 double_area2_q20=1048576 rounded_area2_q20=1048576 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-grid offset_mm=900000 width_q20=65536 double_area2_q20=65536 rounded_area2_q20=65536 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-thin offset_mm=900000 width_q20=8 double_area2_q20=8 rounded_area2_q20=0 error_q20=8 plane_deviation_q20=0 legacy=STEP_ADAPTER_FLOAT_WINDING parametric=STEP_ADAPTER_FLOAT_WINDING render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-overprecision offset_mm=900000 width_q20=16 double_area2_q20=16 rounded_area2_q20=0 error_q20=16 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-half-grid offset_mm=900000 width_q20=32768 double_area2_q20=32768 rounded_area2_q20=0 error_q20=32768 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=mid-subgrid offset_mm=1024 width_q20=32 double_area2_q20=32 rounded_area2_q20=0 error_q20=32 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-degenerate offset_mm=900000 width_q20=0 double_area2_q20=0 rounded_area2_q20=0 error_q20=0 plane_deviation_q20=0 legacy=MESH_DEGENERATE_TRIANGLE parametric=MESH_DEGENERATE_TRIANGLE render=NOT_RUN'
+          )
+          if ($precisionRecords.Count -ne $precisionExpected.Count) { throw 'PB01 precision case count mismatch' }
+          for ($i = 0; $i -lt $precisionExpected.Count; $i++) {
+            if ($precisionRecords[$i] -cne $precisionExpected[$i]) { throw 'PB01 precision classification mismatch' }
+          }
+          if (@(Get-Content (Join-Path $evidence "step-render.log") | Where-Object { $_ -ceq 'PB01_V06_PRECISION_SCOPE_PASS cases=9 routes=2 accepted=4 rejected=5 local_origin=NONE render=NOT_RUN' }).Count -ne 1) { throw 'PB01 precision scope evidence missing' }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
