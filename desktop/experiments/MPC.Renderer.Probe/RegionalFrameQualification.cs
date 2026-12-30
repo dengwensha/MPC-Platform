@@ -118,7 +118,8 @@ internal static class RegionalFrameQualification
         {
             EffectsManager=effects, Camera=camera, ModelUpDirection=new Vector3D(0,0,1),
             BackgroundColor=Colors.WhiteSmoke, EnableSwapChainRendering=false,
-            ShowViewCube=false, ShowCoordinateSystem=false, ShowTriangleCountInfo=false,
+            // Helix v3.1.2 only computes NumTriangles when TriangleInfo is enabled.
+            ShowViewCube=false, ShowCoordinateSystem=false, ShowTriangleCountInfo=true,
             IsInertiaEnabled=false, InfiniteSpin=false
         };
         var model=new MeshGeometryModel3D { Material=PhongMaterials.Blue };
@@ -180,7 +181,17 @@ internal static class RegionalFrameQualification
             {
                 if(Volatile.Read(ref failure) is { } error) throw error;
                 if(elapsed.ElapsedMilliseconds>90000 || stateClock.ElapsedMilliseconds>12000)
+                {
+                    var timeoutHost=viewport.RenderHost;
+                    Console.Error.WriteLine("CP01_REGIONAL_FRAME_TIMEOUT_DETAIL "+JsonSerializer.Serialize(new
+                    {
+                        state, frames=Volatile.Read(ref frames), requestedFrame,
+                        hasDevice=timeoutHost?.Device is not null, triangles=timeoutHost?.RenderStatistics?.NumTriangles,
+                        attached=model.SceneNode.IsAttached, renderable=model.SceneNode.IsRenderable,
+                        visible=model.SceneNode.Visible, triangleInfo=viewport.ShowTriangleCountInfo
+                    }));
                     throw new InvalidOperationException("CP01_REGIONAL_FRAME_TIMEOUT state="+state);
+                }
                 // Demand fresh frames after every transition, not merely a
                 // prior ready frame from the reused viewport.
                 viewport.RenderHost?.InvalidateRender();
