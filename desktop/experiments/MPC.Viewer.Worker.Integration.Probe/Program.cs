@@ -126,6 +126,7 @@ internal static class IntegrationProgram
         if (physical)
         {
             probe.VerifyPhysicalClosed(window);
+            if (autoClosePhysical && label == "cone-45-z") VerifyResourceBoundaries(profile);
             return 0;
         }
         probe.VerifyClosed(window);
@@ -204,6 +205,66 @@ internal static class IntegrationProgram
             }), true);
     }
 
+    // Bounded synthetic contract checks, after the resource samples, never
+    // a geometric or rendered model and never an attempted OS OOM.
+    private static void VerifyResourceBoundaries(ParametricMeshProfile profile)
+    {
+        WorkerMemoryPolicy.VerifyBoundaries();
+        int sourceCap = MeshResultEnvelope.MaxSourceBytes, payloadCap = BoundedMeshPayload.MaxBytes;
+        Require(sourceCap == 1048576 && payloadCap == 16777728 &&
+            MeshSnapshot.MaxPositions == 4096 && MeshSnapshot.MaxTriangles == 8192 &&
+            MeshSnapshot.DensePrototypeMaxPositions == 65536 && MeshSnapshot.DensePrototypeMaxTriangles == 131072 &&
+            WorkerMemoryPolicy.ResidentLimitBytes == 536870912 && WorkerMemoryPolicy.JobCommitLimitBytes == 536870912,
+            "PB01_LIMIT_DRIFT");
+        static void RejectArgument(Action action, string code)
+        {
+            try { action(); }
+            catch (ArgumentException e) when (e.Message.StartsWith(code, StringComparison.Ordinal)) { return; }
+            throw new InvalidOperationException("PB01_BOUNDARY_EXPECTED_" + code);
+        }
+        static void RejectData(Action action, string code)
+        {
+            try { action(); }
+            catch (InvalidDataException e) when (e.Message == code) { return; }
+            throw new InvalidOperationException("PB01_BOUNDARY_EXPECTED_" + code);
+        }
+        byte[] source = new byte[sourceCap + 1];
+        var request = ExpectedParametricMeshRequest.CreateCone(Guid.NewGuid(), source.AsSpan(0, sourceCap), payloadCap, profile);
+        var read = ParametricMeshEnvelopes.ReadRequest(new MemoryStream(ParametricMeshEnvelopes.EncodeRequest(request)),
+            new MemoryStream(source, 0, sourceCap, false), request);
+        Require(read.SourceBytes.Length == sourceCap, "PB01_SOURCE_CAP");
+        RejectArgument(() => ExpectedParametricMeshRequest.CreateCone(Guid.NewGuid(), source, payloadCap, profile), "V2_EXPECTED_SOURCE_SIZE");
+        RejectArgument(() => ExpectedParametricMeshRequest.CreateCone(Guid.NewGuid(), source.AsSpan(0, 1), payloadCap + 1, profile), "V2_EXPECTED_LIMIT");
+        // Exact cap is a real opaque envelope; this is not decoded/published.
+        byte[] payload = new byte[payloadCap + 1];
+        byte[] header = ParametricMeshEnvelopes.EncodeSuccess(request, payload.AsSpan(0, payloadCap));
+        var packet = ParametricMeshEnvelopes.ReadResult(new MemoryStream(header),
+            new MemoryStream(payload, 0, payloadCap, false), request, 0, true, true, false);
+        Require(packet.Bytes.Length == payloadCap, "PB01_PAYLOAD_CAP");
+        RejectData(() => ParametricMeshEnvelopes.EncodeSuccess(request, payload), "V2_RESULT_LENGTH");
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(64, 4), payloadCap + 1);
+        RejectData(() => ParametricMeshEnvelopes.ReadResult(new MemoryStream(header), Stream.Null,
+            request, 0, true, true, false), "V2_RESULT_LENGTH");
+        foreach (bool dense in new[] { false, true })
+        {
+            int pc = dense ? MeshSnapshot.DensePrototypeMaxPositions : MeshSnapshot.MaxPositions;
+            int tc = dense ? MeshSnapshot.DensePrototypeMaxTriangles : MeshSnapshot.MaxTriangles;
+            var points = new MeshPoint[pc + 1];
+            points[1] = new(1, 0, 0); points[2] = new(0, 1, 0);
+            int[] indices = new int[(tc + 1) * 3];
+            for (int i = 0; i < indices.Length; i++) indices[i] = i % 3;
+            MeshSnapshot Make(int p, int t) => dense
+                ? MeshSnapshot.CreateDensePrototype(Guid.NewGuid(), MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+                    points.AsSpan(0, p), indices.AsSpan(0, t * 3), default, default)
+                : new MeshSnapshot(Guid.NewGuid(), MeshLengthUnit.Millimetre, MeshCoordinateFrame.RightHandedZUp,
+                    points.AsSpan(0, p), indices.AsSpan(0, t * 3));
+            Require(Make(pc, 1).Positions.Count == pc && Make(3, tc).TriangleCount == tc, "PB01_MESH_CAP");
+            RejectArgument(() => Make(pc + 1, 1), "MESH_POSITION_COUNT");
+            RejectArgument(() => Make(3, tc + 1), "MESH_INDEX_COUNT");
+        }
+        Console.WriteLine("PB01_V05_BOUNDARY_PASS source_cap=1048576 payload_cap=16777728 normal_positions=4096 normal_triangles=8192 dense_positions=65536 dense_triangles=131072 worker_resident_cap=536870912 worker_job_commit_cap=536870912 source_cases=2 payload_cases=4 mesh_cases=8 memory_cases=9 scope=CONTRACT_ONLY");
+    }
+
     private static bool HasGeometryFaultType(string executable)
     {
         using var file = File.OpenRead(Path.ChangeExtension(executable, ".dll"));
@@ -245,6 +306,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private Task? pendingClose;
     private string? lastAuditedContent;
     private string? lastConeBinding;
+    private string? physicalSource;
     private bool Cone => label.StartsWith("cone-", StringComparison.Ordinal);
     private string UnsupportedCode => Cone ? "MESH_UNSUPPORTED_CONICAL_SOLID" : "MESH_UNSUPPORTED_CYLINDER_SOLID";
 
@@ -363,7 +425,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             IntegrationProgram.Require(!corrupt, "CORRUPTION_NOT_REJECTED");
             if (Cone)
                 return AuditCone(source, expected, opaque, geometryFault, token, observed.Pid.GetValueOrDefault(),
-                    (captureTicks, stagingTicks, workerTicks, referenceTicks, envelopeTicks));
+                    (captureTicks, stagingTicks, workerTicks, referenceTicks, envelopeTicks),
+                    observed.Resources ?? throw new InvalidOperationException("PB01_WORKER_RESOURCES"));
             var decoded = ParametricCylinderPayload.Decode(opaque, expected, reference.Root, reference.SourceFaces.Keys.ToArray());
             var cylinderSurface = reference.SourceFaces.Values.Select(f => f.Surface).OfType<Cylinder3D>().First();
             var plan = new ParametricGeometryTolerance(profile).PlanCircularSection(cylinderSurface.Radius);
@@ -414,7 +477,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
 
     private ViewerLoadResult AuditCone(byte[] source, ExpectedParametricMeshRequest expected,
         VerifiedParametricOpaquePayload packet, bool wrongGeometry, CancellationToken token, int workerPid,
-        (long Capture, long Staging, long Worker, long Reference, long Envelope) timing)
+        (long Capture, long Staging, long Worker, long Reference, long Envelope) timing, WorkerResourceObservation resources)
     {
         long decodeStart = Stopwatch.GetTimestamp();
         var decoded = ConicalMeshPayload.Decode(packet, expected);
@@ -457,6 +520,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         // A successful parent read is not proof of publication: held/stale
         // reads also reach this point. Frame evidence is emitted separately.
         Console.WriteLine(FormattableString.Invariant($"PB01_V03_WORKER_STAGE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} source_bytes={source.Length} payload_bytes={packet.Bytes.Length} worker_pid={workerPid} parent_pid={Environment.ProcessId} frequency={Stopwatch.Frequency} capture_ticks={timing.Capture} staging_ticks={timing.Staging} worker_ticks={timing.Worker} reference_ticks={timing.Reference} envelope_ticks={timing.Envelope} decode_ticks={decodeTicks} audit_ticks={auditTicks} worker_mode=FRESH_PROCESS publication=NOT_ASSERTED"));
+        Console.WriteLine($"PB01_V05_WORKER_RESOURCE_PASS case={label} source={audit.SourceSha256} profile_sha256={audit.ProfileSha256} content_sha256={audit.ContentSha256} binding_sha256={audit.BindingSha256} triangles={decoded.Mesh.TriangleCount} worker_pid={workerPid} parent_pid={Environment.ProcessId} resident_peak={resources.ResidentPeakBytes} job_commit_peak={resources.JobCommitPeakBytes} process_commit_peak={resources.ProcessCommitPeakBytes} resident_limit={WorkerMemoryPolicy.ResidentLimitBytes} job_commit_limit={resources.JobCommitLimitBytes} scope=OS_TERMINAL_PEAKS");
         return new(decoded.Mesh, expected.SourceSha256, null, ConicalAdmission:
             new(decoded.Mesh, audit.SourceSha256, profile, audit.ContentSha256, audit.BindingSha256));
     }
@@ -468,6 +532,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     {
         uiThread = Environment.CurrentManagedThreadId;
         string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        physicalSource = hash;
+        if (Cone) ReportParentResource("before_load");
         long loadStart = Stopwatch.GetTimestamp();
         await window.LoadStepAsync(cylinder);
         long loadTicks = Stopwatch.GetTimestamp() - loadStart;
@@ -475,8 +541,20 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         await IntegrationProgram.WaitUntil(() => triangles() == expectedTriangles && window.IsMeshRenderable);
         long observedTicks = Stopwatch.GetTimestamp() - loadStart;
         IntegrationProgram.Require(window.IsMeshVisible && window.LastSourceFingerprint == hash && lastAuditedContent is not null, "PHYSICAL_FRAME");
-        if (Cone) ReportObserved("physical_entry", hash, loadTicks, observedTicks);
+        if (Cone)
+        {
+            ReportObserved("physical_entry", hash, loadTicks, observedTicks);
+            ReportParentResource("after_frame");
+        }
         Console.WriteLine($"VIEWER_PV03_FRAME_PASS case={label} triangles={expectedTriangles} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent} binding_sha256={lastConeBinding ?? "n/a"}");
+    }
+
+    private void ReportParentResource(string phase)
+    {
+        using var process = Process.GetCurrentProcess();
+        process.Refresh();
+        long managed = GC.GetTotalMemory(false);
+        Console.WriteLine($"PB01_V05_PARENT_RESOURCE_PASS case={label} phase={phase} source={physicalSource} profile_sha256={profile.ProfileSha256} content_sha256={lastAuditedContent ?? "n/a"} binding_sha256={lastConeBinding ?? "n/a"} parent_pid={process.Id} managed={managed} private={process.PrivateMemorySize64} working_set={process.WorkingSet64} handles={process.HandleCount} gpu_bytes=UNAVAILABLE scope=POINT_SAMPLE");
     }
 
     private void ReportObserved(string phase, string source, long loadTicks, long observedTicks)
@@ -518,6 +596,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         Check();
         IntegrationProgram.Require(checkpoints == 6, "PB01_CAMERA_CHECKPOINTS");
         var after = Counts();
+        ReportParentResource("after_camera");
         Console.WriteLine($"PB01_V04_CAMERA_ISOLATION_PASS case={label} source={source} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={binding} triangles={expectedTriangles} reads_before={baseline.Reads} reads_after={after.Reads} workers_before={baseline.Workers} workers_after={after.Workers} audits_before={baseline.Audits} audits_after={after.Audits} admissions_before={baseline.Admissions} admissions_after={after.Admissions} publications_before={baseline.Publications} publications_after={after.Publications} checkpoints={checkpoints} idle_ms=300 geometry_same=1 outstanding=0 scope=FORCE_CI");
     }
 
@@ -526,6 +605,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         int n = Volatile.Read(ref calls);
         IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 && n >= 1 &&
             Volatile.Read(ref concurrent) == 0 && Volatile.Read(ref cleanupCount) == n, "PHYSICAL_CLOSE");
+        if (Cone) ReportParentResource("after_close");
         Console.WriteLine($"VIEWER_PV03_CLOSE_PASS case={label} calls={n} cleanup={n} outstanding=0");
     }
 

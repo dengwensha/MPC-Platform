@@ -1892,6 +1892,19 @@ jobs:
               $m = [regex]::Match($stageLine,$stagePattern)
               if (-not $m.Success -or $m.Groups['worker'].Value -ceq $m.Groups['parent'].Value) { throw "PB01 bad stage record: $($case.Label)" }
             }
+
+            $resourcePrefix = "PB01_V05_WORKER_RESOURCE_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+            $resourcePattern = "^$resourcePrefix worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) resident_peak=(?<resident>[1-9][0-9]*) job_commit_peak=(?<job>[1-9][0-9]*) process_commit_peak=(?<process>[1-9][0-9]*) resident_limit=536870912 job_commit_limit=536870912 scope=OS_TERMINAL_PEAKS$"
+            $resourceRecords = @($records | Where-Object { $_ -clike 'PB01_V05_WORKER_RESOURCE_PASS *' })
+            if ($resourceRecords.Count -ne 3) { throw 'PB01 Worker resource record count mismatch' }
+            for ($i = 0; $i -lt $resourceRecords.Count; $i++) {
+              $r = [regex]::Match($resourceRecords[$i],$resourcePattern)
+              $t = [regex]::Match($stageRecords[$i],$stagePattern)
+              if (-not $r.Success -or -not $t.Success -or $r.Groups['worker'].Value -cne $t.Groups['worker'].Value -or
+                  $r.Groups['parent'].Value -cne $t.Groups['parent'].Value -or
+                  [long]$r.Groups['resident'].Value -gt 536870912 -or [long]$r.Groups['job'].Value -gt 536870912 -or
+                  [long]$r.Groups['process'].Value -gt [long]$r.Groups['job'].Value) { throw 'PB01 Worker resource identity or limit mismatch' }
+            }
             $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=recovery source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
             $frameRecords = @($records | Where-Object { $_ -clike 'PB01_V03_OBSERVED_PASS *' })
             if ($frameRecords.Count -ne 1) { throw "PB01 wrong observed recovery count: $($case.Label)" }
@@ -1950,6 +1963,35 @@ jobs:
               $cameraPattern = "^PB01_V04_CAMERA_ISOLATION_PASS case=$($case.Label) source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) reads_before=1 reads_after=1 workers_before=1 workers_after=1 audits_before=1 audits_after=1 admissions_before=1 admissions_after=1 publications_before=1 publications_after=1 checkpoints=6 idle_ms=300 geometry_same=1 outstanding=0 scope=FORCE_CI$"
               $cameraRecords = @($records | Where-Object { $_ -clike 'PB01_V04_CAMERA_ISOLATION_PASS *' })
               if ($cameraRecords.Count -ne 1 -or $cameraRecords[0] -cnotmatch $cameraPattern) { throw 'PB01 camera isolation failed or evidence missing' }
+
+              $resourcePrefix = "PB01_V05_WORKER_RESOURCE_PASS case=$($case.Label) source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles)"
+              $resourcePattern = "^$resourcePrefix worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) resident_peak=(?<resident>[1-9][0-9]*) job_commit_peak=(?<job>[1-9][0-9]*) process_commit_peak=(?<process>[1-9][0-9]*) resident_limit=536870912 job_commit_limit=536870912 scope=OS_TERMINAL_PEAKS$"
+              $resourceRecords = @($records | Where-Object { $_ -clike 'PB01_V05_WORKER_RESOURCE_PASS *' })
+              if ($resourceRecords.Count -ne 1) { throw 'PB01 Worker resource record count mismatch' }
+              for ($i = 0; $i -lt $resourceRecords.Count; $i++) {
+                $r = [regex]::Match($resourceRecords[$i],$resourcePattern)
+                $t = [regex]::Match($stageRecords[$i],$stagePattern)
+                if (-not $r.Success -or -not $t.Success -or $r.Groups['worker'].Value -cne $t.Groups['worker'].Value -or
+                    $r.Groups['parent'].Value -cne $t.Groups['parent'].Value -or
+                    [long]$r.Groups['resident'].Value -gt 536870912 -or [long]$r.Groups['job'].Value -gt 536870912 -or
+                    [long]$r.Groups['process'].Value -gt [long]$r.Groups['job'].Value) { throw 'PB01 Worker resource identity or limit mismatch' }
+              }
+              $parentPid = $r.Groups['parent'].Value
+              $parentRecords = @($records | Where-Object { $_ -clike 'PB01_V05_PARENT_RESOURCE_PASS *' })
+              $phases = @('before_load','after_frame','after_camera','after_close')
+              if ($parentRecords.Count -ne $phases.Count) { throw 'PB01 parent sample count mismatch' }
+              for ($i = 0; $i -lt $phases.Count; $i++) {
+                $contentId = if ($i -eq 0) { 'n/a' } else { $case.Content }
+                $bindingId = if ($i -eq 0) { 'n/a' } else { $binding }
+                $parentPattern = "^PB01_V05_PARENT_RESOURCE_PASS case=$($case.Label) phase=$($phases[$i]) source=$hash profile_sha256=$profile content_sha256=$contentId binding_sha256=$bindingId parent_pid=$parentPid managed=[1-9][0-9]* private=[1-9][0-9]* working_set=[1-9][0-9]* handles=[1-9][0-9]* gpu_bytes=UNAVAILABLE scope=POINT_SAMPLE$"
+                if ($parentRecords[$i] -cnotmatch $parentPattern) { throw 'PB01 parent resource sample mismatch' }
+              }
+              $boundary = @($records | Where-Object { $_ -clike 'PB01_V05_BOUNDARY_PASS *' })
+              $memory = @($records | Where-Object { $_ -ceq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' })
+              if ($case.Label -ceq 'cone-45-z') {
+                $wanted = 'PB01_V05_BOUNDARY_PASS source_cap=1048576 payload_cap=16777728 normal_positions=4096 normal_triangles=8192 dense_positions=65536 dense_triangles=131072 worker_resident_cap=536870912 worker_job_commit_cap=536870912 source_cases=2 payload_cases=4 mesh_cases=8 memory_cases=9 scope=CONTRACT_ONLY'
+                if ($boundary.Count -ne 1 -or $boundary[0] -cne $wanted -or $memory.Count -ne 1) { throw 'PB01 resource boundary evidence missing' }
+              } elseif ($boundary.Count -ne 0 -or $memory.Count -ne 0) { throw 'PB01 unexpected repeated boundary test' }
             }
           }
           $scriptTokens = $null
