@@ -46,7 +46,7 @@ internal sealed class SingleRegionPositionCandidate
 
     private static double Midpoint(double a,double b) => a*0.5+b*0.5;
 
-    private static float ConvertComponent(double value,double origin)
+    internal static float ConvertComponent(double value,double origin)
     {
         double relative=value-origin;
         float converted=(float)relative;
