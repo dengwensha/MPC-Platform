@@ -1,0 +1,17 @@
+# MPC-UI-CP01-S04C — common camera composition proof [VERIFY]
+
+2026-12-31 (Europe/Istanbul). Start/reviewed S04B fc84e576429d7e18092438ba65be8beed746b814; Renderer 52950116150 and Full 52950116369 exact-head PASS; merge/head tree 776137c726f27207dd8d5067e30b87138800934a equal. 490 isolated cases passed. PR #185 draft, Foundation #156 9d127552 unchanged. Product/performance/merge HOLD.
+
+## Verify-First: stock renderer composition
+Pinned Helix Toolkit 3.1.2 default mesh vertex shader performs float world multiplication before view-projection, and derives eye vector from float world position. CommonBuffers.hlsl declares float4x4 mWorld and mViewProjection. RenderContext.cs forms ViewProjection from the camera View and Projection. Thus simply assigning a separate Model.Transform translation for every regional mesh is not equivalent to S03C's single-region identity model transform; lost vertex separation cannot be recovered by subsequent camera multiplication.
+
+Source:
+- https://github.com/helix-toolkit/helix-toolkit/blob/v3.1.2/Source/HelixToolkit.Native.ShaderBuilder/VS/vsMeshDefault.hlsl
+- https://github.com/helix-toolkit/helix-toolkit/blob/v3.1.2/Source/HelixToolkit.Native.ShaderBuilder/Common/CommonBuffers.hlsl
+- https://github.com/helix-toolkit/helix-toolkit/blob/v3.1.2/Source/HelixToolkit.SharpDX/Render/RenderContext.cs
+
+## Six independent arithmetic witnesses using actual adaptive CPU output
+q=2^-20 mm. Disconnected thin facets at +/-900000 mm have exact local width 8q and correct source-relative winding; Float32 model translation collapses both at world origin. Common-scene anchoring near either preserves the near detail but collapses the far detail. The connected S04A/S04B fixture has exact shared source point x=0 and origins 32q / 64q. Camera anchor 128+41q yields translated Float32 positions -128-48q and -128-32q: 16q gap, individual errors 7q and 9q both below 1e-5 mm. Identity-orientation per-region local-eye Float32 subtraction yields the same gap. In this exact binary case, double composition then one final rounding produces equal seam positions, but even that loses the distant thin facet at camera-relative 1800000 mm. CPU Matrix4x4 is translation arithmetic, not GPU or projected pixel inspection; no claim of a visible crack at an arbitrary camera distance.
+
+## Gate for next build
+Do not activate independent Float32 world translations or assume region-local eye alone ensures common-frame consistency. Define how conservative shared camera composition and view-dependent rendering can preserve significant geometry at the chosen view, including depth/occlusion and common boundaries. Test common-camera connected and disconnected cases with actual backend, near/far views and negative controls. A camera-relative technique may require a dedicated shader/composition path; no choice of such architecture, product screen-space tolerance or silent omission is authorized by this proof. Preserve Float64 authoritative source and picking; no per-gesture geometry generation or expensive independent verification in render hot loop. First qualify a narrow candidate, measure later. Existing model-space component cap remains unchanged; this study does not create a new pixel or camera geometry tolerance. No producer, adapter, Viewer, Worker, admission, dependencies or current CI gates changed (strict expected count increases from 490 to 496). S04C exact-head CI required. DR14-N02 open.
