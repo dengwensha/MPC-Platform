@@ -12,6 +12,7 @@ using HelixToolkit;
 using HelixToolkit.SharpDX;
 using HelixToolkit.Wpf.SharpDX;
 using MPC.Mesh.Contract;
+using MPC.Viewer.Rendering;
 using Point3D = System.Windows.Media.Media3D.Point3D;
 using Vector3D = System.Windows.Media.Media3D.Vector3D;
 using RenderGeometry = HelixToolkit.SharpDX.MeshGeometry3D;
@@ -117,10 +118,13 @@ internal static class V1OcclusionQualification
                 // All tested plane vertices have camera depth eye ± 4 mm.
                 // Strict margins bound the complete depth interval even at
                 // zoom; no depth clipping is used to hide the rear plane.
-                double minDepth=eye-4,maxDepth=eye+4;
-                near=minDepth/2; far=maxDepth*2;
-                if(!(0<near&&near<minDepth&&maxDepth<far))
+                double half=span/2.0;
+                var bounds=new MeshBounds(new(-half,-half,-4),new(half,half,4));
+                if(!CameraDepthRangeCandidate.TryCreate(bounds,new(0,0,eye),new(0,0,-eye),out var depth))
                     throw new InvalidOperationException("CP01_OCCLUSION_TIGHT_CLIP_PROOF");
+                near=depth.Near;far=depth.Far;
+                if(!(0<near&&near<eye-4&&eye+4<far))
+                    throw new InvalidOperationException("CP01_OCCLUSION_TIGHT_REFERENCE");
                 if(near>=camera.FarPlaneDistance) camera.FarPlaneDistance=far;
                 camera.NearPlaneDistance=near;
                 camera.FarPlaneDistance=far;

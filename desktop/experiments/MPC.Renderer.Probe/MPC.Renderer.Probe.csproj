@@ -15,6 +15,7 @@
     <Compile Include="../../MPC.Viewer/Rendering/RegionalCoordinatePlan.cs" Link="Regional/RegionalCoordinatePlan.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/SingleRegionPositionCandidate.cs" Link="Regional/SingleRegionPositionCandidate.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/RegionalCameraFrame.cs" Link="Regional/RegionalCameraFrame.cs" />
+    <Compile Include="../../MPC.Viewer/Rendering/CameraDepthRangeCandidate.cs" Link="Regional/CameraDepthRangeCandidate.cs" />
     <Compile Include="../MPC.StepMesh.Probe.Tests/IndependentRegionalPrecisionOracle.cs" Link="Regional/IndependentRegionalPrecisionOracle.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/AdaptiveRegionalPositionCandidate.cs" Link="Regional/AdaptiveRegionalPositionCandidate.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/RegionalCompensatedCameraCandidate.cs" Link="Regional/RegionalCompensatedCameraCandidate.cs" />
