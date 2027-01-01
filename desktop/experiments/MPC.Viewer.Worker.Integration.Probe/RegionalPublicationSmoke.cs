@@ -34,7 +34,7 @@ internal static class RegionalPublicationSmoke
         if(!ok) throw new InvalidOperationException("CP01_REGIONAL_PUBLICATION_"+label);
     }
 
-    internal static int Run()
+    internal static int Run(bool manual=false,bool autoCloseManual=false)
     {
         const double origin=10000+1.0/65536;
         var first=Plane(5000,origin);
@@ -78,6 +78,7 @@ internal static class RegionalPublicationSmoke
             {
                 await IntegrationProgram.WaitUntil(()=>viewport.RenderHost?.Device is not null);
                 window.ViewModel.UpdateState(ViewerState.Ready);
+                Console.WriteLine($"CP01_REGIONAL_PLANE_ENV driver={effects.DriverType} runtime={Environment.Version}");
                 var model=viewport.Items.OfType<MeshGeometryModel3D>().Single();
                 async Task Observe(string label,MeshSnapshot source,double center,double span,
                     RenderGeometry? expectedGeometry=null)
@@ -130,6 +131,13 @@ internal static class RegionalPublicationSmoke
                 camera.Position=new Point3D(0,0,10000);camera.LookDirection=new Vector3D(0,0,-10000);
                 await Observe("top",first,origin,5000,initial);
                 Require(reads==1&&admissions==1&&publications==1&&ReferenceEquals(initialCandidate,window.PublishedRegionalCandidate),"CAMERA_COUNTERS");
+                if(manual)
+                {
+                    if(!autoCloseManual) IntegrationProgram.ObservePhysicalPan(viewport);
+                    Console.WriteLine("CP01_REGIONAL_PLANE_MANUAL_READY span=5000 owner_visual_review=REQUIRED");
+                    complete=true;
+                    return;
+                }
                 await window.LoadStepAsync("bad");
                 Require(window.LastDiagnosticCode=="REGION_POSITION_PRECISION"&&!window.IsMeshVisible&&model.Geometry is null&&
                     window.PublishedRegionalCandidate is null&&window.LastSourceFingerprint is null&&publications==1,"REGIONAL_NEGATIVE");
@@ -141,10 +149,16 @@ internal static class RegionalPublicationSmoke
                 complete=true;
             }
             catch(Exception e){failed=true;Console.Error.WriteLine(e);}
-            finally {window.Close();}
+            finally {if(!manual||autoCloseManual||failed) window.Close();}
         };
         app.Run(window);
         if(!complete||failed||!closed) return 1;
+        if(manual)
+        {
+            Require(reads==1&&admissions==1&&publications==1&&window.PublishedRegionalCandidate is null&&window.OutstandingLoads==0,"MANUAL_CLOSE");
+            Console.WriteLine("CP01_REGIONAL_PLANE_MANUAL_CLOSE_PASS reads=1 admissions=1 publications=1 outstanding=0");
+            return 0;
+        }
         Console.WriteLine("CP01_REGIONAL_PUBLICATION_PASS reads=3 admissions=3 publications=2 legacy_reject=1 regional_reject=1 frames=3 clear=1");
         return 0;
     }

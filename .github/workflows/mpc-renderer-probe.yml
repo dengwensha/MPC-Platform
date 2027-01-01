@@ -2172,6 +2172,25 @@ jobs:
               } elseif ($boundary.Count -ne 0 -or $memory.Count -ne 0) { throw 'PB01 unexpected repeated boundary test' }
             }
           }
+          # Exercise the exact packaged CP01 manual positive paths with automatic close in CI.
+          $regionalPlaneLog = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pv03-regional-plane-manual.log'
+          dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') --v1-regional-plane-manual-ci | Tee-Object -FilePath $regionalPlaneLog
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged regional plane manual entry failed' }
+          $records = @(Get-Content -LiteralPath $regionalPlaneLog)
+          if ($records -notcontains 'CP01_REGIONAL_PLANE_MANUAL_READY span=5000 owner_visual_review=REQUIRED' -or
+              $records -notcontains 'CP01_REGIONAL_PLANE_MANUAL_CLOSE_PASS reads=1 admissions=1 publications=1 outstanding=0') { throw 'Missing packaged regional plane evidence' }
+          foreach ($case in @($cases | Where-Object { $_.Label -cin @('oblique-absent','cone-45-oblique') })) {
+            $target = Join-Path (Join-Path $package 'fixtures') (Split-Path -Leaf $case.File)
+            $negative = Join-Path $env:RUNNER_TEMP "pv03-$($case.Label)-unreviewed.step"
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-pv03-regional-$($case.Label)-manual.log"
+            dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') (Join-Path $package 'worker/MPC.Mesh.Worker.Probe.exe') $target $negative $case.Label --v1-regional-manual-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged regional Worker manual entry failed' }
+            $records = @(Get-Content -LiteralPath $log)
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            if (@($records | Where-Object { $_ -cmatch "^CP01_REGIONAL_WORKER_FRAME_PASS case=$($case.Label) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a) triangles=$($case.Triangles) max_component_mm=[0-9.Ee+-]+ checkpoints=6 reads=1 workers=1 audits=1 admissions=1 publications=1$" }).Count -ne 1 -or
+                $records -notcontains "CP01_REGIONAL_MANUAL_READY case=$($case.Label) owner_visual_review=REQUIRED" -or
+                $records -notcontains "CP01_REGIONAL_MANUAL_CLOSE_PASS case=$($case.Label) reads=1 workers=1 audits=1 admissions=1 publications=1 cleanup=1 outstanding=0") { throw 'Missing packaged regional Worker evidence' }
+          }
           $scriptTokens = $null
           $scriptErrors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $package 'Invoke-PV03.ps1'), [ref]$scriptTokens, [ref]$scriptErrors)
@@ -2183,6 +2202,7 @@ jobs:
           In PowerShell from that folder execute:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-PV03.ps1 -ExpectedCandidate <exact PR head SHA>
           The process-scoped execution-policy option does not alter system policy. Only use after validating trusted package origin.
+          For CP01 coordinate precision only, append -Regional to the command. That option tests the synthetic 5000 mm plane and two reviewed STEP fixtures in the opt-in regional path; it does not replace the default baseline run.
           Each automatic run verifies hardware mode; each manual run opens one fixture and waits for you to close the window.
           Save a screenshot for each case in the printed evidence folder. Check orbit/pan/zoom, visible shape and no unexpected clipping.
           Record visual PASS/FAIL per fixture, driver, GPU and any error. If multiple GPUs, note active device in Task Manager.

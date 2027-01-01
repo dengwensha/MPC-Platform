@@ -29,8 +29,9 @@ internal static class IntegrationProgram
     [STAThread]
     private static int Main(string[] args)
     {
-        if(args.Length==1&&args[0]=="--v1-regional-publication-ci"&&OperatingSystem.IsWindows()&&Environment.Is64BitProcess)
-            return RegionalPublicationSmoke.Run();
+        if(args.Length==1&&OperatingSystem.IsWindows()&&Environment.Is64BitProcess&&
+            (args[0] is "--v1-regional-publication-ci" or "--v1-regional-plane-manual" or "--v1-regional-plane-manual-ci"))
+            return RegionalPublicationSmoke.Run(args[0]!="--v1-regional-publication-ci",args[0]=="--v1-regional-plane-manual-ci");
         if(args.Length==1&&args[0]=="--v1-depth-binding-ci"&&OperatingSystem.IsWindows()&&Environment.Is64BitProcess)
             return CameraDepthBindingSmoke.Run();
         if (args.Length is not (3 or 4 or 5) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
@@ -42,7 +43,9 @@ internal static class IntegrationProgram
         bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
         bool autoClosePhysical = physical && args[4] == "--physical-ci";
         bool overhead = args.Length == 5 && args[4] == "--pb01-overhead-ci";
-        bool regional = args.Length == 5 && args[4] == "--v1-regional-worker-ci";
+        bool regionalManual = args.Length == 5 && (args[4] is "--v1-regional-manual" or "--v1-regional-manual-ci");
+        bool regionalHold = regionalManual && args[4]=="--v1-regional-manual";
+        bool regional = regionalManual || (args.Length == 5 && args[4] == "--v1-regional-worker-ci");
         if (regional && label is not ("oblique-absent" or "cone-45-oblique")) return 2;
         if (overhead && label != "cone-5-oblique") return 2;
         if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
@@ -106,7 +109,10 @@ internal static class IntegrationProgram
                 window.ViewModel.UpdateState(ViewerState.Ready);
                 Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
                 if (regional)
-                    await probe.RunRegionalPublication(window, viewport);
+                {
+                    await probe.RunRegionalPublication(window, viewport, regionalManual);
+                    if (regionalHold) ObservePhysicalPan(viewport);
+                }
                 else if (overhead)
                     await probe.RunDiagnosticOverhead(window, viewport);
                 else if (physical)
@@ -131,14 +137,14 @@ internal static class IntegrationProgram
             }
             finally
             {
-                if ((!physical || autoClosePhysical || failed) && !window.IsClosing) window.Close();
+                if (((!physical && !regionalHold) || autoClosePhysical || failed) && !window.IsClosing) window.Close();
             }
         };
         app.Run(window);
         if (!completed || failed || !closed) return 1;
         if (regional)
         {
-            probe.VerifyRegionalClosed(window);
+            probe.VerifyRegionalClosed(window, regionalManual);
             return 0;
         }
         if (overhead)
@@ -198,7 +204,7 @@ internal static class IntegrationProgram
 
     // Owner-only diagnostic, no gesture interception. Capture pre-gesture
     // orientation and report the released state after WPF input routing.
-    private static void ObservePhysicalPan(Viewport3DX viewport)
+    internal static void ObservePhysicalPan(Viewport3DX viewport)
     {
         if (viewport.Camera is not PerspectiveCamera camera) return;
         (Point3D Position, Vector3D Look, Vector3D Up)? start = null;
@@ -562,7 +568,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     // and automatic close through the identical path, not physical hardware.
     // CP01 S05G: real allowlisted STEP, isolated Worker, parent audit, and
     // the opt-in local-frame publication path. No product dispatch change.
-    internal async Task RunRegionalPublication(ViewerWindow window, Viewport3DX viewport)
+    internal async Task RunRegionalPublication(ViewerWindow window, Viewport3DX viewport, bool manual)
     {
         uiThread = Environment.CurrentManagedThreadId;
         regionalQualification = true;
@@ -644,6 +650,11 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         Check();
         IntegrationProgram.Require(checkpoints == 6, "CP01_REAL_CHECKPOINTS");
         Console.WriteLine(FormattableString.Invariant($"CP01_REGIONAL_WORKER_FRAME_PASS case={label} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={binding} triangles={expectedTriangles} max_component_mm={maxError:R} checkpoints={checkpoints} reads=1 workers=1 audits=1 admissions=1 publications=1"));
+        if (manual)
+        {
+            Console.WriteLine($"CP01_REGIONAL_MANUAL_READY case={label} owner_visual_review=REQUIRED");
+            return;
+        }
         // A hash-unreviewed STEP must still be refused without reaching the adapter.
         await window.LoadStepAsync(rejectedSource);
         IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
@@ -656,8 +667,17 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
         Console.WriteLine($"CP01_REGIONAL_WORKER_REJECT_PASS case={label} code={UnsupportedCode} visible=0 publications=1");
     }
 
-    internal void VerifyRegionalClosed(ViewerWindow window)
+    internal void VerifyRegionalClosed(ViewerWindow window, bool manual)
     {
+        if (manual)
+        {
+            IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads==0 &&
+                window.PublishedRegionalCandidate is null && Volatile.Read(ref concurrent)==0 &&
+                calls==1 && workerStarts==1 && parentAudits==1 && admissionAttempts==1 &&
+                publicationCount==1 && cleanupCount==1, "CP01_MANUAL_CLOSE");
+            Console.WriteLine($"CP01_REGIONAL_MANUAL_CLOSE_PASS case={label} reads=1 workers=1 audits=1 admissions=1 publications=1 cleanup=1 outstanding=0");
+            return;
+        }
         IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 &&
             window.PublishedRegionalCandidate is null && Volatile.Read(ref concurrent) == 0 &&
             calls == 2 && workerStarts == 2 && parentAudits == 1 &&
