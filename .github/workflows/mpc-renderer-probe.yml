@@ -156,6 +156,24 @@ jobs:
             if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing V1 occlusion runtime assembly observation: $span" }
             if (@(Get-ChildItem -Path $caseDir -Filter '*.png' -File).Count -ne 21) { throw "Missing V1 occlusion images: $span" }
           }
+      - name: Qualify bounded clipping-plane counterfactual for V1 overview
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $caseDir = Join-Path $evidence "regional-v1-occlusion-5000-tight"
+          New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+          $log = Join-Path $caseDir "render.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-occlusion-tight-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "V1 tight clipping qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_V1_OCCLUSION_TIGHT_PASS span_mm=5000 front=20 hidden=1' }).Count -ne 1) { throw "Missing tight clipping result." }
+          $observed = @(Get-Content $log | Where-Object { $_ -clike 'CP01_V1_OCCLUSION_OBSERVED *' })
+          if ($observed.Count -ne 20) { throw "Missing tight clipping observations." }
+          foreach ($line in $observed) {
+            $record = $line.Substring('CP01_V1_OCCLUSION_OBSERVED '.Length) | ConvertFrom-Json
+            if ($record.spanMm -ne 5000 -or $record.clipPolicy -cne 'FIXTURE_TIGHT' -or $record.result -cne 'FRONT_VISIBLE') { throw "Unexpected tight clipping observation." }
+          }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing tight clipping runtime observation." }
+          if (@(Get-ChildItem -Path $caseDir -Filter '*.png' -File).Count -ne 21) { throw "Missing tight clipping images." }
       - name: Qualify independent regional GPU arithmetic readback
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"

@@ -41,12 +41,18 @@ internal static class V1OcclusionQualification
         return geometry;
     }
 
-    internal static int Run(int span)
+    internal static int Run(int span) => RunCore(span,false);
+
+    // Narrow counterfactual: change only the clipping planes in the same
+    // 5000 mm analytic scene. This is not a product camera policy.
+    internal static int RunTight() => RunCore(5000,true);
+
+    private static int RunCore(int span,bool tight)
     {
         if(span is not (100 or 5000)) throw new InvalidOperationException("CP01_OCCLUSION_SPAN");
         var root=Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR") ??
             throw new InvalidOperationException("Missing occlusion evidence directory.");
-        var directory=Path.Combine(root,"regional-v1-occlusion-"+span);
+        var directory=Path.Combine(root,"regional-v1-occlusion-"+span+(tight?"-tight":""));
         Directory.CreateDirectory(directory);
         var pairs=new Pair[Gaps.Length];
         for(int i=0;i<Gaps.Length;i++) pairs[i]=new(Plane(span,Gaps[i]/2),Plane(span,-Gaps[i]/2));
@@ -106,6 +112,19 @@ internal static class V1OcclusionQualification
             double eye=s.Zoom==0?distance:distance/16;
             camera.Position=new Point3D(0,0,eye);
             camera.LookDirection=new Vector3D(0,0,-eye);
+            if(tight)
+            {
+                // All tested plane vertices have camera depth eye ± 4 mm.
+                // Strict margins bound the complete depth interval even at
+                // zoom; no depth clipping is used to hide the rear plane.
+                double minDepth=eye-4,maxDepth=eye+4;
+                near=minDepth/2; far=maxDepth*2;
+                if(!(0<near&&near<minDepth&&maxDepth<far))
+                    throw new InvalidOperationException("CP01_OCCLUSION_TIGHT_CLIP_PROOF");
+                if(near>=camera.FarPlaneDistance) camera.FarPlaneDistance=far;
+                camera.NearPlaneDistance=near;
+                camera.FarPlaneDistance=far;
+            }
             blue.Geometry=s.BlueFront?pair.Front:pair.Back;
             red.Geometry=s.BlueFront?pair.Back:pair.Front;
             blue.IsRendering=!s.Hidden&&(!s.Single||s.BlueFront);
@@ -154,10 +173,13 @@ internal static class V1OcclusionQualification
                 Console.WriteLine("CP01_V1_OCCLUSION_OBSERVED "+JsonSerializer.Serialize(new
                 {
                     spanMm=span, zoom=s.Zoom, eyeMm=s.Zoom==0?distance:distance/16, nearMm=near,farMm=far,
+                    clipPolicy=tight?"FIXTURE_TIGHT":"FIT_BASELINE",
                     gapMm=Gaps[s.GapIndex],single=s.Single,frontColor=s.BlueFront?"blue":"red",
                     sample.Blue,sample.Red,sample.Pixels,result,frames=Volatile.Read(ref frames),requestedFrame,
                     driver=effects.DriverType.ToString(),featureLevel=effects.Device?.FeatureLevel.ToString()
                 }));
+                if(tight&&result!="FRONT_VISIBLE")
+                    throw new InvalidOperationException("CP01_OCCLUSION_TIGHT_FRONT "+s.Name);
                 index++;Apply();
             }
             catch(Exception e)
@@ -170,6 +192,7 @@ internal static class V1OcclusionQualification
         Apply();timer.Start();app.Run(window);
         if(!complete||Volatile.Read(ref failure) is not null) return 1;
         Console.WriteLine("CP01_V1_OCCLUSION_OBSERVATION_PASS span_mm="+span+" single=4 wide=4 near_observed=12 hidden=1");
+        if(tight) Console.WriteLine("CP01_V1_OCCLUSION_TIGHT_PASS span_mm=5000 front=20 hidden=1");
         return 0;
     }
 

@@ -37,6 +37,13 @@ internal static class Program
                 return arithmeticStatus;
             }
 
+            if (args.Length == 1 && args[0] == "--regional-v1-occlusion-tight-ci")
+            {
+                int tightStatus=V1OcclusionQualification.RunTight();
+                if(tightStatus==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1_OCCLUSION_TIGHT");
+                return tightStatus;
+            }
+
             if (args.Length > 0 && args[0] == "--regional-v1-occlusion-ci")
             {
                 if(args.Length!=2 || !int.TryParse(args[1],out int occlusionSpan))
