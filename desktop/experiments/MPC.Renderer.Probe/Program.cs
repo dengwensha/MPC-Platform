@@ -62,6 +62,14 @@ internal static class Program
                 return statusV1;
             }
 
+            if (args.Length == 1 && args[0] == "--orthographic-pan-ab-ci")
+            {
+                int projectionStatus = ProjectionPanQualification.Run();
+                if (projectionStatus == 0)
+                    PublishDependencyAudit.RecordLoadedAssemblies("ORTHOGRAPHIC_PAN_AB");
+                return projectionStatus;
+            }
+
             if (args.Length == 1 && args[0] == "--regional-ci")
             {
                 int regionalStatus = RegionalFrameQualification.Run();

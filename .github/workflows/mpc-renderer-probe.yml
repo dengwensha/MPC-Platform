@@ -104,6 +104,25 @@ jobs:
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
           }
+      - name: Qualify actual orthographic and perspective pan A/B
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "projection-pan-ab.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --orthographic-pan-ab-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Projection pan A/B qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_PROJECTION_PAN_AB_PASS frames=12 comparisons=4 hidden=1' }).Count -ne 1) { throw "Missing projection pan comparison." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_PROJECTION_PAN_AB_FRAME *' }).Count -ne 12) { throw "Missing projection pan observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing projection runtime assembly observation." }
+          $images = Join-Path $evidence "projection-pan-ab"
+          foreach ($fixture in @("plane", "mixed")) {
+            foreach ($projection in @("ortho", "perspective")) {
+              foreach ($pose in @("base", "pan", "reverse")) {
+                if (-not (Test-Path (Join-Path $images "$fixture-$projection-$pose.png") -PathType Leaf)) { throw "Missing projection image: $fixture/$projection/$pose" }
+              }
+            }
+          }
+          if (-not (Test-Path (Join-Path $images "hidden.png") -PathType Leaf)) { throw "Missing projection hidden control." }
       - name: Qualify actual regional frames and camera composition
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
