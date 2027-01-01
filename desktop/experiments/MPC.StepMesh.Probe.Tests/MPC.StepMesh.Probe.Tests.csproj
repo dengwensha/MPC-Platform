@@ -43,6 +43,7 @@
     <Compile Include="../../MPC.Viewer/Rendering/RegionalCoordinatePlan.cs" Link="RegionalCoordinatePlan.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/SingleRegionPositionCandidate.cs" Link="SingleRegionPositionCandidate.cs" />
     <Compile Include="../../MPC.Viewer/Rendering/AdaptiveRegionalPositionCandidate.cs" Link="AdaptiveRegionalPositionCandidate.cs" />
+    <Compile Include="../../MPC.Viewer/Rendering/RegionalCompensatedCameraCandidate.cs" Link="RegionalCompensatedCameraCandidate.cs" />
     <Compile Include="../MPC.Renderer.Probe/StepMeshContentFingerprint.cs" Link="StepMeshContentFingerprint.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/IndependentTrimCoverage.cs" Link="IndependentTrimCoverage.cs" />
     <Compile Include="../MPC.Mesh.Transport.Probe/ReviewedConicalReferences.cs" Link="ReviewedConicalReferences.cs" />

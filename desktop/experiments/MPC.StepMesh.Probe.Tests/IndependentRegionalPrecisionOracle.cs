@@ -28,6 +28,13 @@ internal static class IndependentRegionalPrecisionOracle
     internal static bool SameReconstructedPoint(RegionalOracleVertex first, RegionalOracleVertex second) =>
         TryReconstruct(first, out var a) && TryReconstruct(second, out var b) && a == b;
 
+    // Independent exact camera expansion check. Float components are widened
+    // by the caller; arithmetic here stays in integer dyadic units.
+    internal static bool CameraExpansionMatches(RegionalOracleVertex model,MeshPoint anchor,
+        MeshPoint high,MeshPoint low) =>
+        TryReconstruct(model,out var p) && TryPoint(anchor,out var a) &&
+        TryPoint(high,out var h) && TryPoint(low,out var l) && p-a==h+l;
+
     // Necessary noncollapse and source-relative winding condition only.
     // Normal and explicit-angle policies remain separate mandatory checks.
     internal static bool PreservesOrientation(MeshPoint a, MeshPoint b, MeshPoint c,
