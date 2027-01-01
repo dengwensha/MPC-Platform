@@ -40,6 +40,8 @@ internal sealed class ViewerWindow : Window
     private readonly Action? probeAdmission;
     private readonly Action? probePublication;
     private readonly bool probeCameraDepth;
+    private readonly bool probeRegionalFrame;
+    internal SingleRegionPositionCandidate? PublishedRegionalCandidate { get; private set; }
     private CameraDepthBinding? cameraDepth;
     private int outstandingLoads;
     private bool closing;
@@ -59,11 +61,13 @@ internal sealed class ViewerWindow : Window
     // The separately built integration probe uses this same window and publication gate.
     internal static ViewerWindow WithWorkerReader(Viewport3DX viewport,
         Func<string, CancellationToken, ViewerLoadResult> reader,
-        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false)
-        => new(viewport, reader, true, probeAdmission, probePublication, probeCameraDepth);
+        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false,
+        bool probeRegionalFrame = false)
+        => new(viewport, reader, true, probeAdmission, probePublication, probeCameraDepth, probeRegionalFrame);
 
     private ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, ViewerLoadResult> reader, bool _,
-        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false)
+        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false,
+        bool probeRegionalFrame = false)
     {
         this.viewport = viewport;
         this.readStep = reader;
@@ -71,6 +75,7 @@ internal sealed class ViewerWindow : Window
         this.probeAdmission = probeAdmission;
         this.probePublication = probePublication;
         this.probeCameraDepth = probeCameraDepth;
+        this.probeRegionalFrame = probeRegionalFrame;
         // CAD interaction: no residual orbit/pan/zoom motion after input release.
         // Keep native gestures, the camera projection and all mesh paths unchanged.
         viewport.IsInertiaEnabled = false;
@@ -138,7 +143,7 @@ internal sealed class ViewerWindow : Window
             ViewModel.UpdateState(ViewerState.Closing);
             CancelLoad();
         };
-        Closed += (_, _) => { closed = true; DetachCameraDepth(); loadGate.Dispose(); };
+        Closed += (_, _) => { closed = true; DetachCameraDepth(); PublishedRegionalCandidate = null; loadGate.Dispose(); };
     }
 
     internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null,
@@ -151,15 +156,32 @@ internal sealed class ViewerWindow : Window
              sourceFingerprint != conicalAdmission.SourceSha256))
             throw new InvalidOperationException("STEP_ADAPTER_PROVENANCE_CONFLICT");
         probeAdmission?.Invoke();
-        var geometry = conicalAdmission is not null
-            ? NeutralMeshAdapter.ConvertAuditedCone(snapshot, conicalAdmission.Profile, out _)
-            : parametricDeclaration is null
-                ? NeutralMeshAdapter.Convert(snapshot, out _)
-                : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
-        FitCamera(snapshot.Bounds);
+        SingleRegionPositionCandidate? regional = null;
+        HelixToolkit.SharpDX.MeshGeometry3D geometry;
+        MeshBounds fitBounds = snapshot.Bounds;
+        if (probeRegionalFrame)
+        {
+            if (viewport.Camera is not PerspectiveCamera)
+                throw new InvalidOperationException("REGION_CAMERA_UNSUPPORTED");
+            // One opt-in render frame, no fallback to world floats or source mutation.
+            regional = SingleRegionPositionCandidate.Create(snapshot);
+            geometry = NeutralMeshAdapter.ConvertRegionalCandidate(regional,
+                parametricDeclaration, conicalAdmission?.Profile);
+            fitBounds = CameraDepthBinding.RenderBounds(geometry);
+        }
+        else
+        {
+            geometry = conicalAdmission is not null
+                ? NeutralMeshAdapter.ConvertAuditedCone(snapshot, conicalAdmission.Profile, out _)
+                : parametricDeclaration is null
+                    ? NeutralMeshAdapter.Convert(snapshot, out _)
+                    : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
+        }
+        FitCamera(fitBounds);
         model.Geometry = geometry;
         if(probeCameraDepth&&viewport.Camera is PerspectiveCamera camera)
-            cameraDepth=new CameraDepthBinding(camera,geometry);
+            cameraDepth=new CameraDepthBinding(camera,geometry,regional is null ? null : fitBounds);
+        PublishedRegionalCandidate = regional;
         model.IsRendering = true;
         viewport.RenderHost?.InvalidateRender();
         LastSourceFingerprint = sourceFingerprint;
@@ -234,7 +256,8 @@ internal sealed class ViewerWindow : Window
                     InvalidOperationException when error.Message is "STEP_ADAPTER_PRECISION" or
                         "STEP_ADAPTER_FLOAT_WINDING" or "STEP_ADAPTER_INVALID_NORMAL" or
                         "STEP_ADAPTER_PROVENANCE_REQUIRED" or "STEP_ADAPTER_PROVENANCE_CONFLICT" or
-                        "STEP_ADAPTER_NORMAL_POLICY" => error.Message,
+                        "STEP_ADAPTER_NORMAL_POLICY" or "REGION_POSITION_PRECISION" or
+                        "REGION_CAMERA_UNSUPPORTED" => error.Message,
                     _ => "VIEWER_UNEXPECTED"
                 };
                 Console.Error.WriteLine("VIEWER_LOAD_EXCEPTION " + error.GetType().Name);
@@ -299,6 +322,7 @@ internal sealed class ViewerWindow : Window
     {
         Dispatcher.VerifyAccess();
         DetachCameraDepth();
+        PublishedRegionalCandidate = null;
         LastSourceFingerprint = null;
         model.IsRendering = false;
         model.Geometry = null;

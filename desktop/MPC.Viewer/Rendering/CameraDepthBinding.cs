@@ -15,9 +15,8 @@ internal sealed class CameraDepthBinding : IDisposable
     private readonly double baselineNear,baselineFar;
     private bool updating,disposed;
 
-    internal CameraDepthBinding(PerspectiveCamera camera,RenderGeometry geometry)
+    internal static MeshBounds RenderBounds(RenderGeometry geometry)
     {
-        this.camera=camera;
         var positions=geometry.Positions;
         if(positions is null||positions.Count==0)
             throw new InvalidOperationException("VIEWER_DEPTH_EMPTY_BOUNDS");
@@ -28,7 +27,13 @@ internal sealed class CameraDepthBinding : IDisposable
             min=new(Math.Min(min.X,point.X),Math.Min(min.Y,point.Y),Math.Min(min.Z,point.Z));
             max=new(Math.Max(max.X,point.X),Math.Max(max.Y,point.Y),Math.Max(max.Z,point.Z));
         }
-        bounds=new(min,max);
+        return new(min,max);
+    }
+
+    internal CameraDepthBinding(PerspectiveCamera camera,RenderGeometry geometry,MeshBounds? renderBounds=null)
+    {
+        this.camera=camera;
+        bounds=renderBounds??RenderBounds(geometry);
         baselineNear=camera.NearPlaneDistance;baselineFar=camera.FarPlaneDistance;
         camera.Changed+=OnCameraChanged;
         try { Refresh(); }

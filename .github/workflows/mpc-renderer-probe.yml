@@ -1900,6 +1900,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'V1 camera depth binding observation failed.' }
           if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_DEPTH_BINDING_PASS checkpoints=6 inside_fallback=1 clear_detach=1 reload=1 close_detach=1 reads=0 admissions=2 publications=2' }).Count -ne 1) { throw 'Missing depth binding lifecycle evidence.' }
           if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_DEPTH_BINDING_FRAME *' }).Count -ne 6) { throw 'Missing depth binding frame observations.' }
+      - name: Qualify opted-in V1 Viewer regional publication
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-v1-regional-publication.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll --v1-regional-publication-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'V1 regional publication observation failed.' }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_PUBLICATION_PASS reads=3 admissions=3 publications=2 legacy_reject=1 regional_reject=1 frames=3 clear=1' }).Count -ne 1) { throw 'Missing regional publication evidence.' }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_PUBLICATION_FRAME *' }).Count -ne 3) { throw 'Missing regional frame observations.' }
       - name: Observe real v2 Worker publication and close drain
         run: |
           $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path
