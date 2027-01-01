@@ -120,6 +120,16 @@ jobs:
             }
           }
           if (-not (Test-Path (Join-Path $evidence "regional-hidden.png") -PathType Leaf)) { throw "Missing regional hidden control." }
+      - name: Qualify independent regional GPU arithmetic readback
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "regional-gpu-arithmetic.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-gpu-arithmetic-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Regional GPU arithmetic qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_GPU_ARITHMETIC_PASS cases=11 oblique=2 seams=2 flatten=1 rounding=2 cancellation=1 depth=2' }).Count -ne 1) { throw "Missing regional GPU arithmetic evidence." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_GPU_ARITHMETIC_OBSERVED *' }).Count -ne 11) { throw "Missing regional GPU arithmetic observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing regional GPU runtime assembly observation." }
       - name: Download same-run guarded STEP mesh
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

@@ -30,6 +30,13 @@ internal static class Program
                 return 0;
             }
 
+            if (args.Length == 1 && args[0] == "--regional-gpu-arithmetic-ci")
+            {
+                int arithmeticStatus=RegionalGpuArithmeticQualification.Run();
+                if(arithmeticStatus==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_GPU_ARITHMETIC");
+                return arithmeticStatus;
+            }
+
             if (args.Length == 1 && args[0] == "--regional-ci")
             {
                 int regionalStatus = RegionalFrameQualification.Run();
