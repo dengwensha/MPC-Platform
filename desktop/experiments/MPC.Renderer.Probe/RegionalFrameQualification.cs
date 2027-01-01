@@ -26,13 +26,12 @@ internal static class RegionalFrameQualification
 {
     private const double S = 1.0 / 32;
     private static readonly string[] Regions = ["origin", "positive", "negative"];
-    private static readonly double[] Offsets = [0, 900000, -900000];
-    private static readonly Pose[] Poses =
+    private static Pose[] MakePoses(double s) =>
     [
-        new("base", new(3*S,2*S,3*S), new(-3*S,-2*S,-3*S)),
-        new("pan", new(3.5*S,2*S,3*S), new(-3*S,-2*S,-3*S)),
-        new("zoom", new(2.25*S,1.5*S,2.25*S), new(-2.25*S,-1.5*S,-2.25*S)),
-        new("orbit", new(-3*S,3*S,2*S), new(3*S,-3*S,-2*S))
+        new("base", new(3*s,2*s,3*s), new(-3*s,-2*s,-3*s)),
+        new("pan", new(3.5*s,2*s,3*s), new(-3*s,-2*s,-3*s)),
+        new("zoom", new(2.25*s,1.5*s,2.25*s), new(-2.25*s,-1.5*s,-2.25*s)),
+        new("orbit", new(-3*s,3*s,2*s), new(3*s,-3*s,-2*s))
     ];
 
     private sealed record Pose(string Name, MeshPoint Eye, MeshPoint Look);
@@ -41,9 +40,9 @@ internal static class RegionalFrameQualification
 
     // Independent analytic rectangular box: exact binary dimensions, flat
     // outward normals, separate face vertices. Offset all three axes.
-    private static MeshSnapshot Box(double offset)
+    private static MeshSnapshot Box(double offset,double s)
     {
-        const double x=S, y=S/2, z=S/4;
+        double x=s, y=s/2, z=s/4;
         var points=new List<MeshPoint>();
         var normals=new List<MeshPoint>();
         var indices=new List<int>();
@@ -70,15 +69,15 @@ internal static class RegionalFrameQualification
             new MeshProvenance("probe.flat","1",MeshNormalPolicy.Flat,MeshSurfaceDeviationPolicy.PlanarNotApplicable));
     }
 
-    private static Scene[] BuildScenes()
+    private static Scene[] BuildScenes(double s,double[] offsets)
     {
-        var source=Box(0);
+        var source=Box(0,s);
         var reference=NeutralMeshAdapter.Convert(source,out double error);
         if(error!=0) throw new InvalidOperationException("CP01_REGIONAL_REFERENCE");
-        var result=new Scene[Offsets.Length];
-        for(int i=0;i<Offsets.Length;i++)
+        var result=new Scene[offsets.Length];
+        for(int i=0;i<offsets.Length;i++)
         {
-            var mesh=i==0 ? source : Box(Offsets[i]);
+            var mesh=i==0 ? source : Box(offsets[i],s);
             if(i!=0)
             {
                 bool rejected=false;
@@ -87,7 +86,7 @@ internal static class RegionalFrameQualification
                 if(!rejected) throw new InvalidOperationException("CP01_REGIONAL_EXPECTED_LEGACY_REJECT");
             }
             var candidate=SingleRegionPositionCandidate.Create(mesh);
-            if(candidate.Plan.Regions[0].Origin!=new MeshPoint(Offsets[i],Offsets[i],Offsets[i]))
+            if(candidate.Plan.Regions[0].Origin!=new MeshPoint(offsets[i],offsets[i],offsets[i]))
                 throw new InvalidOperationException("CP01_REGIONAL_ORIGIN");
             // Origin control deliberately uses the legacy independent conversion.
             var geometry=i==0 ? reference : NeutralMeshAdapter.ConvertRegionalCandidate(candidate);
@@ -101,18 +100,33 @@ internal static class RegionalFrameQualification
         return result;
     }
 
-    internal static int Run()
+    internal static int Run() => RunCore(S,[0,900000,-900000],null);
+
+    // Qualification sizes, not model admission limits or machining tolerances.
+    internal static int RunV1(int span)
+    {
+        if(span is not (100 or 500 or 1000 or 3000 or 5000))
+            throw new InvalidOperationException("CP01_V1_UNREVIEWED_SPAN");
+        // Binary-exact offset: its residual exceeds the unchanged 10 nm
+        // world-component guard, while the centred box is exactly representable.
+        const double offset=10000+1.0/65536;
+        return RunCore(span/2.0,[0,offset,-offset],span);
+    }
+
+    private static int RunCore(double s,double[] offsets,int? v1Span)
     {
         var directory=Environment.GetEnvironmentVariable("MPC_RENDER_EVIDENCE_DIR") ??
             throw new InvalidOperationException("Missing regional evidence directory.");
+        if(v1Span.HasValue) directory=Path.Combine(directory,"regional-v1-"+v1Span.Value);
         Directory.CreateDirectory(directory);
-        var scenes=BuildScenes();
+        var poses=MakePoses(s);
+        var scenes=BuildScenes(s,offsets);
         var app=new Application();
         using var effects=new DefaultEffectsManager();
         var camera=new PerspectiveCamera
         {
             UpDirection=new Vector3D(0,0,1), FieldOfView=45,
-            NearPlaneDistance=1.0/4096, FarPlaneDistance=2
+            NearPlaneDistance=s/128, FarPlaneDistance=64*s
         };
         using var viewport=new Viewport3DX
         {
@@ -136,7 +150,7 @@ internal static class RegionalFrameQualification
         int positive=0, comparisons=0, motion=0;
         bool complete=false;
         Exception? failure=null;
-        var reference=new Mask?[Poses.Length];
+        var reference=new Mask?[poses.Length];
         var elapsed=Stopwatch.StartNew();
         var stateClock=Stopwatch.StartNew();
         const int total=12;
@@ -155,10 +169,10 @@ internal static class RegionalFrameQualification
             }
             else
             {
-                int region=state/Poses.Length, poseIndex=state%Poses.Length;
-                var pose=Poses[poseIndex];
+                int region=state/poses.Length, poseIndex=state%poses.Length;
+                var pose=poses[poseIndex];
                 var scene=scenes[region];
-                double o=Offsets[region];
+                double o=offsets[region];
                 var eye=region==0 ? pose.Eye : RegionalCameraFrame.LocalEye(scene.Candidate,
                     new(pose.Eye.X+o,pose.Eye.Y+o,pose.Eye.Z+o));
                 if(eye!=pose.Eye) throw new InvalidOperationException("CP01_REGIONAL_CAMERA_EYE");
@@ -213,11 +227,11 @@ internal static class RegionalFrameQualification
                     window.Close();
                     return;
                 }
-                int region=state/Poses.Length, poseIndex=state%Poses.Length;
+                int region=state/poses.Length, poseIndex=state%poses.Length;
                 if(!model.SceneNode.IsAttached || !model.SceneNode.IsRenderable ||
                     host.RenderStatistics?.NumTriangles!=scenes[region].Candidate.Plan.Source.TriangleCount ||
                     !ReferenceEquals(model.Geometry,scenes[region].Geometry)) return;
-                var pose=Poses[poseIndex];
+                var pose=poses[poseIndex];
                 var mask=Capture(viewport,Path.Combine(directory,$"regional-{Regions[region]}-{pose.Name}.png"));
                 if(mask.Count<mask.Blue.Length/100)
                     throw new InvalidOperationException("CP01_REGIONAL_INSUFFICIENT_PIXELS");
@@ -244,7 +258,7 @@ internal static class RegionalFrameQualification
                 positive++;
                 Console.WriteLine("CP01_REGIONAL_FRAME_OBSERVED "+JsonSerializer.Serialize(new
                 {
-                    region=Regions[region], offsetMm=Offsets[region], pose=pose.Name,
+                    region=Regions[region], offsetMm=offsets[region], pose=pose.Name, spanMm=2*s,
                     frames=Volatile.Read(ref frames), requestedFrame, mask.Width, mask.Height,
                     bluePixels=mask.Count, overlap, triangles=host.RenderStatistics?.NumTriangles,
                     driver=effects.DriverType.ToString(), featureLevel=effects.Device?.FeatureLevel.ToString()
@@ -266,6 +280,8 @@ internal static class RegionalFrameQualification
         app.Run(window);
         if(!complete || Volatile.Read(ref failure) is not null) return 1;
         Console.WriteLine("CP01_REGIONAL_FRAME_PASS positive=12 comparisons=8 motion=3 hidden=1 legacy_reject=2");
+        if(v1Span.HasValue)
+            Console.WriteLine("CP01_REGIONAL_V1_FRAME_PASS span_mm="+v1Span.Value);
         return 0;
     }
 

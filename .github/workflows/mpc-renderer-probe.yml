@@ -120,6 +120,27 @@ jobs:
             }
           }
           if (-not (Test-Path (Join-Path $evidence "regional-hidden.png") -PathType Leaf)) { throw "Missing regional hidden control." }
+      - name: Qualify V1 part spans in the existing regional viewport
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($span in @(100, 500, 1000, 3000, 5000)) {
+            $caseDir = Join-Path $evidence "regional-v1-$span"
+            New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+            $log = Join-Path $caseDir "render.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-ci $span | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "V1 regional frame qualification failed: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq "CP01_REGIONAL_V1_FRAME_PASS span_mm=$span" }).Count -ne 1) { throw "Missing V1 span evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_FRAME_PASS positive=12 comparisons=8 motion=3 hidden=1 legacy_reject=2' }).Count -ne 1) { throw "Missing V1 frame evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_FRAME_OBSERVED *' }).Count -ne 12) { throw "Missing V1 frame observations: $span" }
+            if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing V1 runtime assembly observation: $span" }
+            foreach ($region in @("origin", "positive", "negative")) {
+              foreach ($pose in @("base", "pan", "zoom", "orbit")) {
+                if (-not (Test-Path (Join-Path $caseDir "regional-$region-$pose.png") -PathType Leaf)) { throw "Missing V1 image: $span/$region/$pose" }
+              }
+            }
+            if (-not (Test-Path (Join-Path $caseDir "regional-hidden.png") -PathType Leaf)) { throw "Missing V1 hidden control: $span" }
+          }
       - name: Qualify independent regional GPU arithmetic readback
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"

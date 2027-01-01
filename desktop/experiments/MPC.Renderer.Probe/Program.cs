@@ -37,6 +37,15 @@ internal static class Program
                 return arithmeticStatus;
             }
 
+            if (args.Length > 0 && args[0] == "--regional-v1-ci")
+            {
+                if(args.Length!=2 || !int.TryParse(args[1],out int span))
+                    throw new InvalidOperationException("Select one V1 qualification span.");
+                int statusV1=RegionalFrameQualification.RunV1(span);
+                if(statusV1==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1");
+                return statusV1;
+            }
+
             if (args.Length == 1 && args[0] == "--regional-ci")
             {
                 int regionalStatus = RegionalFrameQualification.Run();
