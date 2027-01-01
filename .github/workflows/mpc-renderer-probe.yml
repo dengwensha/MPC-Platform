@@ -2070,6 +2070,27 @@ jobs:
               if (@($records | Where-Object { $_ -ceq $expected }).Count -ne 1) { throw "Missing regional Worker evidence: $expected" }
             }
           }
+          # H02B03 same reviewed sources and parent audits; isolated projection A/B.
+          $env:MPC_STEP_PROJECTION_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-step-projection'
+          foreach ($case in $regionalCases) {
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-step-projection-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $case.File $case.Negative $case.Label --step-projection-pan-ab-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "STEP projection A/B failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $log)
+            $renderBinding = if ($case.Cone) { $case.Binding } else { 'n/a' }
+            $code = if ($case.Cone) { 'MESH_UNSUPPORTED_CONICAL_SOLID' } else { 'MESH_UNSUPPORTED_CYLINDER_SOLID' }
+            $wanted = "CP01_STEP_PROJECTION_AB_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$renderBinding triangles=$($case.Triangles) frames=6 comparisons=2 hidden=1 checkpoints=8 reads=2 workers=2 audits=1 admissions=0 publications=0 cleanup=2 reject=$code"
+            if (@($records | Where-Object { $_ -ceq $wanted }).Count -ne 1 -or @($records | Where-Object { $_ -clike 'CP01_STEP_PROJECTION_AB_FRAME *' }).Count -ne 6) { throw "Missing STEP projection evidence: $($case.Label)" }
+            $audit = if ($case.Cone) { "^VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) " } else { "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) " }
+            if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw "Missing STEP projection independent audit: $($case.Label)" }
+            $images = Join-Path $env:MPC_STEP_PROJECTION_EVIDENCE_DIR $case.Label
+            foreach ($projection in @('ortho','perspective')) {
+              foreach ($pose in @('base','pan','reverse')) {
+                if (-not (Test-Path (Join-Path $images "$projection-$pose.png") -PathType Leaf)) { throw "Missing STEP projection image: $($case.Label)/$projection/$pose" }
+              }
+            }
+            if (-not (Test-Path (Join-Path $images 'hidden.png') -PathType Leaf)) { throw "Missing STEP projection hidden image: $($case.Label)" }
+          }
           # Compare additional diagnostic output on/off, never skip independent admission.
           $case = $coneCases | Where-Object { $_.Label -ceq 'cone-5-oblique' }
           $cone = (Resolve-Path $case.File).Path
@@ -2258,6 +2279,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mpc-viewer-worker-integration
-          path: ${{ runner.temp }}/viewer-worker-integration*.log
+          path: |
+            ${{ runner.temp }}/viewer-worker-integration*.log
+            ${{ runner.temp }}/viewer-worker-integration-step-projection/**
           if-no-files-found: warn
           retention-days: 30

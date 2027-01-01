@@ -43,13 +43,15 @@ internal static class IntegrationProgram
         bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
         bool autoClosePhysical = physical && args[4] == "--physical-ci";
         bool overhead = args.Length == 5 && args[4] == "--pb01-overhead-ci";
+        bool projectionAB = args.Length == 5 && args[4] == "--step-projection-pan-ab-ci";
+        if (projectionAB && label is not ("oblique-absent" or "cone-45-oblique")) return 2;
         bool regionalManual = args.Length == 5 && (args[4] is "--v1-regional-manual" or "--v1-regional-manual-ci");
         bool regionalHold = regionalManual && args[4]=="--v1-regional-manual";
         bool regional = regionalManual || (args.Length == 5 && args[4] == "--v1-regional-worker-ci");
         if (regional && label is not ("oblique-absent" or "cone-45-oblique")) return 2;
         if (overhead && label != "cone-5-oblique") return 2;
         if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
-        string? faultExecutable = args.Length == 5 && !physical && !overhead && !regional ? args[4] : null;
+        string? faultExecutable = args.Length == 5 && !physical && !overhead && !regional && !projectionAB ? args[4] : null;
         if (faultExecutable is not null && label != "oblique-absent") return 2;
         if (faultExecutable is not null)
         {
@@ -68,6 +70,12 @@ internal static class IntegrationProgram
             "cone-45-z" => 36, "cone-45-oblique" => 76, "cone-5-z" => 24, "cone-5-oblique" => 96,
             "oblique-explicit" => 1448, _ => 632
         };
+        if (projectionAB)
+        {
+            var qualification = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles, null);
+            try { return qualification.RunStepProjectionAB(); }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         var app = new global::System.Windows.Application();
         using var effects = new DefaultEffectsManager();
         using var viewport = new Viewport3DX
@@ -684,6 +692,37 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     // and automatic close through the identical path, not physical hardware.
     // CP01 S05G: real allowlisted STEP, isolated Worker, parent audit, and
     // the opt-in local-frame publication path. No product dispatch change.
+    // One real Worker read, the existing independent audit, then an isolated
+    // viewport. No Viewer publication count is implied by this diagnostic.
+    internal int RunStepProjectionAB()
+    {
+        uiThread=Environment.CurrentManagedThreadId;
+        string hash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        var read=Task.Run(()=>Read(cylinder,CancellationToken.None)).GetAwaiter().GetResult();
+        var mesh=read.Mesh??throw new InvalidOperationException("CP01_STEP_PROJECTION_AB_READ");
+        string content=lastAuditedContent??throw new InvalidOperationException("CP01_STEP_PROJECTION_AB_CONTENT");
+        string binding=lastConeBinding??"n/a";
+        int checkpoints=0;
+        void Check()
+        {
+            IntegrationProgram.Require(read.SourceFingerprint==hash && mesh.TriangleCount==expectedTriangles &&
+                (!Cone || binding!="n/a") && lastAuditedContent==content && (lastConeBinding??"n/a")==binding &&
+                calls==1 && workerStarts==1 && parentAudits==1 && cleanupCount==1 &&
+                admissionAttempts==0 && publicationCount==0 && Volatile.Read(ref concurrent)==0,"STEP_PROJECTION_IDENTITY");
+            checkpoints++;
+        }
+        Check();
+        int result=StepProjectionPanQualification.Run(read,label,Check);
+        if(result!=0) return result;
+        IntegrationProgram.Require(checkpoints==8,"STEP_PROJECTION_CHECKPOINTS");
+        var rejected=Task.Run(()=>Read(rejectedSource,CancellationToken.None)).GetAwaiter().GetResult();
+        IntegrationProgram.Require(rejected.Mesh is null && rejected.DiagnosticCode==UnsupportedCode &&
+            calls==2 && workerStarts==2 && parentAudits==1 && cleanupCount==2 &&
+            admissionAttempts==0 && publicationCount==0 && Volatile.Read(ref concurrent)==0,"STEP_PROJECTION_REJECT");
+        Console.WriteLine($"CP01_STEP_PROJECTION_AB_PASS case={label} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={binding} triangles={expectedTriangles} frames=6 comparisons=2 hidden=1 checkpoints={checkpoints} reads=2 workers=2 audits=1 admissions=0 publications=0 cleanup=2 reject={UnsupportedCode}");
+        return 0;
+    }
+
     internal async Task RunRegionalPublication(ViewerWindow window, Viewport3DX viewport, bool manual)
     {
         uiThread = Environment.CurrentManagedThreadId;
