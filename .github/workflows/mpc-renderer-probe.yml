@@ -141,6 +141,21 @@ jobs:
             }
             if (-not (Test-Path (Join-Path $caseDir "regional-hidden.png") -PathType Leaf)) { throw "Missing V1 hidden control: $span" }
           }
+      - name: Observe V1 close-surface visibility using existing Helix viewport
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($span in @(100, 5000)) {
+            $caseDir = Join-Path $evidence "regional-v1-occlusion-$span"
+            New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+            $log = Join-Path $caseDir "render.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-occlusion-ci $span | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "V1 occlusion observation failed: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq "CP01_V1_OCCLUSION_OBSERVATION_PASS span_mm=$span single=4 wide=4 near_observed=12 hidden=1" }).Count -ne 1) { throw "Missing V1 occlusion evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_V1_OCCLUSION_OBSERVED *' }).Count -ne 20) { throw "Missing V1 occlusion observations: $span" }
+            if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing V1 occlusion runtime assembly observation: $span" }
+            if (@(Get-ChildItem -Path $caseDir -Filter '*.png' -File).Count -ne 21) { throw "Missing V1 occlusion images: $span" }
+          }
       - name: Qualify independent regional GPU arithmetic readback
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"

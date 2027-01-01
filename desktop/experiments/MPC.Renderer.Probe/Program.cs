@@ -37,6 +37,15 @@ internal static class Program
                 return arithmeticStatus;
             }
 
+            if (args.Length > 0 && args[0] == "--regional-v1-occlusion-ci")
+            {
+                if(args.Length!=2 || !int.TryParse(args[1],out int occlusionSpan))
+                    throw new InvalidOperationException("Select one V1 occlusion span.");
+                int statusOcclusion=V1OcclusionQualification.Run(occlusionSpan);
+                if(statusOcclusion==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1_OCCLUSION");
+                return statusOcclusion;
+            }
+
             if (args.Length > 0 && args[0] == "--regional-v1-ci")
             {
                 if(args.Length!=2 || !int.TryParse(args[1],out int span))
