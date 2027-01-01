@@ -685,6 +685,51 @@ public sealed class ActualConeChartNumericalAuditTests
         output.WriteLine(record);
         string? dir=Environment.GetEnvironmentVariable("MPC_STEP_MESH_EVIDENCE_DIR");
         if(!string.IsNullOrWhiteSpace(dir)){Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,$"dr12-n01-stage-{sha}.txt"),record+Environment.NewLine);}
+
+        // PB01 V02: diagnostic protocol only. Do not change admission or
+        // run these repetitions from the product/Viewer path.
+        long ParentAudit()
+        {
+            long start=Stopwatch.GetTimestamp();
+            var result=Legacy.Verify(sha,bytes,mesh,ids,profile,content);
+            long ticks=Stopwatch.GetTimestamp()-start;
+            Assert.Equal(legacy.SourceSha256,result.SourceSha256);
+            Assert.Equal(legacy.ProfileSha256,result.ProfileSha256);
+            Assert.Equal(legacy.ContentSha256,result.ContentSha256);
+            Assert.Equal(legacy.BindingSha256,result.BindingSha256);
+            return ticks;
+        }
+        const int warmup=10,repeats=30;
+        var wd=new long[repeats];var wn=new long[repeats];var wz=new long[repeats];var wa=new long[repeats];
+        (long D,long N,long Z,long A) Sample(bool reverse)
+        {
+            (long Ticks,long Cells) d,n,z;
+            long a;
+            if(reverse){a=ParentAudit();z=Normal(null);n=Normal(limit);d=Deviation();}
+            else{d=Deviation();n=Normal(limit);z=Normal(null);a=ParentAudit();}
+            Assert.Equal(dw.Cells,d.Cells);Assert.Equal(nw.Cells,n.Cells);Assert.Equal(zw.Cells,z.Cells);
+            return(d.Ticks,n.Ticks,z.Ticks,a);
+        }
+        for(int i=0;i<warmup;i++)Sample(i%2!=0);
+        var gcBefore=Enumerable.Range(0,3).Select(GC.CollectionCount).ToArray();
+        for(int i=0;i<repeats;i++)
+        {
+            var sample=Sample(i%2!=0);
+            wd[i]=sample.D;wn[i]=sample.N;wz[i]=sample.Z;wa[i]=sample.A;
+        }
+        var gcAfter=Enumerable.Range(0,3).Select(GC.CollectionCount).ToArray();
+        Assert.Equal(content,StepMeshContentFingerprint.Compute(mesh));
+        static string Timing(string name,long[] samples)
+        {
+            Assert.All(samples,t=>Assert.True(t>0));
+            var sorted=samples.OrderBy(t=>t).ToArray();
+            // Integral median, rounded down; p95 is nearest rank (29 of 30).
+            long median=sorted[14]+(sorted[15]-sorted[14])/2;
+            return FormattableString.Invariant($"{name}_ticks={string.Join(",",samples)} {name}_median={median} {name}_p95={sorted[28]} {name}_max={sorted[29]}");
+        }
+        string warmed=FormattableString.Invariant($"PB01_V02_WARM_STAGE_PASS source_sha256={sha} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={legacy.BindingSha256} triangles={triangles} side={side.Length} angle_explicit={(angle?1:0)} warmup={warmup} repeats={repeats} frequency={Stopwatch.Frequency} deviation_cells={dw.Cells} normal_cells={nw.Cells} normal_null_cells={zw.Cells} runtime={Environment.Version} os={Environment.OSVersion.Version} arch={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} logical_cpu={Environment.ProcessorCount} server_gc={(System.Runtime.GCSettings.IsServerGC?1:0)} gc_latency={System.Runtime.GCSettings.LatencyMode} gc0={gcAfter[0]-gcBefore[0]} gc1={gcAfter[1]-gcBefore[1]} gc2={gcAfter[2]-gcBefore[2]} {Timing("deviation",wd)} {Timing("normal",wn)} {Timing("normal_null",wz)} {Timing("parent_audit",wa)} acceptance=UNCHANGED");
+        output.WriteLine(warmed);
+        if(!string.IsNullOrWhiteSpace(dir))File.WriteAllText(Path.Combine(dir,$"pb01-v02-stage-{sha}.txt"),warmed+Environment.NewLine);
     }
 
     [Fact]

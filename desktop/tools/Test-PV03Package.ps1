@@ -17,6 +17,9 @@ try {
         $result[0]
     }
     [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('tr-TR')
+    $native = @(& $script -ExpectedCandidate $ExpectedCandidate -VerifyNativeCapture)
+    if ($native.Count -ne 1 -or $native[0] -cne 'PV03_NATIVE_CAPTURE_PASS cases=2 stderr=2 exit_zero=1 exit_nonzero=1 viewer=1') { throw 'PV03 native capture test failed' }
+    $native[0]
     # Record the historical matcher outcome on this PowerShell runtime. The
     # owner actually observed this exact accepted filename being rejected.
     $oldRejected = 'fixtures/T003_OBLIQUE_R50.step' -notmatch '^[A-Za-z0-9_./-]+$'

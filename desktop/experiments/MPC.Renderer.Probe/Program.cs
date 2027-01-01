@@ -30,6 +30,54 @@ internal static class Program
                 return 0;
             }
 
+            if (args.Length == 1 && args[0] == "--regional-gpu-arithmetic-ci")
+            {
+                int arithmeticStatus=RegionalGpuArithmeticQualification.Run();
+                if(arithmeticStatus==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_GPU_ARITHMETIC");
+                return arithmeticStatus;
+            }
+
+            if (args.Length == 1 && args[0] == "--regional-v1-occlusion-tight-ci")
+            {
+                int tightStatus=V1OcclusionQualification.RunTight();
+                if(tightStatus==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1_OCCLUSION_TIGHT");
+                return tightStatus;
+            }
+
+            if (args.Length > 0 && args[0] == "--regional-v1-occlusion-ci")
+            {
+                if(args.Length!=2 || !int.TryParse(args[1],out int occlusionSpan))
+                    throw new InvalidOperationException("Select one V1 occlusion span.");
+                int statusOcclusion=V1OcclusionQualification.Run(occlusionSpan);
+                if(statusOcclusion==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1_OCCLUSION");
+                return statusOcclusion;
+            }
+
+            if (args.Length > 0 && args[0] == "--regional-v1-ci")
+            {
+                if(args.Length!=2 || !int.TryParse(args[1],out int span))
+                    throw new InvalidOperationException("Select one V1 qualification span.");
+                int statusV1=RegionalFrameQualification.RunV1(span);
+                if(statusV1==0) PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL_V1");
+                return statusV1;
+            }
+
+            if (args.Length == 1 && args[0] == "--orthographic-pan-ab-ci")
+            {
+                int projectionStatus = ProjectionPanQualification.Run();
+                if (projectionStatus == 0)
+                    PublishDependencyAudit.RecordLoadedAssemblies("ORTHOGRAPHIC_PAN_AB");
+                return projectionStatus;
+            }
+
+            if (args.Length == 1 && args[0] == "--regional-ci")
+            {
+                int regionalStatus = RegionalFrameQualification.Run();
+                if (regionalStatus == 0)
+                    PublishDependencyAudit.RecordLoadedAssemblies("REGIONAL");
+                return regionalStatus;
+            }
+
             bool step = Array.Exists(args, static arg => arg == "--step-ci");
             bool cube = Array.Exists(args, static arg => arg == "--ci");
             bool rotated = Array.Exists(args, static arg => arg == "--step-rotated-ci");
@@ -100,6 +148,7 @@ internal static class Program
         {
             MeshAdapterProbeAssertions.VerifyRejections();
             MeshAdapterProbeAssertions.VerifyGeneralMillimetreInput();
+            if (!step && parametric is null) RegionalRenderQualification.Run();
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {

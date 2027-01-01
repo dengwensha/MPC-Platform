@@ -99,10 +99,110 @@ jobs:
           $env:MPC_RENDER_EVIDENCE_DIR = $evidence
           dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --ci | Tee-Object -FilePath (Join-Path $evidence "render.log")
           if ($LASTEXITCODE -ne 0) { throw "Renderer frame or image control failed; inspect evidence." }
+          if (@(Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "CP01_REGIONAL_RENDER_CPU_PASS buffers=7 camera=6 negative=12").Count -ne 1) { throw "Missing or duplicate regional CPU renderer qualification." }
           if (-not (Select-String -Path (Join-Path $evidence "render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("cube.png", "empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing captured image: $name" }
           }
+      - name: Qualify actual orthographic and perspective pan A/B
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "projection-pan-ab.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --orthographic-pan-ab-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Projection pan A/B qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_PROJECTION_PAN_AB_PASS frames=12 comparisons=4 hidden=1' }).Count -ne 1) { throw "Missing projection pan comparison." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_PROJECTION_PAN_AB_FRAME *' }).Count -ne 12) { throw "Missing projection pan observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing projection runtime assembly observation." }
+          $images = Join-Path $evidence "projection-pan-ab"
+          foreach ($fixture in @("plane", "mixed")) {
+            foreach ($projection in @("ortho", "perspective")) {
+              foreach ($pose in @("base", "pan", "reverse")) {
+                if (-not (Test-Path (Join-Path $images "$fixture-$projection-$pose.png") -PathType Leaf)) { throw "Missing projection image: $fixture/$projection/$pose" }
+              }
+            }
+          }
+          if (-not (Test-Path (Join-Path $images "hidden.png") -PathType Leaf)) { throw "Missing projection hidden control." }
+      - name: Qualify actual regional frames and camera composition
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "regional-render.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Regional frame qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_FRAME_PASS positive=12 comparisons=8 motion=3 hidden=1 legacy_reject=2' }).Count -ne 1) { throw "Missing regional frame qualification evidence." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_FRAME_OBSERVED *' }).Count -ne 12) { throw "Missing regional frame observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing regional runtime assembly observation." }
+          foreach ($region in @("origin", "positive", "negative")) {
+            foreach ($pose in @("base", "pan", "zoom", "orbit")) {
+              if (-not (Test-Path (Join-Path $evidence "regional-$region-$pose.png") -PathType Leaf)) { throw "Missing regional image: $region/$pose" }
+            }
+          }
+          if (-not (Test-Path (Join-Path $evidence "regional-hidden.png") -PathType Leaf)) { throw "Missing regional hidden control." }
+      - name: Qualify V1 part spans in the existing regional viewport
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($span in @(100, 500, 1000, 3000, 5000)) {
+            $caseDir = Join-Path $evidence "regional-v1-$span"
+            New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+            $log = Join-Path $caseDir "render.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-ci $span | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "V1 regional frame qualification failed: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq "CP01_REGIONAL_V1_FRAME_PASS span_mm=$span" }).Count -ne 1) { throw "Missing V1 span evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_FRAME_PASS positive=12 comparisons=8 motion=3 hidden=1 legacy_reject=2' }).Count -ne 1) { throw "Missing V1 frame evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_FRAME_OBSERVED *' }).Count -ne 12) { throw "Missing V1 frame observations: $span" }
+            if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing V1 runtime assembly observation: $span" }
+            foreach ($region in @("origin", "positive", "negative")) {
+              foreach ($pose in @("base", "pan", "zoom", "orbit")) {
+                if (-not (Test-Path (Join-Path $caseDir "regional-$region-$pose.png") -PathType Leaf)) { throw "Missing V1 image: $span/$region/$pose" }
+              }
+            }
+            if (-not (Test-Path (Join-Path $caseDir "regional-hidden.png") -PathType Leaf)) { throw "Missing V1 hidden control: $span" }
+          }
+      - name: Observe V1 close-surface visibility using existing Helix viewport
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          foreach ($span in @(100, 5000)) {
+            $caseDir = Join-Path $evidence "regional-v1-occlusion-$span"
+            New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+            $log = Join-Path $caseDir "render.log"
+            dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-occlusion-ci $span | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "V1 occlusion observation failed: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -ceq "CP01_V1_OCCLUSION_OBSERVATION_PASS span_mm=$span single=4 wide=4 near_observed=12 hidden=1" }).Count -ne 1) { throw "Missing V1 occlusion evidence: $span" }
+            if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_V1_OCCLUSION_OBSERVED *' }).Count -ne 20) { throw "Missing V1 occlusion observations: $span" }
+            if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing V1 occlusion runtime assembly observation: $span" }
+            if (@(Get-ChildItem -Path $caseDir -Filter '*.png' -File).Count -ne 21) { throw "Missing V1 occlusion images: $span" }
+          }
+      - name: Qualify bounded clipping-plane counterfactual for V1 overview
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $caseDir = Join-Path $evidence "regional-v1-occlusion-5000-tight"
+          New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+          $log = Join-Path $caseDir "render.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-v1-occlusion-tight-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "V1 tight clipping qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_V1_OCCLUSION_TIGHT_PASS span_mm=5000 front=20 hidden=1' }).Count -ne 1) { throw "Missing tight clipping result." }
+          $observed = @(Get-Content $log | Where-Object { $_ -clike 'CP01_V1_OCCLUSION_OBSERVED *' })
+          if ($observed.Count -ne 20) { throw "Missing tight clipping observations." }
+          foreach ($line in $observed) {
+            $record = $line.Substring('CP01_V1_OCCLUSION_OBSERVED '.Length) | ConvertFrom-Json
+            if ($record.spanMm -ne 5000 -or $record.clipPolicy -cne 'FIXTURE_TIGHT' -or $record.result -cne 'FRONT_VISIBLE') { throw "Unexpected tight clipping observation." }
+          }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing tight clipping runtime observation." }
+          if (@(Get-ChildItem -Path $caseDir -Filter '*.png' -File).Count -ne 21) { throw "Missing tight clipping images." }
+      - name: Qualify independent regional GPU arithmetic readback
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "renderer-evidence"
+          $env:MPC_RENDER_EVIDENCE_DIR = $evidence
+          $log = Join-Path $evidence "regional-gpu-arithmetic.log"
+          dotnet (Join-Path $env:RUNNER_TEMP "renderer-publish/MPC.Renderer.Probe.dll") --regional-gpu-arithmetic-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Regional GPU arithmetic qualification failed." }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_GPU_ARITHMETIC_PASS cases=11 oblique=2 seams=2 flatten=1 rounding=2 cancellation=1 depth=2' }).Count -ne 1) { throw "Missing regional GPU arithmetic evidence." }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_GPU_ARITHMETIC_OBSERVED *' }).Count -ne 11) { throw "Missing regional GPU arithmetic observations." }
+          if (-not (Select-String -Path $log -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing regional GPU runtime assembly observation." }
       - name: Download same-run guarded STEP mesh
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -130,6 +230,23 @@ jobs:
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PARAMETRIC_ADAPTER_PASS positive=1 negative=7").Count -ne 1) { throw "Missing or duplicate parametric adapter evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "EXPLICIT_PARAMETRIC_ANGLE_PASS positive=2 negative=12 absent=2 rounding=2").Count -ne 1) { throw "Missing or duplicate explicit angle evidence." }
           if (@(Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "SMALL_RADIUS_NORMAL_BOUNDARY_PASS rejected=2").Count -ne 1) { throw "Missing or duplicate small-radius normal boundary evidence." }
+          $precisionRecords = @(Get-Content (Join-Path $evidence "step-render.log") | Where-Object { $_ -clike 'PB01_V06_PRECISION_PASS *' })
+          $precisionExpected = @(
+            'PB01_V06_PRECISION_PASS case=origin-unit offset_mm=0 width_q20=1048576 double_area2_q20=1048576 rounded_area2_q20=1048576 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=origin-thin offset_mm=0 width_q20=8 double_area2_q20=8 rounded_area2_q20=8 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-unit offset_mm=900000 width_q20=1048576 double_area2_q20=1048576 rounded_area2_q20=1048576 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-grid offset_mm=900000 width_q20=65536 double_area2_q20=65536 rounded_area2_q20=65536 error_q20=0 plane_deviation_q20=0 legacy=ACCEPT parametric=ACCEPT render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-thin offset_mm=900000 width_q20=8 double_area2_q20=8 rounded_area2_q20=0 error_q20=8 plane_deviation_q20=0 legacy=STEP_ADAPTER_FLOAT_WINDING parametric=STEP_ADAPTER_FLOAT_WINDING render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-overprecision offset_mm=900000 width_q20=16 double_area2_q20=16 rounded_area2_q20=0 error_q20=16 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-half-grid offset_mm=900000 width_q20=32768 double_area2_q20=32768 rounded_area2_q20=0 error_q20=32768 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=mid-subgrid offset_mm=1024 width_q20=32 double_area2_q20=32 rounded_area2_q20=0 error_q20=32 plane_deviation_q20=0 legacy=STEP_ADAPTER_PRECISION parametric=STEP_ADAPTER_PRECISION render=NOT_RUN',
+            'PB01_V06_PRECISION_PASS case=far-degenerate offset_mm=900000 width_q20=0 double_area2_q20=0 rounded_area2_q20=0 error_q20=0 plane_deviation_q20=0 legacy=MESH_DEGENERATE_TRIANGLE parametric=MESH_DEGENERATE_TRIANGLE render=NOT_RUN'
+          )
+          if ($precisionRecords.Count -ne $precisionExpected.Count) { throw 'PB01 precision case count mismatch' }
+          for ($i = 0; $i -lt $precisionExpected.Count; $i++) {
+            if ($precisionRecords[$i] -cne $precisionExpected[$i]) { throw 'PB01 precision classification mismatch' }
+          }
+          if (@(Get-Content (Join-Path $evidence "step-render.log") | Where-Object { $_ -ceq 'PB01_V06_PRECISION_SCOPE_PASS cases=9 routes=2 accepted=4 rejected=5 local_origin=NONE render=NOT_RUN' }).Count -ne 1) { throw 'PB01 precision scope evidence missing' }
           if (-not (Select-String -Path (Join-Path $evidence "step-render.log") -SimpleMatch "PUBLISH_RUNTIME_OBSERVATION" -Quiet)) { throw "Missing runtime assembly observation." }
           foreach ($name in @("step-prism.png", "step-empty.png")) {
             if (-not (Test-Path (Join-Path $evidence $name) -PathType Leaf)) { throw "Missing STEP image: $name" }
@@ -357,7 +474,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Mesh tests failed." }
             [xml]$trx = Get-Content (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") -Raw
             $c = $trx.TestRun.ResultSummary.Counters
-            if ($c.total -ne "436" -or $c.executed -ne "436" -or $c.passed -ne "436") { throw "Expected exactly 436 isolated mesh cases." }
+            if ($c.total -ne "532" -or $c.executed -ne "532" -or $c.passed -ne "532") { throw "Expected exactly 532 isolated mesh cases." }
             Copy-Item (Join-Path $env:RUNNER_TEMP "step-mesh-isolated.trx") (Join-Path $evidence "step-mesh-isolated.trx")
             foreach ($fixture in @("T002_SPHERE", "T003_CYLINDER")) {
               $report = Join-Path $evidence "${fixture}-deviation.txt"
@@ -838,6 +955,34 @@ jobs:
               Confirm-N01Timing $m @('deviation','normal','normal_null')
               Write-Host $record[0]
             }
+            # PB01 V02: validate evidence, never enforce runner wall-clock budgets.
+            $warmStages = @('deviation','normal','normal_null','parent_audit')
+            foreach ($case in $actualChartCases) {
+              $report = Join-Path $evidence "pb01-v02-stage-$($case.sha).txt"
+              if (-not (Test-Path $report -PathType Leaf)) { throw "Missing PB01 warmed fixture baseline." }
+              $record = @(Get-Content $report)
+              if ($record.Count -ne 1) { throw "Wrong PB01 record count." }
+              $side = ($case.triangles - 4) / 2
+              $explicit = if ($case.triangles -in @(76,96)) { 1 } else { 0 }
+              $pattern = "^PB01_V02_WARM_STAGE_PASS source_sha256=$($case.sha) profile_sha256=$($case.profile) content_sha256=$($case.content) binding_sha256=[0-9A-F]{64} triangles=$($case.triangles) side=$side angle_explicit=$explicit warmup=10 repeats=30 frequency=(?<frequency>[1-9][0-9]*) deviation_cells=$side normal_cells=$side normal_null_cells=$side runtime=[0-9.]+ os=[0-9.]+ arch=[A-Za-z0-9]+ logical_cpu=[1-9][0-9]* server_gc=[01] gc_latency=[A-Za-z]+ gc0=[0-9]+ gc1=[0-9]+ gc2=[0-9]+"
+              foreach ($stage in $warmStages) {
+                $pattern += " ${stage}_ticks=(?<${stage}_ticks>[0-9]+(?:,[0-9]+){29}) ${stage}_median=(?<${stage}_median>[0-9]+) ${stage}_p95=(?<${stage}_p95>[0-9]+) ${stage}_max=(?<${stage}_max>[0-9]+)"
+              }
+              $pattern += ' acceptance=UNCHANGED$'
+              $m = [regex]::Match($record[0],$pattern)
+              if (-not $m.Success) { throw "PB01 warmed identity or protocol mismatch." }
+              foreach ($stage in $warmStages) {
+                $samples = @($m.Groups[$stage + '_ticks'].Value.Split(',') | ForEach-Object { [long]$_ })
+                if ($samples.Count -ne 30 -or @($samples | Where-Object { $_ -le 0 }).Count -ne 0) { throw "Invalid PB01 samples." }
+                $sorted = @($samples | Sort-Object)
+                $median = $sorted[14] + [long][Math]::Floor(($sorted[15] - $sorted[14]) / 2)
+                if ($median -ne [long]$m.Groups[$stage + '_median'].Value -or
+                    $sorted[28] -ne [long]$m.Groups[$stage + '_p95'].Value -or
+                    $sorted[29] -ne [long]$m.Groups[$stage + '_max'].Value) { throw "PB01 timing summary mismatch." }
+              }
+              Write-Host $record[0]
+            }
+            Write-Host "PB01_V02_WARM_SCOPE_PASS sources=4 warmup=10 repeats=30 stages=4 samples=480 budget=NOT_SET"
             $scaleCases = @(
               @{h=1; chord='0.025'; segments=8; status='Certified'},
               @{h=1; chord='0.005'; segments=16; status='Certified'},
@@ -935,7 +1080,7 @@ jobs:
             if ($record -cne 'DR13_N01_B4_PASS cancelling=1 zero=1 retained_bound=1 root=Inconclusive full=Violation') { throw "Wrong B4 cancelling direction result." }
             Write-Host $record
             Write-Host "DR13_N01_PROOF_CONTRACT_PASS D1=1 B3=1 B4=1"
-            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 436/436"
+            Write-Host "STEP_MESH_TEST_ISOLATION_PASS 532/532"
           } finally { Pop-Location }
           $mesh = Join-Path $evidence "t001-step-mesh.json"
           if (-not (Test-Path $mesh -PathType Leaf)) { throw "Missing guarded STEP mesh evidence." }
@@ -1767,6 +1912,20 @@ jobs:
           if (!(Test-Path (Join-Path $faultOutput 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing geometry fault Worker' }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency lock drift' }
+      - name: Qualify opted-in V1 Viewer camera depth lifecycle
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-v1-depth-binding.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll --v1-depth-binding-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'V1 camera depth binding observation failed.' }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_DEPTH_BINDING_PASS checkpoints=6 inside_fallback=1 clear_detach=1 reload=1 close_detach=1 reads=0 admissions=2 publications=2' }).Count -ne 1) { throw 'Missing depth binding lifecycle evidence.' }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_DEPTH_BINDING_FRAME *' }).Count -ne 6) { throw 'Missing depth binding frame observations.' }
+      - name: Qualify opted-in V1 Viewer regional publication
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-v1-regional-publication.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll --v1-regional-publication-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'V1 regional publication observation failed.' }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_REGIONAL_PUBLICATION_PASS reads=3 admissions=3 publications=2 legacy_reject=1 regional_reject=1 frames=3 clear=1' }).Count -ne 1) { throw 'Missing regional publication evidence.' }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_REGIONAL_PUBLICATION_FRAME *' }).Count -ne 3) { throw 'Missing regional frame observations.' }
       - name: Observe real v2 Worker publication and close drain
         run: |
           $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path
@@ -1855,8 +2014,122 @@ jobs:
             }
             $audit = "VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) relation=$($case.Relation) faces=5"
             if (@($records | Where-Object { $_ -ceq $audit }).Count -ne 3) { throw "Missing cone parent audit: $($case.Label)" }
+            # PB01 V03: stage evidence is tied to successful parent reads, not all to publication.
+            $stagePrefix = "PB01_V03_WORKER_STAGE_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+            $stagePattern = "^$stagePrefix source_bytes=[1-9][0-9]* payload_bytes=[1-9][0-9]* worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) frequency=[1-9][0-9]* capture_ticks=[1-9][0-9]* staging_ticks=[1-9][0-9]* worker_ticks=[1-9][0-9]* reference_ticks=[1-9][0-9]* envelope_ticks=[1-9][0-9]* decode_ticks=[1-9][0-9]* audit_ticks=[1-9][0-9]* worker_mode=FRESH_PROCESS publication=NOT_ASSERTED$"
+            $stageRecords = @($records | Where-Object { $_ -clike 'PB01_V03_WORKER_STAGE_PASS *' })
+            if ($stageRecords.Count -ne 3) { throw "PB01 wrong successful read count: $($case.Label)" }
+            foreach ($stageLine in $stageRecords) {
+              $m = [regex]::Match($stageLine,$stagePattern)
+              if (-not $m.Success -or $m.Groups['worker'].Value -ceq $m.Groups['parent'].Value) { throw "PB01 bad stage record: $($case.Label)" }
+            }
+
+            $resourcePrefix = "PB01_V05_WORKER_RESOURCE_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+            $resourcePattern = "^$resourcePrefix worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) resident_peak=(?<resident>[1-9][0-9]*) job_commit_peak=(?<job>[1-9][0-9]*) process_commit_peak=(?<process>[1-9][0-9]*) resident_limit=536870912 job_commit_limit=536870912 scope=OS_TERMINAL_PEAKS$"
+            $resourceRecords = @($records | Where-Object { $_ -clike 'PB01_V05_WORKER_RESOURCE_PASS *' })
+            if ($resourceRecords.Count -ne 3) { throw 'PB01 Worker resource record count mismatch' }
+            for ($i = 0; $i -lt $resourceRecords.Count; $i++) {
+              $r = [regex]::Match($resourceRecords[$i],$resourcePattern)
+              $t = [regex]::Match($stageRecords[$i],$stagePattern)
+              if (-not $r.Success -or -not $t.Success -or $r.Groups['worker'].Value -cne $t.Groups['worker'].Value -or
+                  $r.Groups['parent'].Value -cne $t.Groups['parent'].Value -or
+                  [long]$r.Groups['resident'].Value -gt 536870912 -or [long]$r.Groups['job'].Value -gt 536870912 -or
+                  [long]$r.Groups['process'].Value -gt [long]$r.Groups['job'].Value) { throw 'PB01 Worker resource identity or limit mismatch' }
+            }
+            $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=recovery source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
+            $frameRecords = @($records | Where-Object { $_ -clike 'PB01_V03_OBSERVED_PASS *' })
+            if ($frameRecords.Count -ne 1) { throw "PB01 wrong observed recovery count: $($case.Label)" }
+            $m = [regex]::Match($frameRecords[0],$framePattern)
+            if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw "PB01 observed recovery mismatch: $($case.Label)" }
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_CONE_AUDIT_REJECT_PASS case=$($case.Label) transport_valid=1 mutated_parent_packet=1 code=CONE_AUDIT_[A-Z_]+$" }).Count -ne 1) { throw "Missing cone geometric reject: $($case.Label)" }
           }
+          # CP01 S05G opt-in regional publication; reuse the exact reviewed source/profile identities above.
+          $regionalCases = @(
+            @{ Label='oblique-absent'; File=$oblique; Negative=$unreviewed; Hash=$obliqueHash; Profile=($cases[0].Profile); Content=($cases[0].Content); Binding=($cases[0].Binding); Triangles=632; Cone=$false },
+            @{ Label='cone-45-oblique'; File=(Resolve-Path $coneCases[1].File).Path; Negative=(Join-Path $env:RUNNER_TEMP 'viewer-cone-45-oblique-unreviewed.step'); Hash=$coneCases[1].Hash; Profile=$coneCases[1].Profile; Content=$coneCases[1].Content; Binding=$coneCases[1].Binding; Triangles=76; Cone=$true }
+          )
+          foreach ($case in $regionalCases) {
+            $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-regional-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $case.File $case.Negative $case.Label --v1-regional-worker-ci | Tee-Object -FilePath $caseLog
+            if ($LASTEXITCODE -ne 0) { throw "Regional real Worker observation failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $caseLog)
+            $renderBinding = if ($case.Cone) { $case.Binding } else { 'n/a' }
+            $code = if ($case.Cone) { 'MESH_UNSUPPORTED_CONICAL_SOLID' } else { 'MESH_UNSUPPORTED_CYLINDER_SOLID' }
+            $prefix = "CP01_REGIONAL_WORKER_FRAME_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$renderBinding triangles=$($case.Triangles)"
+            $matched = @($records | Where-Object { $_ -cmatch "^$prefix max_component_mm=[0-9.Ee+-]+ checkpoints=6 reads=1 workers=1 audits=1 admissions=1 publications=1$" })
+            if ($matched.Count -ne 1) { throw 'Missing regional real frame evidence' }
+            if (!$case.Cone) {
+              $audit = "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) "
+              if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw 'Missing regional cylinder independent audit' }
+            } else {
+              $audit = "^VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) "
+              if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw 'Missing regional cone independent audit' }
+            }
+            foreach ($expected in @("CP01_REGIONAL_WORKER_REJECT_PASS case=$($case.Label) code=$code visible=0 publications=1",
+              "CP01_REGIONAL_WORKER_PASS case=$($case.Label) reads=2 workers=2 audits=1 admissions=1 publications=1 cleanup=2 outstanding=0")) {
+              if (@($records | Where-Object { $_ -ceq $expected }).Count -ne 1) { throw "Missing regional Worker evidence: $expected" }
+            }
+          }
+          # H02B03 same reviewed sources and parent audits; isolated projection A/B.
+          $env:MPC_STEP_PROJECTION_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-step-projection'
+          foreach ($case in $regionalCases) {
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-step-projection-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $case.File $case.Negative $case.Label --step-projection-pan-ab-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw "STEP projection A/B failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $log)
+            $renderBinding = if ($case.Cone) { $case.Binding } else { 'n/a' }
+            $code = if ($case.Cone) { 'MESH_UNSUPPORTED_CONICAL_SOLID' } else { 'MESH_UNSUPPORTED_CYLINDER_SOLID' }
+            $wanted = "CP01_STEP_PROJECTION_AB_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$renderBinding triangles=$($case.Triangles) frames=6 comparisons=2 hidden=1 checkpoints=8 reads=2 workers=2 audits=1 admissions=0 publications=0 cleanup=2 reject=$code"
+            if (@($records | Where-Object { $_ -ceq $wanted }).Count -ne 1 -or @($records | Where-Object { $_ -clike 'CP01_STEP_PROJECTION_AB_FRAME *' }).Count -ne 6) { throw "Missing STEP projection evidence: $($case.Label)" }
+            $audit = if ($case.Cone) { "^VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) " } else { "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) " }
+            if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw "Missing STEP projection independent audit: $($case.Label)" }
+            $images = Join-Path $env:MPC_STEP_PROJECTION_EVIDENCE_DIR $case.Label
+            foreach ($projection in @('ortho','perspective')) {
+              foreach ($pose in @('base','pan','reverse')) {
+                if (-not (Test-Path (Join-Path $images "$projection-$pose.png") -PathType Leaf)) { throw "Missing STEP projection image: $($case.Label)/$projection/$pose" }
+              }
+            }
+            if (-not (Test-Path (Join-Path $images 'hidden.png') -PathType Leaf)) { throw "Missing STEP projection hidden image: $($case.Label)" }
+          }
+          # Compare additional diagnostic output on/off, never skip independent admission.
+          $case = $coneCases | Where-Object { $_.Label -ceq 'cone-5-oblique' }
+          $cone = (Resolve-Path $case.File).Path
+          $negative = Join-Path $env:RUNNER_TEMP "viewer-$($case.Label)-unreviewed.step"
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pb01-overhead.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $cone $negative $case.Label --pb01-overhead-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'PB01 comparison runtime failed' }
+          $records = @(Get-Content -LiteralPath $log)
+          $audit = "VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) relation=$($case.Relation) faces=5"
+          if (@($records | Where-Object { $_ -ceq $audit }).Count -ne 24) { throw 'PB01 missing mandatory audits in paired experiment' }
+          $prefix = "case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles)"
+          foreach ($tag in @('PB01_V03_WORKER_STAGE_PASS','PB01_V05_WORKER_RESOURCE_PASS')) {
+            $all = @($records | Where-Object { $_ -clike "$tag *" })
+            if ($all.Count -ne 12 -or @($all | Where-Object { $_ -clike "$tag $prefix *" }).Count -ne 12) { throw 'PB01 diagnostic mode evidence mismatch' }
+          }
+          $pairs = @($records | Where-Object { $_ -clike 'PB01_V07_OVERHEAD_PAIR_PASS *' })
+          if ($pairs.Count -ne 12 -or @($records | Where-Object { $_ -ceq 'PB01_V07_OVERHEAD_SCOPE_PASS warmup_pairs=2 measured_pairs=10 loads=24 mandatory_audits=24 publications=24 cleanup=24 outstanding=0 budget=NOT_SET' }).Count -ne 1) { throw 'PB01 pair count or close mismatch' }
+          $loadDeltas = @()
+          $observedDeltas = @()
+          $frequencies = @()
+          for ($i=0; $i -lt 12; $i++) {
+            $phase = if ($i -lt 2) { 'warmup' } else { 'measured' }
+            $number = if ($i -lt 2) { $i+1 } else { $i-1 }
+            $order = if ($i%2 -eq 0) { 'OFF_ON' } else { 'ON_OFF' }
+            $pattern = "^PB01_V07_OVERHEAD_PAIR_PASS case=$($case.Label) phase=$phase pair=$number order=$order source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) frequency=(?<frequency>[1-9][0-9]*) off_load_ticks=(?<fl>[1-9][0-9]*) on_load_ticks=(?<nl>[1-9][0-9]*) off_observed_ticks=(?<fo>[1-9][0-9]*) on_observed_ticks=(?<no>[1-9][0-9]*) mandatory_audits=2 publications=2 worker_mode=FRESH_PROCESS$"
+            $m = [regex]::Match($pairs[$i],$pattern)
+            if (-not $m.Success) { throw 'PB01 pair identity/order mismatch' }
+            $fl=[long]$m.Groups['fl'].Value; $nl=[long]$m.Groups['nl'].Value
+            $fo=[long]$m.Groups['fo'].Value; $no=[long]$m.Groups['no'].Value
+            if ($fo -lt $fl -or $no -lt $nl) { throw 'PB01 pair observed clock invalid' }
+            $frequencies += [long]$m.Groups['frequency'].Value
+            if ($phase -ceq 'measured') { $loadDeltas += ($nl-$fl); $observedDeltas += ($no-$fo) }
+          }
+          if (@($frequencies | Sort-Object -Unique).Count -ne 1 -or $loadDeltas.Count -ne 10 -or $observedDeltas.Count -ne 10) { throw 'PB01 sample clock mismatch' }
+          $sortedLoad = @($loadDeltas | Sort-Object)
+          $sortedObserved = @($observedDeltas | Sort-Object)
+          $loadMedian = ($sortedLoad[4] + $sortedLoad[5])/2
+          $observedMedian = ($sortedObserved[4] + $sortedObserved[5])/2
+          "PB01_V07_OVERHEAD_SUMMARY frequency=$($frequencies[0]) load_delta_ticks=$($loadDeltas -join ',') load_median_ticks=$loadMedian load_max_ticks=$($sortedLoad[9]) observed_delta_ticks=$($observedDeltas -join ',') observed_median_ticks=$observedMedian observed_max_ticks=$($sortedObserved[9]) budget=NOT_SET" | Tee-Object -FilePath $log -Append
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed' }
           if (git status --porcelain) { throw 'Integration changed worktree' }
@@ -1893,6 +2166,70 @@ jobs:
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_PV03_FRAME_PASS case=$($case.Label) triangles=$($case.Triangles) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a)$" }).Count -ne 1 -or
                 $records -notcontains "VIEWER_PV03_CLOSE_PASS case=$($case.Label) calls=1 cleanup=1 outstanding=0") { throw 'PV03 manual entry evidence missing' }
             if (@($records | Where-Object { $_ -ceq 'VIEWER_PV03_CAMERA_FORCE_PASS inertia=0 infinite_spin=0 orbit=1 pan_translation=1 pan_orientation_unchanged=1 zoom=1 samples=6' }).Count -ne 1) { throw 'PV03 camera force evidence missing' }
+            if ($case.Label -clike 'cone-*') {
+              $stageRecords = @($records | Where-Object { $_ -clike 'PB01_V03_WORKER_STAGE_PASS *' })
+              $frameRecords = @($records | Where-Object { $_ -clike 'PB01_V03_OBSERVED_PASS *' })
+              if ($stageRecords.Count -ne 1 -or $frameRecords.Count -ne 1) { throw 'PB01 packaged stage/frame evidence missing' }
+              $stagePattern = "^PB01_V03_WORKER_STAGE_PASS case=$($case.Label) source=$hash profile_sha256=(?<profile>[0-9A-F]{64}) content_sha256=$($case.Content) binding_sha256=(?<binding>[0-9A-F]{64}) triangles=$($case.Triangles) source_bytes=[1-9][0-9]* payload_bytes=[1-9][0-9]* worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) frequency=[1-9][0-9]* capture_ticks=[1-9][0-9]* staging_ticks=[1-9][0-9]* worker_ticks=[1-9][0-9]* reference_ticks=[1-9][0-9]* envelope_ticks=[1-9][0-9]* decode_ticks=[1-9][0-9]* audit_ticks=[1-9][0-9]* worker_mode=FRESH_PROCESS publication=NOT_ASSERTED$"
+              $m = [regex]::Match($stageRecords[0],$stagePattern)
+              if (-not $m.Success -or $m.Groups['worker'].Value -ceq $m.Groups['parent'].Value) { throw 'PB01 packaged stage mismatch' }
+              $profile = $m.Groups['profile'].Value
+              $binding = $m.Groups['binding'].Value
+              $framePattern = "^PB01_V03_OBSERVED_PASS case=$($case.Label) phase=physical_entry source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) frequency=[1-9][0-9]* load_ticks=(?<load>[1-9][0-9]*) observed_ticks=(?<seen>[1-9][0-9]*) observation=POLL_RENDER_STATS$"
+              $m = [regex]::Match($frameRecords[0],$framePattern)
+              if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw 'PB01 packaged frame mismatch' }
+              $cameraPattern = "^PB01_V04_CAMERA_ISOLATION_PASS case=$($case.Label) source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles) reads_before=1 reads_after=1 workers_before=1 workers_after=1 audits_before=1 audits_after=1 admissions_before=1 admissions_after=1 publications_before=1 publications_after=1 checkpoints=6 idle_ms=300 geometry_same=1 outstanding=0 scope=FORCE_CI$"
+              $cameraRecords = @($records | Where-Object { $_ -clike 'PB01_V04_CAMERA_ISOLATION_PASS *' })
+              if ($cameraRecords.Count -ne 1 -or $cameraRecords[0] -cnotmatch $cameraPattern) { throw 'PB01 camera isolation failed or evidence missing' }
+
+              $resourcePrefix = "PB01_V05_WORKER_RESOURCE_PASS case=$($case.Label) source=$hash profile_sha256=$profile content_sha256=$($case.Content) binding_sha256=$binding triangles=$($case.Triangles)"
+              $resourcePattern = "^$resourcePrefix worker_pid=(?<worker>[1-9][0-9]*) parent_pid=(?<parent>[1-9][0-9]*) resident_peak=(?<resident>[1-9][0-9]*) job_commit_peak=(?<job>[1-9][0-9]*) process_commit_peak=(?<process>[1-9][0-9]*) resident_limit=536870912 job_commit_limit=536870912 scope=OS_TERMINAL_PEAKS$"
+              $resourceRecords = @($records | Where-Object { $_ -clike 'PB01_V05_WORKER_RESOURCE_PASS *' })
+              if ($resourceRecords.Count -ne 1) { throw 'PB01 Worker resource record count mismatch' }
+              for ($i = 0; $i -lt $resourceRecords.Count; $i++) {
+                $r = [regex]::Match($resourceRecords[$i],$resourcePattern)
+                $t = [regex]::Match($stageRecords[$i],$stagePattern)
+                if (-not $r.Success -or -not $t.Success -or $r.Groups['worker'].Value -cne $t.Groups['worker'].Value -or
+                    $r.Groups['parent'].Value -cne $t.Groups['parent'].Value -or
+                    [long]$r.Groups['resident'].Value -gt 536870912 -or [long]$r.Groups['job'].Value -gt 536870912 -or
+                    [long]$r.Groups['process'].Value -gt [long]$r.Groups['job'].Value) { throw 'PB01 Worker resource identity or limit mismatch' }
+              }
+              $parentPid = $r.Groups['parent'].Value
+              $parentRecords = @($records | Where-Object { $_ -clike 'PB01_V05_PARENT_RESOURCE_PASS *' })
+              $phases = @('before_load','after_frame','after_camera','after_close')
+              if ($parentRecords.Count -ne $phases.Count) { throw 'PB01 parent sample count mismatch' }
+              for ($i = 0; $i -lt $phases.Count; $i++) {
+                $contentId = if ($i -eq 0) { 'n/a' } else { $case.Content }
+                $bindingId = if ($i -eq 0) { 'n/a' } else { $binding }
+                $parentPattern = "^PB01_V05_PARENT_RESOURCE_PASS case=$($case.Label) phase=$($phases[$i]) source=$hash profile_sha256=$profile content_sha256=$contentId binding_sha256=$bindingId parent_pid=$parentPid managed=[1-9][0-9]* private=[1-9][0-9]* working_set=[1-9][0-9]* handles=[1-9][0-9]* gpu_bytes=UNAVAILABLE scope=POINT_SAMPLE$"
+                if ($parentRecords[$i] -cnotmatch $parentPattern) { throw 'PB01 parent resource sample mismatch' }
+              }
+              $boundary = @($records | Where-Object { $_ -clike 'PB01_V05_BOUNDARY_PASS *' })
+              $memory = @($records | Where-Object { $_ -ceq 'MESH_WORKER_MEMORY_POLICY_PASS cases=9 positive=2 negative=7' })
+              if ($case.Label -ceq 'cone-45-z') {
+                $wanted = 'PB01_V05_BOUNDARY_PASS source_cap=1048576 payload_cap=16777728 normal_positions=4096 normal_triangles=8192 dense_positions=65536 dense_triangles=131072 worker_resident_cap=536870912 worker_job_commit_cap=536870912 source_cases=2 payload_cases=4 mesh_cases=8 memory_cases=9 scope=CONTRACT_ONLY'
+                if ($boundary.Count -ne 1 -or $boundary[0] -cne $wanted -or $memory.Count -ne 1) { throw 'PB01 resource boundary evidence missing' }
+              } elseif ($boundary.Count -ne 0 -or $memory.Count -ne 0) { throw 'PB01 unexpected repeated boundary test' }
+            }
+          }
+          # Exercise the exact packaged CP01 manual positive paths with automatic close in CI.
+          $regionalPlaneLog = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-pv03-regional-plane-manual.log'
+          dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') --v1-regional-plane-manual-ci | Tee-Object -FilePath $regionalPlaneLog
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged regional plane manual entry failed' }
+          $records = @(Get-Content -LiteralPath $regionalPlaneLog)
+          if ($records -notcontains 'CP01_REGIONAL_PLANE_MANUAL_READY span=5000 owner_visual_review=REQUIRED' -or
+              $records -notcontains 'CP01_REGIONAL_PLANE_MANUAL_CLOSE_PASS reads=1 admissions=1 publications=1 outstanding=0') { throw 'Missing packaged regional plane evidence' }
+          foreach ($case in @($cases | Where-Object { $_.Label -cin @('oblique-absent','cone-45-oblique') })) {
+            $target = Join-Path (Join-Path $package 'fixtures') (Split-Path -Leaf $case.File)
+            $negative = Join-Path $env:RUNNER_TEMP "pv03-$($case.Label)-unreviewed.step"
+            $log = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-pv03-regional-$($case.Label)-manual.log"
+            dotnet (Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll') (Join-Path $package 'worker/MPC.Mesh.Worker.Probe.exe') $target $negative $case.Label --v1-regional-manual-ci | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged regional Worker manual entry failed' }
+            $records = @(Get-Content -LiteralPath $log)
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            if (@($records | Where-Object { $_ -cmatch "^CP01_REGIONAL_WORKER_FRAME_PASS case=$($case.Label) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a) triangles=$($case.Triangles) max_component_mm=[0-9.Ee+-]+ checkpoints=6 reads=1 workers=1 audits=1 admissions=1 publications=1$" }).Count -ne 1 -or
+                $records -notcontains "CP01_REGIONAL_MANUAL_READY case=$($case.Label) owner_visual_review=REQUIRED" -or
+                $records -notcontains "CP01_REGIONAL_MANUAL_CLOSE_PASS case=$($case.Label) reads=1 workers=1 audits=1 admissions=1 publications=1 cleanup=1 outstanding=0") { throw 'Missing packaged regional Worker evidence' }
           }
           $scriptTokens = $null
           $scriptErrors = $null
@@ -1905,6 +2242,7 @@ jobs:
           In PowerShell from that folder execute:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-PV03.ps1 -ExpectedCandidate <exact PR head SHA>
           The process-scoped execution-policy option does not alter system policy. Only use after validating trusted package origin.
+          For CP01 coordinate precision only, append -Regional to the command. That option tests the synthetic 5000 mm plane and two reviewed STEP fixtures in the opt-in regional path; it does not replace the default baseline run.
           Each automatic run verifies hardware mode; each manual run opens one fixture and waits for you to close the window.
           Save a screenshot for each case in the printed evidence folder. Check orbit/pan/zoom, visible shape and no unexpected clipping.
           Record visual PASS/FAIL per fixture, driver, GPU and any error. If multiple GPUs, note active device in Task Manager.
@@ -1926,7 +2264,8 @@ jobs:
           $cultureLines = @(Get-Content -LiteralPath $cultureLog)
           if (@($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_VERIFY_PASS *' }).Count -ne 2 -or
               @($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_REJECTION_PASS *' }).Count -ne 7 -or
-              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127') { throw 'PV03 culture evidence missing' }
+              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127' -or
+              @($cultureLines | Where-Object { $_ -ceq 'PV03_NATIVE_CAPTURE_PASS cases=2 stderr=2 exit_zero=1 exit_nonzero=1 viewer=1' }).Count -ne 1) { throw 'PV03 culture evidence missing' }
           "PV03_PACKAGE_READY fixtures=5 files=$($files.Count) checkout=$checkout"
       - name: Upload internal PV03 hardware package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1940,6 +2279,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mpc-viewer-worker-integration
-          path: ${{ runner.temp }}/viewer-worker-integration*.log
+          path: |
+            ${{ runner.temp }}/viewer-worker-integration*.log
+            ${{ runner.temp }}/viewer-worker-integration-step-projection/**
           if-no-files-found: warn
           retention-days: 30
