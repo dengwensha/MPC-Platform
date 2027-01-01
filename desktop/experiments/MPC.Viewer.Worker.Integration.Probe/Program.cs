@@ -42,9 +42,11 @@ internal static class IntegrationProgram
         bool physical = args.Length == 5 && (args[4] is "--physical" or "--physical-ci");
         bool autoClosePhysical = physical && args[4] == "--physical-ci";
         bool overhead = args.Length == 5 && args[4] == "--pb01-overhead-ci";
+        bool regional = args.Length == 5 && args[4] == "--v1-regional-worker-ci";
+        if (regional && label is not ("oblique-absent" or "cone-45-oblique")) return 2;
         if (overhead && label != "cone-5-oblique") return 2;
         if (physical && (label is "legacy" or "oblique-explicit" or "oblique-below")) return 2;
-        string? faultExecutable = args.Length == 5 && !physical && !overhead ? args[4] : null;
+        string? faultExecutable = args.Length == 5 && !physical && !overhead && !regional ? args[4] : null;
         if (faultExecutable is not null && label != "oblique-absent") return 2;
         if (faultExecutable is not null)
         {
@@ -79,7 +81,8 @@ internal static class IntegrationProgram
             ShowViewCube = false, ShowCoordinateSystem = false, ShowTriangleCountInfo = true
         };
         var probe = new WorkerPublicationSmoke(args[0], args[1], args[2], label, profile, expectedTriangles, faultExecutable);
-        var window = ViewerWindow.WithWorkerReader(viewport, probe.Read, probe.MarkAdmission, probe.MarkPublication);
+        var window = ViewerWindow.WithWorkerReader(viewport, probe.Read, probe.MarkAdmission, probe.MarkPublication,
+            probeCameraDepth: regional, probeRegionalFrame: regional);
         bool completed = false, closed = false, failed = false;
         window.Closed += (_, _) => closed = true;
         viewport.RenderExceptionOccurred += (_, e) =>
@@ -102,7 +105,9 @@ internal static class IntegrationProgram
                     viewport.RenderHost?.RenderStatistics?.NumTriangles == 0);
                 window.ViewModel.UpdateState(ViewerState.Ready);
                 Console.WriteLine($"VIEWER_V2_ENV driver={effects.DriverType} runtime={Environment.Version} process64={Environment.Is64BitProcess} logical_processors={Environment.ProcessorCount}");
-                if (overhead)
+                if (regional)
+                    await probe.RunRegionalPublication(window, viewport);
+                else if (overhead)
                     await probe.RunDiagnosticOverhead(window, viewport);
                 else if (physical)
                 {
@@ -131,6 +136,11 @@ internal static class IntegrationProgram
         };
         app.Run(window);
         if (!completed || failed || !closed) return 1;
+        if (regional)
+        {
+            probe.VerifyRegionalClosed(window);
+            return 0;
+        }
         if (overhead)
         {
             probe.VerifyOverheadClosed(window);
@@ -313,6 +323,8 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     private int uiThread, closePid;
     private int workerStarts, parentAudits, admissionAttempts, publicationCount;
     private bool stageDiagnostics = true;
+    private bool regionalQualification;
+    private ViewerLoadResult? regionalRead;
     private long StageStart() => stageDiagnostics ? Stopwatch.GetTimestamp() : 0;
     private long StageElapsed(long start) => stageDiagnostics ? Stopwatch.GetTimestamp() - start : 0;
     internal void MarkAdmission() => Interlocked.Increment(ref admissionAttempts);
@@ -338,6 +350,7 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
             bool closing = Interlocked.Exchange(ref closeNext, 0) == 1;
             bool geometryFault = Interlocked.Exchange(ref geometryFaultNext, 0) == 1;
             var result = RunWorker(path, token, corrupt, closing, geometryFault);
+            if (regionalQualification) regionalRead = result;
             if (hold is not null)
             {
                 IntegrationProgram.Require(result.Mesh is not null, "HELD_RESULT");
@@ -547,6 +560,111 @@ internal sealed class WorkerPublicationSmoke(string executable, string cylinder,
     // Same real Worker reader, audit and publication gate; leave the window
     // open for owner orbit/pan/zoom and screenshots. CI exercises initial frame
     // and automatic close through the identical path, not physical hardware.
+    // CP01 S05G: real allowlisted STEP, isolated Worker, parent audit, and
+    // the opt-in local-frame publication path. No product dispatch change.
+    internal async Task RunRegionalPublication(ViewerWindow window, Viewport3DX viewport)
+    {
+        uiThread = Environment.CurrentManagedThreadId;
+        regionalQualification = true;
+        string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cylinder)));
+        int frames = 0;
+        viewport.OnRendered += (_, _) => Interlocked.Increment(ref frames);
+        await window.LoadStepAsync(cylinder);
+        var source = regionalRead?.Mesh ?? throw new InvalidOperationException("CP01_REAL_SOURCE");
+        var candidate = window.PublishedRegionalCandidate ?? throw new InvalidOperationException("CP01_REAL_CANDIDATE");
+        var model = viewport.Items.OfType<MeshGeometryModel3D>().Single();
+        var geometry = model.Geometry as HelixToolkit.SharpDX.MeshGeometry3D ??
+            throw new InvalidOperationException("CP01_REAL_GEOMETRY");
+        var positions = geometry.Positions ?? throw new InvalidOperationException("CP01_REAL_POSITIONS");
+        var normals = geometry.Normals ?? throw new InvalidOperationException("CP01_REAL_NORMALS");
+        var indices = geometry.Indices ?? throw new InvalidOperationException("CP01_REAL_INDICES");
+        var camera = viewport.Camera as PerspectiveCamera ?? throw new InvalidOperationException("CP01_REAL_CAMERA");
+        IntegrationProgram.Require(ReferenceEquals(candidate.Plan.Source, source) &&
+            regionalRead?.SourceFingerprint == hash && window.LastSourceFingerprint == hash &&
+            candidate.Plan.Regions.Count == 1 && source.TriangleCount == expectedTriangles &&
+            candidate.Plan.Regions[0].TriangleOrdinals.SequenceEqual(Enumerable.Range(0, expectedTriangles)) &&
+            source.FaceIndices.Count == expectedTriangles && indices.SequenceEqual(source.TriangleIndices) &&
+            positions.Count == source.Positions.Count && normals.Count == source.Normals.Count &&
+            lastAuditedContent is not null && (!Cone || lastConeBinding is not null), "CP01_REAL_IDENTITY");
+        var origin = candidate.Plan.Regions[0].Origin;
+        double maxError = 0;
+        for (int i = 0; i < positions.Count; i++)
+        {
+            var p = source.Positions[i];
+            var local = positions[i];
+            var n = source.Normals[i];
+            var normal = normals[i];
+            // Check actual render buffers against the original source in double,
+            // never compare only to the float candidate produced by the converter.
+            double error = Math.Max(Math.Abs((p.X-origin.X)-local.X),
+                Math.Max(Math.Abs((p.Y-origin.Y)-local.Y), Math.Abs((p.Z-origin.Z)-local.Z)));
+            IntegrationProgram.Require(double.IsFinite(error) && error <= 1e-5 &&
+                normal.X == (float)n.X && normal.Y == (float)n.Y && normal.Z == (float)n.Z,
+                "CP01_REAL_BUFFERS");
+            maxError = Math.Max(maxError, error);
+        }
+        string content = lastAuditedContent ?? throw new InvalidOperationException("CP01_REAL_CONTENT");
+        string binding = lastConeBinding ?? "n/a";
+        async Task ObserveFrame()
+        {
+            int before = Volatile.Read(ref frames);
+            await IntegrationProgram.WaitUntil(() =>
+            {
+                viewport.RenderHost?.InvalidateRender();
+                return Volatile.Read(ref frames) >= before + 2 &&
+                    viewport.RenderHost?.RenderStatistics?.NumTriangles == expectedTriangles && window.IsMeshRenderable;
+            });
+        }
+        int checkpoints = 0;
+        void Check()
+        {
+            IntegrationProgram.Require(calls == 1 && workerStarts == 1 && parentAudits == 1 &&
+                admissionAttempts == 1 && publicationCount == 1 && cleanupCount == 1 &&
+                window.OutstandingLoads == 0 && Volatile.Read(ref concurrent) == 0 &&
+                ReferenceEquals(candidate, window.PublishedRegionalCandidate) &&
+                ReferenceEquals(geometry, model.Geometry) && window.LastSourceFingerprint == hash &&
+                content == lastAuditedContent && binding == (lastConeBinding ?? "n/a") &&
+                window.ViewModel.State == ViewerState.PreviewVisible && window.IsMeshVisible &&
+                window.IsMeshRenderable && window.LastDiagnosticCode is null, "CP01_REAL_CAMERA_IDENTITY");
+            checkpoints++;
+        }
+        await ObserveFrame();
+        var direction = camera.LookDirection;
+        direction.Normalize();
+        foreach (var point in positions)
+        {
+            double depth = Vector3D.DotProduct(new Vector3D(point.X-camera.Position.X,
+                point.Y-camera.Position.Y, point.Z-camera.Position.Z), direction);
+            IntegrationProgram.Require(camera.NearPlaneDistance < depth && depth < camera.FarPlaneDistance,
+                "CP01_REAL_FIT_DEPTH");
+        }
+        Check();
+        await IntegrationProgram.VerifyCameraForces(viewport, Check);
+        await ObserveFrame();
+        Check();
+        IntegrationProgram.Require(checkpoints == 6, "CP01_REAL_CHECKPOINTS");
+        Console.WriteLine(FormattableString.Invariant($"CP01_REGIONAL_WORKER_FRAME_PASS case={label} source={hash} profile_sha256={profile.ProfileSha256} content_sha256={content} binding_sha256={binding} triangles={expectedTriangles} max_component_mm={maxError:R} checkpoints={checkpoints} reads=1 workers=1 audits=1 admissions=1 publications=1"));
+        // A hash-unreviewed STEP must still be refused without reaching the adapter.
+        await window.LoadStepAsync(rejectedSource);
+        IntegrationProgram.Require(window.ViewModel.State == ViewerState.LoadFailed &&
+            window.LastDiagnosticCode == UnsupportedCode && !window.IsMeshVisible &&
+            window.PublishedRegionalCandidate is null && model.Geometry is null &&
+            window.LastSourceFingerprint is null && regionalRead?.Mesh is null &&
+            calls == 2 && workerStarts == 2 && parentAudits == 1 &&
+            admissionAttempts == 1 && publicationCount == 1 && cleanupCount == 2,
+            "CP01_REAL_UNREVIEWED");
+        Console.WriteLine($"CP01_REGIONAL_WORKER_REJECT_PASS case={label} code={UnsupportedCode} visible=0 publications=1");
+    }
+
+    internal void VerifyRegionalClosed(ViewerWindow window)
+    {
+        IntegrationProgram.Require(window.IsClosing && window.OutstandingLoads == 0 &&
+            window.PublishedRegionalCandidate is null && Volatile.Read(ref concurrent) == 0 &&
+            calls == 2 && workerStarts == 2 && parentAudits == 1 &&
+            admissionAttempts == 1 && publicationCount == 1 && cleanupCount == 2, "CP01_REAL_CLOSE");
+        Console.WriteLine($"CP01_REGIONAL_WORKER_PASS case={label} reads=2 workers=2 audits=1 admissions=1 publications=1 cleanup=2 outstanding=0");
+    }
+
     internal async Task RunPhysical(ViewerWindow window, Func<int?> triangles)
     {
         uiThread = Environment.CurrentManagedThreadId;

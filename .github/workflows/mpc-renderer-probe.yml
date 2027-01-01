@@ -2024,6 +2024,33 @@ jobs:
             if (-not $m.Success -or [long]$m.Groups['seen'].Value -lt [long]$m.Groups['load'].Value) { throw "PB01 observed recovery mismatch: $($case.Label)" }
             if (@($records | Where-Object { $_ -cmatch "^VIEWER_CONE_AUDIT_REJECT_PASS case=$($case.Label) transport_valid=1 mutated_parent_packet=1 code=CONE_AUDIT_[A-Z_]+$" }).Count -ne 1) { throw "Missing cone geometric reject: $($case.Label)" }
           }
+          # CP01 S05G opt-in regional publication; reuse the exact reviewed source/profile identities above.
+          $regionalCases = @(
+            @{ Label='oblique-absent'; File=$oblique; Negative=$unreviewed; Hash=$obliqueHash; Profile=($cases[0].Profile); Content=($cases[0].Content); Binding=($cases[0].Binding); Triangles=632; Cone=$false },
+            @{ Label='cone-45-oblique'; File=(Resolve-Path $coneCases[1].File).Path; Negative=(Join-Path $env:RUNNER_TEMP 'viewer-cone-45-oblique-unreviewed.step'); Hash=$coneCases[1].Hash; Profile=$coneCases[1].Profile; Content=$coneCases[1].Content; Binding=$coneCases[1].Binding; Triangles=76; Cone=$true }
+          )
+          foreach ($case in $regionalCases) {
+            $caseLog = Join-Path $env:RUNNER_TEMP "viewer-worker-integration-regional-$($case.Label).log"
+            dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll $worker $case.File $case.Negative $case.Label --v1-regional-worker-ci | Tee-Object -FilePath $caseLog
+            if ($LASTEXITCODE -ne 0) { throw "Regional real Worker observation failed: $($case.Label)" }
+            $records = @(Get-Content -LiteralPath $caseLog)
+            $renderBinding = if ($case.Cone) { $case.Binding } else { 'n/a' }
+            $code = if ($case.Cone) { 'MESH_UNSUPPORTED_CONICAL_SOLID' } else { 'MESH_UNSUPPORTED_CYLINDER_SOLID' }
+            $prefix = "CP01_REGIONAL_WORKER_FRAME_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$renderBinding triangles=$($case.Triangles)"
+            $matched = @($records | Where-Object { $_ -cmatch "^$prefix max_component_mm=[0-9.Ee+-]+ checkpoints=6 reads=1 workers=1 audits=1 admissions=1 publications=1$" })
+            if ($matched.Count -ne 1) { throw 'Missing regional real frame evidence' }
+            if (!$case.Cone) {
+              $audit = "^MESH_V2_OBLIQUE_AUDIT_PASS source_sha256=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) triangles=$($case.Triangles) "
+              if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw 'Missing regional cylinder independent audit' }
+            } else {
+              $audit = "^VIEWER_CONE_PARENT_AUDIT_PASS case=$($case.Label) source=$($case.Hash) profile_sha256=$($case.Profile) content_sha256=$($case.Content) binding_sha256=$($case.Binding) "
+              if (@($records | Where-Object { $_ -cmatch $audit }).Count -ne 1) { throw 'Missing regional cone independent audit' }
+            }
+            foreach ($expected in @("CP01_REGIONAL_WORKER_REJECT_PASS case=$($case.Label) code=$code visible=0 publications=1",
+              "CP01_REGIONAL_WORKER_PASS case=$($case.Label) reads=2 workers=2 audits=1 admissions=1 publications=1 cleanup=2 outstanding=0")) {
+              if (@($records | Where-Object { $_ -ceq $expected }).Count -ne 1) { throw "Missing regional Worker evidence: $expected" }
+            }
+          }
           # Compare additional diagnostic output on/off, never skip independent admission.
           $case = $coneCases | Where-Object { $_.Label -ceq 'cone-5-oblique' }
           $cone = (Resolve-Path $case.File).Path
