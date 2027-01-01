@@ -232,6 +232,122 @@ internal static class IntegrationProgram
                     Console.WriteLine(FormattableString.Invariant($"VIEWER_PV03_PAN_OBSERVED translation={translation:R} look_delta={look:R} up_delta={up:R} moved={(moved ? 1 : 0)} stable={(stable ? 1 : 0)}"));
                 }), System.Windows.Threading.DispatcherPriority.Background);
             }), true);
+        ObserveNativePanTrace(viewport, camera);
+    }
+
+    // Manual-evidence only: endpoint equality cannot exclude a transient jump.
+    // Capture WPF input, camera notifications and composition samples on one
+    // monotonic clock. Composition is not a GPU-present timestamp. Do not
+    // intercept input, alter camera parameters or write logs during a drag.
+    private readonly record struct PanTraceSample(int Gesture, string Phase, long Ticks,
+        System.Windows.Point Cursor, Point3D Eye, Vector3D Look, Vector3D Up,
+        double Near, double Far, double Fov, double Width, double Height,
+        bool Shift, bool Right);
+
+    private static void ObserveNativePanTrace(Viewport3DX viewport, PerspectiveCamera camera)
+    {
+        var owner = System.Windows.Window.GetWindow(viewport);
+        if (owner is null)
+        {
+            Console.WriteLine("CP01_NATIVE_PAN_TRACE_UNAVAILABLE reason=NO_WINDOW");
+            return;
+        }
+
+        const int capacity = 16384;
+        var samples = new List<PanTraceSample>(capacity);
+        long origin = Stopwatch.GetTimestamp();
+        int gesture = 0, released = 0, interrupted = 0, dropped = 0;
+        bool active = false, ending = false;
+        System.Windows.Point cursor = default;
+
+        void Sample(string phase)
+        {
+            if (!active) return;
+            if (samples.Count == capacity)
+            {
+                dropped++;
+                return;
+            }
+            samples.Add(new PanTraceSample(gesture, phase, Stopwatch.GetTimestamp() - origin,
+                cursor, camera.Position, camera.LookDirection, camera.UpDirection,
+                camera.NearPlaneDistance, camera.FarPlaneDistance, camera.FieldOfView,
+                viewport.ActualWidth, viewport.ActualHeight,
+                (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0,
+                System.Windows.Input.Mouse.RightButton == System.Windows.Input.MouseButtonState.Pressed));
+        }
+
+        void CameraChanged(object? sender, EventArgs e) => Sample("camera");
+        void CompositionFrame(object? sender, EventArgs e) => Sample("composition");
+
+        void Finish(bool normalRelease)
+        {
+            if (!active) return;
+            Sample(normalRelease ? "after_release" : "interrupted");
+            active = false;
+            ending = false;
+            camera.Changed -= CameraChanged;
+            CompositionTarget.Rendering -= CompositionFrame;
+            if (normalRelease) released++;
+            else interrupted++;
+        }
+
+        void Down(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != System.Windows.Input.MouseButton.Right) return;
+            if (active) Finish(ending);
+            if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Shift) return;
+            gesture++;
+            cursor = e.GetPosition(viewport);
+            active = true;
+            Sample("down");
+            camera.Changed += CameraChanged;
+            CompositionTarget.Rendering += CompositionFrame;
+        }
+
+        void Move(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (!active) return;
+            cursor = e.GetPosition(viewport);
+            Sample("move");
+        }
+
+        void LostCapture(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (active) Sample("lost_capture");
+        }
+
+        void Up(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (!active || ending || e.ChangedButton != System.Windows.Input.MouseButton.Right) return;
+            cursor = e.GetPosition(viewport);
+            Sample("up");
+            ending = true;
+            int current = gesture;
+            _ = viewport.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (active && ending && current == gesture) Finish(true);
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        var down = new System.Windows.Input.MouseButtonEventHandler(Down);
+        var move = new System.Windows.Input.MouseEventHandler(Move);
+        var up = new System.Windows.Input.MouseButtonEventHandler(Up);
+        var lost = new System.Windows.Input.MouseEventHandler(LostCapture);
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseDownEvent, down, true);
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseMoveEvent, move, true);
+        viewport.AddHandler(System.Windows.Input.Mouse.PreviewMouseUpEvent, up, true);
+        viewport.AddHandler(System.Windows.Input.Mouse.LostMouseCaptureEvent, lost, true);
+        owner.Closed += (_, _) =>
+        {
+            Finish(ending);
+            viewport.RemoveHandler(System.Windows.Input.Mouse.PreviewMouseDownEvent, down);
+            viewport.RemoveHandler(System.Windows.Input.Mouse.PreviewMouseMoveEvent, move);
+            viewport.RemoveHandler(System.Windows.Input.Mouse.PreviewMouseUpEvent, up);
+            viewport.RemoveHandler(System.Windows.Input.Mouse.LostMouseCaptureEvent, lost);
+            foreach (var s in samples)
+                Console.WriteLine(FormattableString.Invariant($"CP01_NATIVE_PAN_SAMPLE gesture={s.Gesture} phase={s.Phase} ticks={s.Ticks} cursor_x={s.Cursor.X:R} cursor_y={s.Cursor.Y:R} eye_x={s.Eye.X:R} eye_y={s.Eye.Y:R} eye_z={s.Eye.Z:R} look_x={s.Look.X:R} look_y={s.Look.Y:R} look_z={s.Look.Z:R} up_x={s.Up.X:R} up_y={s.Up.Y:R} up_z={s.Up.Z:R} near={s.Near:R} far={s.Far:R} fov={s.Fov:R} width={s.Width:R} height={s.Height:R} shift={(s.Shift ? 1 : 0)} right={(s.Right ? 1 : 0)}"));
+            Console.WriteLine($"CP01_NATIVE_PAN_TRACE gestures={gesture} released={released} interrupted={interrupted} samples={samples.Count} dropped={dropped} capacity={capacity} frequency={Stopwatch.Frequency} scope=WPF_INPUT_CAMERA_COMPOSITION owner_visual_review=REQUIRED");
+        };
     }
 
     // Bounded synthetic contract checks, after the resource samples, never
