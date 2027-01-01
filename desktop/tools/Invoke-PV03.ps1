@@ -2,9 +2,33 @@
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ExpectedCandidate,
     [switch]$VerifyOnly,
-    [switch]$Regional
+    [switch]$Regional,
+    [switch]$VerifyNativeCapture
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 may turn redirected native stderr into a terminating
+# NativeCommandError under Stop, even when the process is successful.
+# Capture the original streams separately and decide from the real exit code.
+function Invoke-PV03Native {
+    param([string]$Executable, [string[]]$NativeArguments, [string]$Log)
+    $exe = (Get-Command -Name $Executable -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $quoted = @(foreach ($arg in $NativeArguments) {
+        # All callers provide fixed flags, file paths or encoded test commands.
+        if ($arg.Contains('"') -or $arg.EndsWith('\')) { throw 'Invalid native argument' }
+        '"' + $arg + '"'
+    })
+    $stdout = $Log + '.stdout'
+    $stderr = $Log + '.stderr'
+    $process = Start-Process -FilePath $exe -ArgumentList $quoted -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    try {
+        $code = $process.ExitCode
+        @(Get-Content -LiteralPath $stdout -Encoding UTF8; Get-Content -LiteralPath $stderr -Encoding UTF8) |
+            Tee-Object -FilePath $Log | Out-Host
+        return $code
+    } finally {
+        $process.Dispose()
+    }
+}
 $package = $PSScriptRoot
 $m = Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw | ConvertFrom-Json
 if ($m.schema -ne 1 -or $m.candidate_sha -cne $ExpectedCandidate) { throw 'Candidate identity mismatch' }
@@ -23,6 +47,36 @@ foreach ($f in $m.files) {
 }
 if ($VerifyOnly) {
     "PV03_MANIFEST_VERIFY_PASS culture=$([System.Globalization.CultureInfo]::CurrentCulture.Name) files=$($files.Count) candidate=$ExpectedCandidate"
+    return
+}
+if ($VerifyNativeCapture) {
+    $test = Join-Path ([IO.Path]::GetTempPath()) ("mpc-native-capture-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $test | Out-Null
+    try {
+        foreach ($expectedExit in @(0,7)) {
+            $command = "[Console]::Out.WriteLine('PV03_TEST_STDOUT'); [Console]::Error.WriteLine('PV03_TEST_STDERR'); exit $expectedExit"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+            $log = Join-Path $test "$expectedExit.log"
+            $code = Invoke-PV03Native -Executable 'powershell.exe' -NativeArguments @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Log $log
+            if ($code -ne $expectedExit -or
+                @(Get-Content -LiteralPath ($log+'.stdout')) -cnotcontains 'PV03_TEST_STDOUT' -or
+                @(Get-Content -LiteralPath ($log+'.stderr')) -cnotcontains 'PV03_TEST_STDERR' -or
+                @(Get-Content -LiteralPath $log) -cnotcontains 'PV03_TEST_STDOUT' -or
+                @(Get-Content -LiteralPath $log) -cnotcontains 'PV03_TEST_STDERR') { throw 'Native stream/exit capture validation failed' }
+        }
+        # Run the exact failing entry through the same launcher in CI.
+        $log = Join-Path $test 'regional-plane.log'
+        $app = Join-Path $package 'integration/MPC.Viewer.Worker.Integration.Probe.dll'
+        $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,'--v1-regional-publication-ci') -Log $log
+        $records = @(Get-Content -LiteralPath $log)
+        if ($code -ne 0 -or
+            $records -cnotcontains 'VIEWER_LOAD_REJECTED REGION_POSITION_PRECISION' -or
+            $records -cnotcontains 'CP01_REGIONAL_PUBLICATION_PASS reads=3 admissions=3 publications=2 legacy_reject=1 regional_reject=1 frames=3 clear=1' -or
+            @(Get-Content -LiteralPath ($log+'.stderr')) -cnotcontains 'VIEWER_LOAD_EXCEPTION InvalidOperationException') { throw 'Packaged regional plane native capture failed' }
+        'PV03_NATIVE_CAPTURE_PASS cases=2 stderr=2 exit_zero=1 exit_nonzero=1 viewer=1'
+    } finally {
+        Remove-Item -LiteralPath $test -Recurse -Force
+    }
     return
 }
 $ev = Join-Path (Split-Path -Parent $package) ("MPC-PV03-Evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
@@ -47,15 +101,15 @@ if ($Regional) {
     # CP01: hardware evidence for opt-in local-frame publication only.
     # The existing default PV03 path and all manifest checks remain unchanged.
     $log = Join-Path $ev 'regional-plane-automatic.log'
-    dotnet $app --v1-regional-publication-ci 2>&1 | Tee-Object -FilePath $log
-    if ($LASTEXITCODE -ne 0) { throw 'Regional plane automatic run failed' }
+    $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,'--v1-regional-publication-ci') -Log $log
+    if ($code -ne 0) { throw 'Regional plane automatic run failed' }
     $records = @(Get-Content -LiteralPath $log)
     if (@($records | Where-Object { $_ -cmatch '^CP01_REGIONAL_PLANE_ENV driver=Hardware ' }).Count -ne 1 -or
         $records -notcontains 'CP01_REGIONAL_PUBLICATION_PASS reads=3 admissions=3 publications=2 legacy_reject=1 regional_reject=1 frames=3 clear=1') { throw 'Regional plane hardware evidence missing' }
     Write-Host "MANUAL: synthetic 5000 mm plane (not STEP). Orbit, Shift+right pan, wheel zoom, screenshot to $ev. Close window."
     $log = Join-Path $ev 'regional-plane-manual.log'
-    dotnet $app --v1-regional-plane-manual 2>&1 | Tee-Object -FilePath $log
-    if ($LASTEXITCODE -ne 0) { throw 'Regional plane manual run failed' }
+    $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,'--v1-regional-plane-manual') -Log $log
+    if ($code -ne 0) { throw 'Regional plane manual run failed' }
     $records = @(Get-Content -LiteralPath $log)
     if (@($records | Where-Object { $_ -cmatch '^CP01_REGIONAL_PLANE_ENV driver=Hardware ' }).Count -ne 1 -or
         $records -notcontains 'CP01_REGIONAL_PLANE_MANUAL_READY span=5000 owner_visual_review=REQUIRED' -or
@@ -67,16 +121,16 @@ if ($Regional) {
         $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
         $frame = "^CP01_REGIONAL_WORKER_FRAME_PASS case=$($case.Label) source=$hash profile_sha256=[0-9A-F]{64} content_sha256=$($case.Content) binding_sha256=([0-9A-F]{64}|n/a) triangles=$($case.Triangles) max_component_mm=[0-9.Ee+-]+ checkpoints=6 reads=1 workers=1 audits=1 admissions=1 publications=1$"
         $log = Join-Path $ev ($case.Label + '-regional-automatic.log')
-        dotnet $app $worker $source $negative $case.Label --v1-regional-worker-ci 2>&1 | Tee-Object -FilePath $log
-        if ($LASTEXITCODE -ne 0) { throw "Regional automatic run failed: $($case.Label)" }
+        $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,$worker,$source,$negative,$case.Label,'--v1-regional-worker-ci') -Log $log
+        if ($code -ne 0) { throw "Regional automatic run failed: $($case.Label)" }
         $records = @(Get-Content -LiteralPath $log)
         if (@($records | Where-Object { $_ -cmatch '^VIEWER_V2_ENV driver=Hardware ' }).Count -ne 1 -or
             @($records | Where-Object { $_ -cmatch $frame }).Count -ne 1 -or
             $records -notcontains "CP01_REGIONAL_WORKER_PASS case=$($case.Label) reads=2 workers=2 audits=1 admissions=1 publications=1 cleanup=2 outstanding=0") { throw 'Regional automatic evidence missing' }
         Write-Host "MANUAL: $($case.Label) - orbit, Shift+right pan, wheel zoom, screenshot to $ev. Close window."
         $log = Join-Path $ev ($case.Label + '-regional-manual.log')
-        dotnet $app $worker $source $negative $case.Label --v1-regional-manual 2>&1 | Tee-Object -FilePath $log
-        if ($LASTEXITCODE -ne 0) { throw "Regional manual run failed: $($case.Label)" }
+        $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,$worker,$source,$negative,$case.Label,'--v1-regional-manual') -Log $log
+        if ($code -ne 0) { throw "Regional manual run failed: $($case.Label)" }
         $records = @(Get-Content -LiteralPath $log)
         if (@($records | Where-Object { $_ -cmatch '^VIEWER_V2_ENV driver=Hardware ' }).Count -ne 1 -or
             @($records | Where-Object { $_ -cmatch $frame }).Count -ne 1 -or
@@ -92,8 +146,7 @@ foreach ($case in $cases) {
     $negative = Join-Path $ev ($case.Label + '-unreviewed.step')
     [IO.File]::WriteAllBytes($negative, [byte[]]([IO.File]::ReadAllBytes($source) + [byte]10))
     $log = Join-Path $ev ($case.Label + '-automatic.log')
-    dotnet $app $worker $source $negative $case.Label 2>&1 | Tee-Object -FilePath $log
-    $code = $LASTEXITCODE
+    $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,$worker,$source,$negative,$case.Label) -Log $log
     "case=$($case.Label) automatic_exit=$code" | Tee-Object -FilePath $envLog -Append
     if ($code -ne 0) { throw "Automatic run failed: $($case.Label)" }
     $records = @(Get-Content -LiteralPath $log)
@@ -102,8 +155,7 @@ foreach ($case in $cases) {
     if ($records -notcontains "VIEWER_V2_FRAME_PASS triangles=$($case.Triangles) source=$hash") { throw 'Frame identity mismatch' }
     Write-Host "MANUAL: $($case.Label) - orbit (right drag), pan (Shift+right drag), zoom (wheel), inspect geometry and save screenshot to $ev. Close window to continue."
     $log = Join-Path $ev ($case.Label + '-manual.log')
-    dotnet $app $worker $source $negative $case.Label --physical 2>&1 | Tee-Object -FilePath $log
-    $code = $LASTEXITCODE
+    $code = Invoke-PV03Native -Executable 'dotnet' -NativeArguments @($app,$worker,$source,$negative,$case.Label,'--physical') -Log $log
     "case=$($case.Label) manual_exit=$code" | Tee-Object -FilePath $envLog -Append
     if ($code -ne 0) { throw "Manual run failed: $($case.Label)" }
     $records = @(Get-Content -LiteralPath $log)

@@ -2224,7 +2224,8 @@ jobs:
           $cultureLines = @(Get-Content -LiteralPath $cultureLog)
           if (@($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_VERIFY_PASS *' }).Count -ne 2 -or
               @($cultureLines | Where-Object { $_ -clike 'PV03_MANIFEST_REJECTION_PASS *' }).Count -ne 7 -or
-              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127') { throw 'PV03 culture evidence missing' }
+              $cultureLines -notcontains 'PV03_PACKAGE_CULTURE_PASS positive=2 negative=7 files=127' -or
+              @($cultureLines | Where-Object { $_ -ceq 'PV03_NATIVE_CAPTURE_PASS cases=2 stderr=2 exit_zero=1 exit_nonzero=1 viewer=1' }).Count -ne 1) { throw 'PV03 culture evidence missing' }
           "PV03_PACKAGE_READY fixtures=5 files=$($files.Count) checkout=$checkout"
       - name: Upload internal PV03 hardware package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
