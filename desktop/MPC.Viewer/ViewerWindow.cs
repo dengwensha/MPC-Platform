@@ -14,6 +14,7 @@ using MPC.Mesh.Contract;
 using MPC.StepMesh.Preview;
 using MPC.Renderer.Probe;
 using MPC.Viewer.Presentation;
+using MPC.Viewer.Rendering;
 using Point3D = System.Windows.Media.Media3D.Point3D;
 using Vector3D = System.Windows.Media.Media3D.Vector3D;
 
@@ -38,6 +39,8 @@ internal sealed class ViewerWindow : Window
     private readonly Func<string, CancellationToken, ViewerLoadResult> readStep;
     private readonly Action? probeAdmission;
     private readonly Action? probePublication;
+    private readonly bool probeCameraDepth;
+    private CameraDepthBinding? cameraDepth;
     private int outstandingLoads;
     private bool closing;
     private bool closed;
@@ -56,17 +59,18 @@ internal sealed class ViewerWindow : Window
     // The separately built integration probe uses this same window and publication gate.
     internal static ViewerWindow WithWorkerReader(Viewport3DX viewport,
         Func<string, CancellationToken, ViewerLoadResult> reader,
-        Action? probeAdmission = null, Action? probePublication = null)
-        => new(viewport, reader, true, probeAdmission, probePublication);
+        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false)
+        => new(viewport, reader, true, probeAdmission, probePublication, probeCameraDepth);
 
     private ViewerWindow(Viewport3DX viewport, Func<string, CancellationToken, ViewerLoadResult> reader, bool _,
-        Action? probeAdmission = null, Action? probePublication = null)
+        Action? probeAdmission = null, Action? probePublication = null, bool probeCameraDepth = false)
     {
         this.viewport = viewport;
         this.readStep = reader;
         // Optional integration diagnostics only; normal Viewer supplies neither.
         this.probeAdmission = probeAdmission;
         this.probePublication = probePublication;
+        this.probeCameraDepth = probeCameraDepth;
         // CAD interaction: no residual orbit/pan/zoom motion after input release.
         // Keep native gestures, the camera projection and all mesh paths unchanged.
         viewport.IsInertiaEnabled = false;
@@ -134,7 +138,7 @@ internal sealed class ViewerWindow : Window
             ViewModel.UpdateState(ViewerState.Closing);
             CancelLoad();
         };
-        Closed += (_, _) => { closed = true; loadGate.Dispose(); };
+        Closed += (_, _) => { closed = true; DetachCameraDepth(); loadGate.Dispose(); };
     }
 
     internal void ShowMesh(MeshSnapshot snapshot, string? sourceFingerprint = null,
@@ -154,6 +158,8 @@ internal sealed class ViewerWindow : Window
                 : NeutralMeshAdapter.ConvertParametric(snapshot, parametricDeclaration, out _);
         FitCamera(snapshot.Bounds);
         model.Geometry = geometry;
+        if(probeCameraDepth&&viewport.Camera is PerspectiveCamera camera)
+            cameraDepth=new CameraDepthBinding(camera,geometry);
         model.IsRendering = true;
         viewport.RenderHost?.InvalidateRender();
         LastSourceFingerprint = sourceFingerprint;
@@ -283,9 +289,16 @@ internal sealed class ViewerWindow : Window
         }
     }
 
+    private void DetachCameraDepth()
+    {
+        cameraDepth?.Dispose();
+        cameraDepth=null;
+    }
+
     internal void ClearMesh()
     {
         Dispatcher.VerifyAccess();
+        DetachCameraDepth();
         LastSourceFingerprint = null;
         model.IsRendering = false;
         model.Geometry = null;

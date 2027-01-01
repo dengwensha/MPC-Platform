@@ -1893,6 +1893,13 @@ jobs:
           if (!(Test-Path (Join-Path $faultOutput 'MPC.Mesh.Worker.Probe.exe'))) { throw 'Missing geometry fault Worker' }
           git diff --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency lock drift' }
+      - name: Qualify opted-in V1 Viewer camera depth lifecycle
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'viewer-worker-integration-v1-depth-binding.log'
+          dotnet MPC.Viewer.Worker.Integration.Probe/bin/Release/net10.0-windows/MPC.Viewer.Worker.Integration.Probe.dll --v1-depth-binding-ci | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'V1 camera depth binding observation failed.' }
+          if (@(Get-Content $log | Where-Object { $_ -ceq 'CP01_DEPTH_BINDING_PASS checkpoints=6 inside_fallback=1 clear_detach=1 reload=1 close_detach=1 reads=0 admissions=2 publications=2' }).Count -ne 1) { throw 'Missing depth binding lifecycle evidence.' }
+          if (@(Get-Content $log | Where-Object { $_ -clike 'CP01_DEPTH_BINDING_FRAME *' }).Count -ne 6) { throw 'Missing depth binding frame observations.' }
       - name: Observe real v2 Worker publication and close drain
         run: |
           $worker = (Resolve-Path 'MPC.Mesh.Worker.Probe/bin/Release/net10.0/MPC.Mesh.Worker.Probe.exe').Path

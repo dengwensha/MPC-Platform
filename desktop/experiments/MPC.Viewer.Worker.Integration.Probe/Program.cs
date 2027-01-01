@@ -29,6 +29,8 @@ internal static class IntegrationProgram
     [STAThread]
     private static int Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--v1-depth-binding-ci"&&OperatingSystem.IsWindows()&&Environment.Is64BitProcess)
+            return CameraDepthBindingSmoke.Run();
         if (args.Length is not (3 or 4 or 5) || !OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return 2;
         string label = args.Length >= 4 ? args[3] : "legacy";
